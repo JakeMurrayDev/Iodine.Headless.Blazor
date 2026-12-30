@@ -1,6 +1,8 @@
-using Microsoft.AspNetCore.Components;
+using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Iodine.Headless.Blazor;
 
@@ -71,7 +73,7 @@ public sealed class ToastProvider<TData> : ComponentBase, IDisposable
     private RenderFragment? cascadedContent;
     private RenderFragment? cascade;
     private Func<Exception, Task>? fault;
-    private volatile bool disposed;
+    private ILogger? failureLogger;
 
     [Inject]
     private IServiceProvider Services { get; set; } = null!;
@@ -113,6 +115,7 @@ public sealed class ToastProvider<TData> : ComponentBase, IDisposable
     {
         TimeProvider time = Services.GetService<TimeProvider>() ?? TimeProvider.System;
         fault = Fault;
+        failureLogger = Services.GetService<PartIdGenerator>()?.ConsumerFailureLogger;
         store = new ToastStore<TData>(ToastStore<TData>.ProviderTimeout(Timeout), Limit, time, Post);
         context = new ToastProviderContext<TData>(store);
 
@@ -125,6 +128,12 @@ public sealed class ToastProvider<TData> : ComponentBase, IDisposable
     protected override void OnParametersSet()
     {
         store!.SyncProviderProps(ToastStore<TData>.ProviderTimeout(Timeout), Limit);
+
+        // ADR 16 rule 11: the app may have changed a toast's data in place before it rendered the provider.
+        if (cascade is not null && ParameterChange.InPlace<TData>() && typeof(TData) != typeof(NoPayload) && store.State.Toasts.Count > 0)
+        {
+            store.Data.Receive();
+        }
 
         ToastManager<TData>? next = Manager ?? Registered();
         if (!ReferenceEquals(next, outside))
@@ -145,9 +154,11 @@ public sealed class ToastProvider<TData> : ComponentBase, IDisposable
     protected override void BuildRenderTree(RenderTreeBuilder builder) => builder.AddContent(0, cascade);
 
     /// <inheritdoc />
+    protected override void OnAfterRender(bool firstRender) => store!.Data.AfterRender();
+
+    /// <inheritdoc />
     public void Dispose()
     {
-        disposed = true;
         ownLink?.Dispose();
         ownLink = null;
         outsideLink?.Dispose();
@@ -196,9 +207,9 @@ public sealed class ToastProvider<TData> : ComponentBase, IDisposable
     }
 
     // The review of audit F9 (2026-12-01): work posted before the disposal can fault after it (a task settled later, a call
-    // posted from another thread), and a disposed component has no place in the renderer: DispatchExceptionAsync then faults
-    // with "The renderer does not have a component with ID n", in a continuation nothing observes. Such a fault is dropped.
-    private Task Fault(Exception exception) => disposed ? Task.CompletedTask : DispatchExceptionAsync(exception);
+    // posted from another thread), and the renderer refuses a component it no longer has. Such a fault is logged as an unhandled
+    // error, as every other owner that is gone has its failure logged (ADR 05 Amendments 2026-12-30); it was dropped before.
+    private Task Fault(Exception exception) => ConsumerTasks.DispatchOrLogAsync(DispatchExceptionAsync, exception, failureLogger);
 
     // The scope's manager for this data type, read once: the default ToastManager that AddIodineHeadlessBlazor registers, or a
     // consumer's own registration of ToastManager<TData>; null when there is none.

@@ -97,6 +97,9 @@ public sealed partial class MenuLinkItem : PartBase<MenuLinkItemState>
     protected override bool UsesGeneratedId => true;
 
     /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
+    /// <inheritdoc />
     protected override void OnInitialized()
     {
         behavior = new MenuItemBehavior("Menu", MenuItemKind.LinkItem, JSRuntime, Logger, DevelopmentLog, IdGenerator, StateHasChanged, DispatchExceptionAsync, onClick, onKeyDown, onKeyUp);

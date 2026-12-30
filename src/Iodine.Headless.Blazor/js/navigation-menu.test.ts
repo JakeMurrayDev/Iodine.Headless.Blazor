@@ -1418,6 +1418,32 @@ describe('focus-out', () => {
     trigger.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
     expect(rendered.twin.reported(FOCUS_OUT_REPORT)).toHaveLength(2);
   });
+
+  // The release-readiness work of 2026-12-17: Blazor sends nothing again after a reconnect.
+  it('port: a focus-out close lost with the connection is asked for again by a later blur, and one that is only slow is not', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      for (const [state, asked] of [['down', 2], ['slow', 1]] as const) {
+        const rendered = renderMenu({ open: 'item-1' });
+        await vi.advanceTimersByTimeAsync(100);
+        const trigger = rendered.item('item-1').trigger;
+        const blur = () => trigger.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+
+        rendered.twin.line.set(state);
+        blur();
+        await vi.advanceTimersByTimeAsync(12_000);
+        blur();
+        expect([state, rendered.twin.reported(FOCUS_OUT_REPORT).length]).toEqual([state, 1]);
+
+        rendered.twin.line.set('up');
+        await vi.advanceTimersByTimeAsync(3_000);
+        blur();
+        expect([state, rendered.twin.reported(FOCUS_OUT_REPORT).length]).toEqual([state, asked]);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('focus return', () => {
@@ -1592,6 +1618,42 @@ describe('the inline Viewport target revision', () => {
 
     expect(rendered.twin.reported(VIEWPORT_EXIT_REPORT)).toEqual([{ revision: 6 }, { revision: 10 }]);
   });
+});
+
+// ADR 04 Amendments 2026-12-29, "a reopen and a close the page never saw apart": both reached the page in one task, behind an exit it had ended.
+it('port: the exit of a menu that opened and closed again in one task is reported completed, once', async () => {
+  const rendered = renderMenu({ positioner: false, open: 'item-1', viewportRevision: 4 });
+  await settle();
+  rendered.commit(null);
+  await settle();
+  rendered.commit('item-1');
+  (handles[handles.length - 1] as TwinHandle & { resync(revision: number): void }).resync(7);
+  rendered.commit(null);
+  await settle();
+
+  expect(rendered.twin.reported(VIEWPORT_EXIT_REPORT)).toEqual([{ revision: 6 }, { revision: 8 }]);
+});
+
+// ADR 04 Amendments 2026-12-29, "an open and a close the page never showed".
+it('port: the exit of a closed menu that opened and closed in one task is reported completed, once', async () => {
+  const rendered = renderMenu({ positioner: false, open: null, viewportRevision: 4 });
+  await settle();
+  rendered.commit('item-1');
+  rendered.commit(null);
+  await settle();
+  await settle();
+
+  expect(rendered.twin.reported(VIEWPORT_EXIT_REPORT)).toEqual([{ revision: 6 }]);
+});
+
+it('port: the popup of a menu reports such an exit, not its Viewport', { tags: ['coverage'] }, async () => {
+  const rendered = renderMenu({ positioner: true, open: null, viewportRevision: 4 });
+  await settle();
+  rendered.commit('item-1');
+  rendered.commit(null);
+  await settle();
+
+  expect(rendered.twin.reported(VIEWPORT_EXIT_REPORT)).toEqual([]);
 });
 
 // The final review of 2026-12-03 (ADR 04 Amendments 2026-12-03): a Viewport whose attach count names an open state the menu

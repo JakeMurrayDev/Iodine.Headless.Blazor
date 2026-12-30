@@ -39,6 +39,18 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     private int boundaryParts;
     private bool seeded;
 
+    // ApplyBoundChange: the request whose consumer step is running, and the last one a write in its step has recorded.
+    private OpenChangeEventDetails? request;
+    private bool requestedOpen;
+    private OpenChangeEventDetails? recordedRequest;
+
+    // Whether the application closed the popup by its own Open, which leaves the requested open state as it was.
+    private bool closedByParameter;
+
+    // TakeBackClose: whether the last close has reached no render-batch boundary, and the transition status it replaced.
+    private bool closePending;
+    private TransitionStatus? statusBeforeClose;
+
     /// <summary>Occurs when the store needs a render-batch boundary that no part's render will bring: the root renders.</summary>
     public event Action? BoundaryRequested;
 
@@ -106,6 +118,12 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     /// <summary>Gets the number of times the effective open state has changed since the store was seeded.</summary>
     public int OpenRevision => openRevision;
 
+    /// <summary>
+    /// Gets a value indicating whether <see cref="ApplyOpenChange"/> may run with the write of a bound <c>Open</c>, ahead of
+    /// the request's own: it reads the record as it was before the change, and nothing of the lifecycle it commits.
+    /// </summary>
+    protected virtual bool RecordsBoundRequests => false;
+
     /// <inheritdoc />
     ILogger? IConsumerTaskOwner.ConsumerFailureLogger => Logger;
 
@@ -163,14 +181,19 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
 
         if (current.OpenProp != openProp)
         {
-            WriteLifecycle(current with { OpenProp = openProp });
+            closedByParameter = current.OpenProp == true && openProp == false;
+            PopupLifecycleState next = current with { OpenProp = openProp };
+            Write(TState.WithLifecycle(ApplyBoundChange(State, next), next));
         }
     }
 
     /// <summary>Runs the open-change sequence for a requested open state.</summary>
     /// <param name="open">The requested open state.</param>
     /// <param name="details">The details of the request.</param>
-    /// <returns><see langword="true"/> if the change was applied; <see langword="false"/> if it was canceled or the store is inert.</returns>
+    /// <returns>
+    /// <see langword="true"/> if the change was applied, or if a dismissal found the popup closed; <see langword="false"/> if it was canceled
+    /// or the store is inert.
+    /// </returns>
     /// <remarks>
     /// The consumer step runs first; a canceled request stops there. Then the family's <see cref="BeforeDispatch"/> step, the
     /// relay of the change, and one write of the committed state.
@@ -181,6 +204,12 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         if (IsInert)
         {
             return false;
+        }
+
+        if (FindsClosed(open, details))
+        {
+            OnDismissedClosed(details);
+            return true;
         }
 
         PrepareOpenChange(open, details);
@@ -199,6 +228,10 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         // returns at its commit. The callback's rest is observed by the part's dispatch that started the request, or by the
         // owner of the open state, never by this request's task: a caller's follow-ups do not wait for it.
         bool applied;
+
+        // The callback can make a request of its own, which ends before this one commits.
+        (OpenChangeEventDetails? outer, bool outerOpen) = (request, requestedOpen);
+        (request, requestedOpen) = (details, open);
         try
         {
             applied = await RunConsumerStepAsync(open, details);
@@ -206,6 +239,7 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         finally
         {
             details.UnmountPreventionCalled = null;
+            (request, requestedOpen) = (outer, outerOpen);
         }
 
         if (!applied)
@@ -247,7 +281,7 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         }
 
         BeforeDispatch(open, details);
-        OpenChangeRelay relay = OpenChangeRelay.From(++openChangeRevision, details.Reason, details.Event, details.Trigger?.Id);
+        OpenChangeRelay relay = OpenChangeRelay.From(++openChangeRevision, details.Reason, details.Event, details.Trigger?.Id, closes: !open);
         if (open && lastChangeClosed && State.Lifecycle.OpenChange is { } close && close.Revision > boundaryRevision)
         {
             // ADR 04 Amendments 2026-10-27 (the relay's Server semantics, item 2): a close the batch committed before this
@@ -256,11 +290,14 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         }
 
         lastChangeClosed = !open;
+        closedByParameter = false;
         OnOpenChangeDispatched(relay);
 
         TState state = State;
         PopupLifecycleState lifecycle = CreateOpenState(state.Lifecycle, open, details.UnmountOnClosePrevented) with { OpenChange = relay };
-        Write(WithCommittedOpen(state, ApplyOpenChange(state, open, details), lifecycle, open, details));
+        TState applied = ReferenceEquals(recordedRequest, details) ? state : ApplyOpenChange(state, open, details);
+        recordedRequest = null;
+        Write(WithCommittedOpen(state, applied, lifecycle, open, details));
     }
 
     // TRN-ALG-01's mirrored status (ADR 04 §2): the popup's `transitions` handle reports each change once.
@@ -452,6 +489,28 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     {
     }
 
+    // ADR 04 Amendments 2026-12-25, "one close is told once": on Server a dismissal of the page's can cross a close C# has made, such as a
+    // Close part's or the application's own, by its Open or its Disabled. In Base UI the popup is closed by then, and nothing dismisses it. An
+    // open a controlled parent has yet to apply is no closed popup.
+    /// <summary>Determines whether a request is a dismissal of the page's that finds the popup closed.</summary>
+    /// <param name="open">The requested open state.</param>
+    /// <param name="details">The details of the request.</param>
+    /// <returns><see langword="true"/> if the page is to hear that the popup is closed, and the application nothing.</returns>
+    protected bool FindsClosed(bool open, OpenChangeEventDetails details)
+    {
+        ArgumentNullException.ThrowIfNull(details);
+        return !open
+            && details.Reason is EventReason.FocusOut or EventReason.OutsidePress or EventReason.EscapeKey
+            && State.Lifecycle is { EffectiveOpen: false } lifecycle
+            && (!lifecycle.Open || lifecycle.Disabled || closedByParameter);
+    }
+
+    /// <summary>Runs the family's work for a dismissal that found the popup closed, which the application does not hear of.</summary>
+    /// <param name="details">The dismissal's details.</param>
+    protected virtual void OnDismissedClosed(OpenChangeEventDetails details)
+    {
+    }
+
     /// <summary>Runs the family's work between an accepted request and its relay, such as capturing the hovered line.</summary>
     /// <param name="open">The requested open state.</param>
     /// <param name="details">The request's details.</param>
@@ -471,6 +530,12 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     /// <param name="details">The change's details.</param>
     /// <returns>The record with the family's fields applied; the open lifecycle is replaced after this step.</returns>
     protected virtual TState ApplyOpenChange(TState state, bool open, OpenChangeEventDetails details) => state;
+
+    // FloatingFocusManager.tsx:685: Base UI's open clears the close type.
+    /// <summary>Clears what the last close recorded for the focus manager, as the popup opens.</summary>
+    /// <param name="state">The current record.</param>
+    /// <returns>The record without it.</returns>
+    protected virtual TState ForgetClose(TState state) => state;
 
     /// <summary>Runs the family's cleanup when the popup unmounts, between the store's reset and the completion callback.</summary>
     protected virtual void OnUnmount()
@@ -508,7 +573,7 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         }
 
         TState current = State;
-        PopupLifecycleState lifecycle = WithTransition(current.Lifecycle, next.Lifecycle);
+        PopupLifecycleState lifecycle = WithTransition(current.Lifecycle, TakeBackClose(current.Lifecycle, next.Lifecycle));
         if (lifecycle != next.Lifecycle)
         {
             next = TState.WithLifecycle(next, lifecycle);
@@ -530,6 +595,29 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
 
     /// <summary>Asks the root for a render-batch boundary that no part's render will bring.</summary>
     protected void RequestBoundary() => BoundaryRequested?.Invoke();
+
+    // FLT-FOC-10's and MNU-STA-03's notes of 2026-12-17: a page's `@bind-Open` applies the open state inside the request's
+    // consumer step, ahead of the request's own write. React commits both together, so what the request records goes with
+    // the open state here. A page that opens the popup itself records nothing, but the last close is over.
+    /// <summary>Applies to the record what a change of the page's <c>Open</c> brings with it besides the open state.</summary>
+    /// <param name="state">The record before the change.</param>
+    /// <param name="next">The lifecycle fields the write commits.</param>
+    /// <returns>The record the write builds on.</returns>
+    private protected TState ApplyBoundChange(TState state, in PopupLifecycleState next)
+    {
+        if (next.EffectiveOpen == state.Lifecycle.EffectiveOpen)
+        {
+            return state;
+        }
+
+        if (RecordsBoundRequests && request is { IsCanceled: false } details && !ReferenceEquals(recordedRequest, details) && next.EffectiveOpen == requestedOpen)
+        {
+            recordedRequest = details;
+            return ApplyOpenChange(state, requestedOpen, details);
+        }
+
+        return next.EffectiveOpen ? ForgetClose(state) : state;
+    }
 
     // ADR 04 Amendments 2026-12-03 (the final review of the same day): the seeding writes the first open state without a
     // write, so the count starts at that state's parity here.
@@ -569,7 +657,11 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     }
 
     /// <summary>Records that a render-batch boundary was reached, which ends the batch a coalesced close travels in.</summary>
-    private protected void MarkBatchBoundary() => boundaryRevision = openChangeRevision;
+    private protected void MarkBatchBoundary()
+    {
+        boundaryRevision = openChangeRevision;
+        closePending = false;
+    }
 
     /// <summary>Runs the unmount action an open popup's request left for the boundary, if the popup is now closed.</summary>
     /// <returns>A task that completes when the unmount cleanup has run, or at once when there is none.</returns>
@@ -583,6 +675,27 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         unmountPending = false;
         PopupLifecycleState lifecycle = State.Lifecycle;
         return !lifecycle.EffectiveOpen && lifecycle.Mounted ? RunUnmountAsync() : Task.CompletedTask;
+    }
+
+    // TRN-STA-09's note of 2026-12-30: React commits a close and a reopen of one batch as no change. Here the close has written its ending status,
+    // which the page clears a frame after the reopen where it has shown that close. Before a boundary no page has answered for it.
+    private PopupLifecycleState TakeBackClose(in PopupLifecycleState current, in PopupLifecycleState next)
+    {
+        if (current.EffectiveOpen == next.EffectiveOpen)
+        {
+            return next;
+        }
+
+        if (!next.EffectiveOpen)
+        {
+            closePending = true;
+            statusBeforeClose = current.TransitionStatus;
+            return next;
+        }
+
+        bool takenBack = closePending && next.Mounted && next.TransitionStatus == TransitionStatus.Ending;
+        closePending = false;
+        return takenBack ? next with { TransitionStatus = statusBeforeClose } : next;
     }
 
     // TRN-ALG-01 evaluated at the write that flips the effective open state (useTransitionStatus at render; the Collapsible
@@ -601,12 +714,13 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
             : next with { Mounted = mounted, TransitionStatus = status, PreventUnmountingOnClose = preventUnmounting };
     }
 
-    // TRN-EVT-01: once per open count (completedOpen), from the module's report or from the attach that came after it.
+    // TRN-EVT-01: once per open count (completedOpen), from the module's report or from the attach that came after it. A part's work behind a
+    // completion waits only for the callback's synchronous part (ADR 05 Amendments 2026-12-29), here and in RunUnmountAsync.
     private Task CompleteOpen(int open)
     {
         completedOpen = open;
         OnOpenCompleting();
-        return OnOpenChangeComplete.InvokeAsync(true);
+        return ConsumerTasks.SynchronousPart(OnOpenChangeComplete.InvokeAsync(true), this);
     }
 
     // PSH-STA-45, TRN-ANI-27 (popupStoreUtils.ts:586-595): clear mounted and the opt-out, then the family's cleanup, then the
@@ -627,7 +741,7 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
             UnmountRequests = lifecycle.UnmountRequests + 1,
         }));
         OnUnmount();
-        await OnOpenChangeComplete.InvokeAsync(false);
+        await ConsumerTasks.SynchronousPart(OnOpenChangeComplete.InvokeAsync(false), this);
     }
 
     // Each listener only sends its part's announcement and none registers or unregisters during the raise, so the list is

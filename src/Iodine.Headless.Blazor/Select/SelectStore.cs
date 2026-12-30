@@ -16,7 +16,6 @@ namespace Iodine.Headless.Blazor;
 internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFloatingNodeContext
 {
     private bool alignItemWithTriggerProp = true;
-    private bool firstHighlightPending;
 
     /// <summary>Occurs when a close by a focus-out or an outside press is committed, which marks the field touched.</summary>
     public event Action? Dismissed;
@@ -43,7 +42,38 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
     public Func<object?>? BoxedValue { get; set; }
 
     /// <summary>Gets or sets the positioner's element, which the trigger's release check reads.</summary>
-    public ElementReference? PositionerElement { get; set; }
+    public ElementReference? PositionerElement
+    {
+        get;
+        set
+        {
+            if (!string.Equals(field?.Id, value?.Id, StringComparison.Ordinal))
+            {
+                field = value;
+                PositionerChanged?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>Gets or sets the action the trigger runs when <see cref="PositionerElement"/> is another element, or none.</summary>
+    public Action? PositionerChanged { get; set; }
+
+    // SEL-FRM-01, note of 2026-12-24: the hidden inputs answer the question behind a choice, after their own render, so that the
+    // trigger's options follow the value the `form` module writes.
+    /// <summary>Gets the number of the page's last question whether the hidden inputs have the value chosen before it.</summary>
+    public int ValueAwaited { get; private set; }
+
+    /// <summary>Gets the number of the last such question the hidden inputs answered.</summary>
+    public int ValueAnswered { get; private set; }
+
+    /// <summary>Gets or sets the hidden input, where the root names a form the trigger need not be in.</summary>
+    public ElementReference? FormInput { get; private set; }
+
+    /// <summary>Gets or sets the action the hidden inputs run for a question: a render of their own.</summary>
+    public Action? ValueQuestioned { get; set; }
+
+    /// <summary>Gets or sets the action the trigger runs when <see cref="ValueAnswered"/> or <see cref="FormInput"/> changed.</summary>
+    public Action? FormAnswered { get; set; }
 
     /// <summary>Gets or sets the trigger's element, which aligned placement measures.</summary>
     public ElementReference? TriggerElement { get; set; }
@@ -79,6 +109,9 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
 
     /// <summary>Gets the number of items in rendered order, as the list last reported them.</summary>
     public abstract int ItemCount { get; }
+
+    /// <inheritdoc />
+    protected override bool RecordsBoundRequests => true;
 
     /// <summary>Raises <see cref="FieldStateChanged"/>; the field half calls it.</summary>
     public void FieldChanged() => FieldStateChanged?.Invoke();
@@ -210,33 +243,40 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
         }
     }
 
-    // SEL-POS-10 (select/popup/SelectPopup.tsx:396-403): after an aligned placement, the first item when nothing is
-    // selected or highlighted and hover highlighting is on; asked of list navigation (ADR 04 Amendments 2026-11-03 (2)). On
-    // Server the placement's report can arrive before the items' order report (issue 261): the highlight then waits for the
-    // order, while the same open lasts.
-    /// <summary>Highlights the first item after an aligned placement, when nothing is selected or highlighted.</summary>
-    /// <returns>A task that completes when list navigation has the request.</returns>
-    public Task HighlightFirstItemAfterPlacementAsync()
-    {
-        SelectStoreState state = State;
-        firstHighlightPending = false;
-        if (List is { } list && state.HighlightItemOnHover && state.SelectedIndex is null && list.HighlightedIndex is null)
-        {
-            if (ItemCount > 0)
-            {
-                return list.RequestHighlightAsync(0);
-            }
-
-            firstHighlightPending = state.Lifecycle.Open;
-        }
-
-        return Task.CompletedTask;
-    }
-
     /// <summary>Takes the items' order the list's floating handle reported.</summary>
     /// <param name="ids">The items' ids, in rendered order.</param>
     /// <returns>A task that completes when a reconciliation request it started has run.</returns>
     public abstract Task PublishOrderAsync(IReadOnlyList<string> ids);
+
+    /// <summary>Takes the page's question whether the hidden inputs have the value chosen before it.</summary>
+    /// <param name="number">The number of the question.</param>
+    public void AwaitValue(int number)
+    {
+        ValueAwaited = number;
+        if (ValueQuestioned is { } render)
+        {
+            render();
+        }
+        else
+        {
+            AnswerValue(number, FormInput);
+        }
+    }
+
+    /// <summary>Answers a question the hidden inputs rendered for, once their value is on its way to the page.</summary>
+    /// <param name="number">The number of the question.</param>
+    /// <param name="input">The hidden input, or <see langword="null"/> where the root names no form.</param>
+    public void AnswerValue(int number, ElementReference? input)
+    {
+        if (number == ValueAnswered && string.Equals(input?.Id, FormInput?.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        ValueAnswered = number;
+        FormInput = input;
+        FormAnswered?.Invoke();
+    }
 
     /// <summary>
     /// Activates the item with an id, as a click or a key on it does: its consumer <c>onclick</c>, then the commit; nothing
@@ -269,7 +309,25 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
     // which skips the event that records the close type).
     /// <inheritdoc />
     protected override SelectStoreState ApplyOpenChange(SelectStoreState state, bool open, OpenChangeEventDetails details) =>
-        open ? state : state with { CloseEvent = details.Event, CloseByItemPress = details.Reason == EventReason.ItemPress };
+        open == state.Lifecycle.EffectiveOpen ? state
+        : open ? ForgetClose(state)
+        : state with { CloseEvent = details.Event, CloseByItemPress = details.Reason == EventReason.ItemPress };
+
+    /// <inheritdoc />
+    protected override SelectStoreState ForgetClose(SelectStoreState state) =>
+        state.CloseEvent is null ? state : state with { CloseEvent = null, CloseByItemPress = false };
+
+    // On Server the focus-out that closes the list can cross the close of the item an Enter chose just before. The focus has
+    // left the field all the same, and no blur of the trigger says so (ADR 04 Amendments 2026-12-16, point 3).
+    /// <inheritdoc />
+    protected override void OnDismissedClosed(OpenChangeEventDetails details)
+    {
+        ArgumentNullException.ThrowIfNull(details);
+        if (details.Reason is EventReason.FocusOut or EventReason.OutsidePress)
+        {
+            Dismissed?.Invoke();
+        }
+    }
 
     // SEL-FOC-10, SEL-FRM-03 (SelectRoot.tsx:303-313): a committed focus-out or outside-press close marks the field.
     /// <inheritdoc />
@@ -284,7 +342,6 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
     /// <inheritdoc />
     protected override void OnUnmount()
     {
-        firstHighlightPending = false;
         if (List is { } list)
         {
             _ = list.RequestHighlightAsync(null);
@@ -293,19 +350,6 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
 
     /// <summary>Moves the text counter, after a text element that aligned placement measures changed.</summary>
     protected void TouchText() => Write(State with { TextVersion = State.TextVersion + 1 });
-
-    /// <summary>Highlights the first item after an aligned placement that came before any item's order.</summary>
-    /// <returns>A task that completes when list navigation has the request.</returns>
-    protected Task HighlightFirstItemIfPendingAsync()
-    {
-        if (!firstHighlightPending || ItemCount == 0)
-        {
-            return Task.CompletedTask;
-        }
-
-        firstHighlightPending = false;
-        return State.Lifecycle.Open ? HighlightFirstItemAfterPlacementAsync() : Task.CompletedTask;
-    }
 
     // SEL-STA-08 (SelectRoot.tsx:222-223, usePreviousValue): the open method a closing transition and a quick reopen
     // keep. SEL-POS-03/05 (SelectPositioner.tsx:75-82): aligned placement is active while mounted, requested (the latch,

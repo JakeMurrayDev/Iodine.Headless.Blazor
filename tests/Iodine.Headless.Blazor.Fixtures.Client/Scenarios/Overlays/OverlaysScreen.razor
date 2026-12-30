@@ -1,0 +1,73 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+@implements IDisposable
+
+@* Scenario C: a page that scrolls, with a dialog, a drawer that holds a dialog, and a session that can end under them. *@
+<h1>Projects</h1>
+
+<ProjectDialog @bind-Open="projectOpen" />
+
+<DrawerRoot TPayload="NoPayload" SwipeDirection="SwipeDirection.Right" @bind-Open="drawerOpen">
+    <DrawerTrigger>Filters</DrawerTrigger>
+    <DrawerPortal>
+        <DrawerBackdrop class="sc-backdrop" />
+        <DrawerViewport>
+            <DrawerPopup class="sc sc-drawer">
+                <DrawerContent>
+                    <DrawerTitle>Filters</DrawerTitle>
+                    <label>Contains <Input @bind-Value="contains" /></label>
+                    <DialogRoot TPayload="NoPayload" @bind-Open="saveViewOpen">
+                        <DialogTrigger>Save this view</DialogTrigger>
+                        <DialogPortal>
+                            <DialogBackdrop class="sc-backdrop" />
+                            <DialogPopup class="sc sc-dialog">
+                                <DialogTitle>Save view</DialogTitle>
+                                <label>View name <Input @bind-Value="viewName" /></label>
+                                <DialogClose>Save</DialogClose>
+                            </DialogPopup>
+                        </DialogPortal>
+                    </DialogRoot>
+                    <DrawerClose>Apply</DrawerClose>
+                </DrawerContent>
+            </DrawerPopup>
+        </DrawerViewport>
+    </DrawerPortal>
+</DrawerRoot>
+
+<Button @onclick="EndSessionSoon">End the session soon</Button>
+<output aria-label="State">project @projectOpen, drawer @drawerOpen, view @viewName, contains @contains</output>
+<div class="sc-tall">A long page.</div>
+
+@code {
+    private CancellationTokenSource? session;
+    private bool projectOpen;
+    private bool drawerOpen;
+    private bool saveViewOpen;
+    private string? contains;
+    private string? viewName;
+
+    /// <summary>Gets or sets how long the session lasts after the button, in milliseconds.</summary>
+    [Parameter]
+    public int SessionLength { get; set; }
+
+    /// <inheritdoc />
+    public void Dispose() => session?.Cancel();
+
+    // The session ends whatever is open: the page closes the outer popups and leaves the inner ones to them.
+    private async Task EndSessionSoon()
+    {
+        session?.Cancel();
+        session = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(SessionLength, session.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        projectOpen = false;
+        drawerOpen = false;
+    }
+}

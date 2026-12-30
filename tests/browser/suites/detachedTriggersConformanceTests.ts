@@ -151,7 +151,8 @@ export function detachedTriggersConformanceTests(config: DetachedTriggersConfig)
 
   /**
    * Declares a title; one listed open is skipped with its reason, and one listed in `fixme` is a `test.fixme`. `tag` is
-   * Playwright's (`@coverage` marks a coverage title for the red check, ADR 11 Amendments 2026-11-19).
+   * Playwright's (`@coverage` marks a coverage title for the red check, ADR 11 Amendments 2026-11-19; `@development` one that needs the
+   * Debug host, ADR 06 Amendments 2026-12-16).
    */
   function it(title: string, body: (args: { page: Page; mode: RenderMode }) => Promise<void>, { tag }: { tag?: string } = {}): void {
     if (only && !only.includes(title)) {
@@ -277,6 +278,40 @@ export function detachedTriggersConformanceTests(config: DetachedTriggersConfig)
             await expectActiveTrigger(page, null);
           });
 
+          // ADR 04 Amendments 2026-12-25, "a press in a popup before its focus manager came": the focus was in the popup when the manager came.
+          if (close) {
+            it('port: returns the focus to the button that opened the popup, though it was pressed closed before the focus manager\'s script had come', async ({ page, mode }) => {
+              await page.route(/\/js\/focus-manager[.][^/]*js$/, async (route) => {
+                await new Promise((resolve) => setTimeout(resolve, 1_000));
+                await route.continue();
+              });
+              await render(page, mode, { mode: triggerMode, case: 'controlled' });
+              const openTrigger1 = page.getByRole('button', { name: 'Open Trigger 1', includeHidden: true });
+              await openTrigger1.click();
+              await waitForContent(page, '1');
+
+              await page.getByText('Close popup').click();
+
+              await waitForPopupClosed(page);
+              await expect(openTrigger1).toBeFocused();
+            });
+
+            // The same amendment: the page shows the popup up to a round trip before its session has its element. A positioned popup shows
+            // after that, so there the title passes on the base too.
+            it('port: returns the focus to the button that opened the popup, though it was pressed closed as soon as it showed, under a 60 ms one-way circuit delay on Server', async ({ page, mode }) => {
+              test.skip(mode !== 'server', 'No circuit to delay on WebAssembly');
+              await delayCircuit(page, 60);
+              await render(page, mode, { mode: triggerMode, case: 'controlled' });
+              const openTrigger1 = page.getByRole('button', { name: 'Open Trigger 1', includeHidden: true });
+              await openTrigger1.click();
+
+              await page.getByText('Close popup').click();
+
+              await waitForPopupClosed(page);
+              await expect(openTrigger1).toBeFocused();
+            }, positioner ? { tag: '@coverage' } : {});
+          }
+
           if (viewport) {
             it('does not leave an inline scale style on the popup after switching triggers', async ({ page, mode }) => {
               const fixture = await render(page, mode, { mode: triggerMode, viewport: true, animations: 1 });
@@ -340,7 +375,7 @@ export function detachedTriggersConformanceTests(config: DetachedTriggersConfig)
             expect(warnings).toHaveLength(1);
             await expect(fixture).toHaveAttribute('data-handle-open-state', 'true');
             await expectActiveTrigger(page, null);
-          });
+          }, { tag: '@development' });
         }
       });
 
@@ -350,13 +385,13 @@ export function detachedTriggersConformanceTests(config: DetachedTriggersConfig)
           const detachedWarnings = async () =>
             (await readDiagnostics(page, mode, fixture)).filter((entry) => entry.message.includes('no root using this handle is mounted')).length;
 
-          // Before any root attached the handle has no logger, so its two warnings are dropped (design point 6 of M4 track
-          // 1, settled by the orchestrator 2026-10-27); Base UI counts two here.
+          // Before any root attached the handle writes through the logger of a trigger that uses it, so Base UI's two
+          // warnings are there (issue 555; the owner's decision of 2026-12-19; PSH-EDGE-02's note of 2026-12-20).
           await pressControl(fixture.locator('[data-handle-open="trigger-1"]'));
           await pressControl(fixture.locator('[data-handle-close]'));
           await settle(fixture);
           await expect(fixture).toHaveAttribute('data-handle-open-state', 'false');
-          expect(await detachedWarnings()).toBe(0);
+          expect(await detachedWarnings()).toBe(2);
 
           await pressControl(fixture.locator('[data-toggle-root]'));
           await expect(page.locator('[data-testid="root-payload"]')).toHaveText('No payload');
@@ -376,7 +411,7 @@ export function detachedTriggersConformanceTests(config: DetachedTriggersConfig)
           await pressControl(fixture.locator('[data-handle-close]'));
           await settle(fixture);
           await expect(fixture).toHaveAttribute('data-handle-open-state', 'false');
-          expect(await detachedWarnings()).toBe(2);
+          expect(await detachedWarnings()).toBe(4);
 
           // A remounted root starts closed, without the previous payload, and is controllable.
           await pressControl(fixture.locator('[data-toggle-root]'));
@@ -386,7 +421,7 @@ export function detachedTriggersConformanceTests(config: DetachedTriggersConfig)
           await pressControl(fixture.locator('[data-handle-open="trigger-2"]'));
           await waitForContent(page, '2');
           await expect(fixture).toHaveAttribute('data-handle-open-state', 'true');
-        });
+        }, { tag: '@development' });
 
         it('registers a detached trigger declared after the root', async ({ page, mode }) => {
           await render(page, mode, { mode: 'detached', rootFirst: true });

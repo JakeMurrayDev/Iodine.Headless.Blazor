@@ -1,6 +1,8 @@
 using System.Globalization;
+using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Iodine.Headless.Blazor;
@@ -24,6 +26,9 @@ public sealed class MenuFilterProvider : ComponentBase, IConsumerTaskOwner
 
     [Inject]
     private ILogger<MenuFilterProvider> Logger { get; set; } = null!;
+
+    [Inject]
+    private IServiceProvider Services { get; set; } = null!;
 
     // MNU-API-54
     /// <summary>Gets or sets the function that decides whether an item matches the query: the item's text and the trimmed query.</summary>
@@ -111,8 +116,15 @@ public sealed class MenuFilterProvider : ComponentBase, IConsumerTaskOwner
     /// <inheritdoc />
     protected override void OnParametersSet()
     {
+        AutoHighlightValue autoHighlight = AutoHighlight ?? false;
+        if (context is { AutoHighlight: var applied } && (applied.IsEnabled != autoHighlight.IsEnabled || applied.IsAlways != autoHighlight.IsAlways))
+        {
+            // The input and the list read it while they render, so each renders at its next parameter set.
+            Services.GetService<PartIdGenerator>()?.ConfigurationChanged();
+        }
+
         context ??= new MenuFilterProviderContext(Logger, this);
-        context.Apply(Filter, filterSupplied, AutoHighlight ?? false, Culture, valueSupplied, Value ?? "", DefaultValue, ValueChanged, OnValueChange);
+        context.Apply(Filter, filterSupplied, autoHighlight, Culture, valueSupplied, Value ?? "", DefaultValue, ValueChanged, OnValueChange);
     }
 
     /// <inheritdoc />
@@ -129,6 +141,11 @@ public sealed class MenuFilterProvider : ComponentBase, IConsumerTaskOwner
     /// <inheritdoc />
     Task IConsumerTaskOwner.DispatchConsumerFailureAsync(Exception exception) => DispatchExceptionAsync(exception);
 
+    // ADR 05 Amendments 2026-12-30: the renderer refuses a root it no longer has, in tasks nothing awaits.
+    /// <summary>Hands a failure to the provider's error boundary or the renderer, or logs it once the provider is gone.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <returns>A task that completes when the failure was dispatched or logged.</returns>
+    private new Task DispatchExceptionAsync(Exception exception) => ConsumerTasks.DispatchOrLogAsync(base.DispatchExceptionAsync, exception, Logger);
 }
 
 // MNU-STR-14 (MenuRoot.tsx:768-783, MenuSubmenuRoot.tsx:22-32): what the provider cascades, IsFixed. The MenuRoot or

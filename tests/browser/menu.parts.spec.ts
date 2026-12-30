@@ -1,7 +1,7 @@
 import { type Locator } from '@playwright/test';
 import { type Route } from '@playwright/test';
 import { delayCircuit, expect, gotoFixture, test, throttleCpu, type Page, type RenderMode } from './helpers';
-import { center, clickThrough, fire, holdClock, moveTo, parkPointer, recordSelectors, recorded, runClockUntil, selectorSeen, touchTest, waitFrames, waitMs, withClock } from './menu.helpers';
+import { center, clickThrough, crossTo, fire, holdClock, moveTo, parkPointer, recordSelectors, recorded, runClockUntil, selectorSeen, touchTest, waitFrames, waitMs, withClock } from './menu.helpers';
 import { gotoPopupFixture, openChanges, pressInPage, settle, type PopupFixtureOptions } from './suites/popupFixture';
 
 // The L4 titles of MenuTrigger.test.tsx, MenuBackdrop.test.tsx, MenuSubmenuTrigger.test.tsx,
@@ -421,7 +421,7 @@ test.describe('<Menu.Trigger />', () => {
     }
 
     for (const module of ['interactions', 'button', 'composite']) {
-      test(`port: with js/${module}.js stalled the trigger's handles wait, and a press toggles once when the module arrives`, async ({ page, mode }) => {
+      test(`port: with js/${module}.js stalled the trigger's handles wait, and a press toggles once when the module arrives`, module === 'button' ? { tag: '@development' } : {}, async ({ page, mode }) => {
         const release = await stall(page, module);
         await parkPointer(page);
         const fixture = await gotoFixture(page, mode, 'menu-root');
@@ -837,6 +837,8 @@ test.describe('<Menu.Popup />', () => {
     await page.keyboard.press('Enter');
 
     await expect(item(page, 'One')).toHaveAttribute('data-highlighted', '');
+    // The open focuses the item a frame after it highlights it, as Base UI's `enqueueFocus` does.
+    await expect(item(page, 'One')).toBeFocused();
     await page.getByRole('link', { name: 'Profile' }).focus();
     await expect(item(page, 'One')).toHaveAttribute('data-highlighted', '');
 
@@ -847,12 +849,42 @@ test.describe('<Menu.Popup />', () => {
     await expect(item(page, 'Two')).toBeFocused();
   });
 
+  // Issue 551 (the owner's decision of 2026-12-19: follow Base UI; FLT-FOC-06's note of 2026-12-20): a kept-mounted menu's
+  // list was there before the open, so Base UI's popup focus manager queues its initial focus behind the list's, and the
+  // link before the items takes it (`FloatingFocusManager.tsx:690-760`, `enqueueFocus.ts`), every time.
+  for (const key of ['Enter', 'ArrowDown']) {
+    test(`port: a keyboard opening of a kept-mounted menu gives the focus to the element before the items, every time (${key})`, { tag: '@coverage' }, async ({ page, mode }) => {
+      const focused: string[] = [];
+      for (const delay of [0, 50]) {
+        if (mode === 'server' && delay > 0) {
+          await delayCircuit(page, delay);
+        }
+        await render(page, mode, { content: 'custom-link', keepMounted: true });
+        await trigger(page).focus();
+        for (let open = 0; open < 8; open += 1) {
+          await page.keyboard.press(key);
+          await expect(popup(page)).toBeVisible();
+          await expect.poll(() => popup(page).evaluate((element) => element.matches(':focus-within'))).toBe(true);
+          // The round trip and the frames in which a later focus would land.
+          await page.waitForTimeout(250);
+          focused.push(await page.evaluate(() => document.activeElement?.textContent ?? ''));
+          await page.keyboard.press('Escape');
+          await expect(popup(page)).toBeHidden();
+          await expect(trigger(page)).toBeFocused();
+        }
+      }
+
+      expect(focused).toEqual(Array(16).fill('Profile'));
+    });
+  }
+
   test('moves focus into the items when the last item is already highlighted', async ({ page, mode }) => {
     await render(page, mode, { content: 'custom-link' });
     await trigger(page).focus();
     await page.keyboard.press('ArrowUp');
 
     await expect(item(page, 'Three')).toHaveAttribute('data-highlighted', '');
+    await expect(item(page, 'Three')).toBeFocused();
     await page.getByRole('link', { name: 'Profile' }).focus();
     await expect(item(page, 'Three')).toHaveAttribute('data-highlighted', '');
 
@@ -1100,7 +1132,8 @@ test.describe('<Menu.Positioner />', () => {
         const { left, bottom } = element.getBoundingClientRect();
         return { left, bottom };
       });
-      return `translate(${rect.left}px, ${rect.bottom}px)`;
+      // The position is rounded to a device pixel; WebKit's text gives the anchor a fractional bottom.
+      return `translate(${Math.round(rect.left)}px, ${Math.round(rect.bottom)}px)`;
     };
 
     for (const [title, name] of [
@@ -1138,7 +1171,7 @@ test.describe('<Menu.Positioner />', () => {
         const { left, bottom } = element.getBoundingClientRect();
         return { left, bottom };
       });
-      await expect.poll(transform).toBe(`translate(${Math.floor(triggerRect.left)}px, ${triggerRect.bottom}px)`);
+      await expect.poll(transform).toBe(`translate(${Math.floor(triggerRect.left)}px, ${Math.round(triggerRect.bottom)}px)`);
 
       await pressInPage(fixture.locator('[data-anchor-ref]'));
       await expect.poll(transform).toBe(await anchorTranslate(page));
@@ -1265,7 +1298,7 @@ test.describe('<Menu.Root /> detached triggers', () => {
 
             await moveTo(page, page.getByTestId('submenu-trigger'));
             await expect(submenu(page)).toBeVisible();
-            await moveTo(page, page.getByTestId('submenu-item'));
+            await crossTo(page, page.getByTestId('submenu-item'));
             await page.mouse.up();
 
             await expect(popup(page)).toHaveCount(0);

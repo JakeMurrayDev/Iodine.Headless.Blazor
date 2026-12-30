@@ -1,0 +1,25 @@
+<span aria-hidden="true" data-base-ui-focus-guard style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+PopoverTrigger: <button aria-controls="id1" aria-expanded="true" aria-haspopup="dialog" data-base-ui-click-trigger data-popup-open id="id2" tabindex="0" type="button">
+  "Open"
+<span aria-hidden="true" data-base-ui-focus-guard style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+<span aria-hidden="true" data-base-ui-focus-guard data-type="outside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+<span aria-owns="id3" style="clip-path: inset(50%); position: fixed; top: 0; left: 0">
+<div style="display: contents">
+  PopoverPortal: <div data-base-ui-portal id="id3" style="display: none">
+    PopoverBackdrop: <div data-open role="presentation" style="user-select: none; -webkit-user-select: none">
+    PopoverPositioner: <div data-align="center" data-open data-side="bottom" role="presentation" style="position: fixed; top: 0px; left: 0px; --available-width: 100vw; --available-height: 100vh; opacity: 0; pointer-events: none;">
+      <span aria-hidden="true" data-base-ui-focus-guard data-type="inside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+      PopoverPopup: <div aria-describedby="id4" aria-labelledby="id5" data-align="center" data-base-ui-focusable data-open data-side="bottom" id="id1" role="dialog" tabindex="-1">
+        PopoverArrow: <div aria-hidden="true" data-align="center" data-open data-side="bottom" data-uncentered id="id6" style="position: absolute;">
+        PopoverViewport: <div data-iodine-viewport="id7">
+          <div data-current>
+            PopoverTitle: <h2 id="id5">
+              "Title"
+            PopoverDescription: <p id="id4">
+              "Text"
+            PopoverClose: <button tabindex="0" type="button">
+              "Close"
+      <span aria-hidden="true" data-base-ui-focus-guard data-type="inside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+<span aria-hidden="true" data-base-ui-focus-guard data-type="outside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+PopoverTrigger: <button aria-expanded="false" aria-haspopup="dialog" data-base-ui-click-trigger id="id8" tabindex="0" type="button">
+  "Closed"

@@ -226,12 +226,12 @@ public sealed class NumberFieldTestContext : IDisposable
     }
 
     /// <summary>Reports a blur of the visible input with the text it shows and the next revision, as the module does.</summary>
-    internal Task BlurAsync<TComponent>(IRenderedComponent<TComponent> cut, string text)
+    internal Task BlurAsync<TComponent>(IRenderedComponent<TComponent> cut, string text, bool again = false, int? revision = null, int after = 0, int behind = 0)
         where TComponent : IComponent
     {
         NumberFieldTwin twin = NumberFieldTwin();
-        string json = JsonSerializer.Serialize(new { text, revision = ++inputRevision, @event = new { kind = "FocusEvent", type = "blur" } });
-        return cut.InvokeAsync(() => twin.OnInputBlur(json));
+        string json = JsonSerializer.Serialize(new { text, revision = revision ?? ++inputRevision, after, behind, @event = new { kind = "FocusEvent", type = "blur" }, again });
+        return ReportAsync(() => cut.InvokeAsync(() => twin.OnInputBlur(json)));
     }
 
     private int inputRevision;
@@ -283,15 +283,15 @@ public sealed class NumberFieldTestContext : IDisposable
 
     private Task ReportAsync(Func<Task> report) => (lastReport = report)();
 
-    /// <summary>Reports the last edit or step key once more, as the module does when the connection lost it or its answer.</summary>
+    /// <summary>Reports the last edit, step key or blur once more, as the module does when the connection lost it or its answer.</summary>
     internal Task ReportAgainAsync() => lastReport();
 
-    /// <summary>Reports a step key the module prevented, with the text the input showed and the next revision.</summary>
-    internal Task KeyAsync<TComponent>(IRenderedComponent<TComponent> cut, string key, bool altKey = false, bool shiftKey = false, string? text = null)
+    /// <summary>Reports a step key the module prevented, with the text the input showed and the next revision, or the one given.</summary>
+    internal Task KeyAsync<TComponent>(IRenderedComponent<TComponent> cut, string key, bool altKey = false, bool shiftKey = false, string? text = null, bool again = false, int? revision = null, int after = 0, int behind = 0)
         where TComponent : IComponent
     {
         NumberFieldTwin twin = NumberFieldTwin();
-        string json = JsonSerializer.Serialize(new { key, text = text ?? Text, revision = ++inputRevision, @event = new { kind = "KeyboardEvent", type = "keydown", key, altKey, shiftKey } });
+        string json = JsonSerializer.Serialize(new { key, text = text ?? Text, revision = revision ?? ++inputRevision, after, behind, @event = new { kind = "KeyboardEvent", type = "keydown", key, altKey, shiftKey }, again });
         return ReportAsync(() => cut.InvokeAsync(() => twin.OnKeyStep(json)));
     }
 

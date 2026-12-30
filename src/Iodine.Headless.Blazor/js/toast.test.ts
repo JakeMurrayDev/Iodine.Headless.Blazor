@@ -39,11 +39,11 @@ interface AttachedRoot {
   reports(): ToastReport[];
 }
 
-function attachRoot(overrides: Partial<ToastOptions> = {}, element: HTMLElement = document.createElement('div')): AttachedRoot {
+function attachRoot(overrides: Partial<ToastOptions> = {}, element: HTMLElement = document.createElement('div'), synchronous = false): AttachedRoot {
   if (!element.isConnected) {
     document.body.append(element);
   }
-  const fake = createFakeTwin();
+  const fake = createFakeTwin({ synchronous });
   const handle = attach(element, options({ part: 'root', directions: ['down', 'right'], lifecycle: 0, ...overrides }), fake.twin);
   handles.push(handle);
   return { element, fake, handle, reports: () => fake.reported<ToastReport>('OnReport') };
@@ -948,6 +948,39 @@ describe('the viewport', () => {
     expect(guards.map((guard) => guard.getAttribute('tabindex'))).toEqual(['0', '0', '0']);
   });
 
+  // PSH-ARIA-05 (utils/FocusGuard.tsx:16-24): the guards Base UI renders at F6 are the buttons VoiceOver can land on.
+  for (const webkit of [true, false]) {
+    it(`port: the guards F6 makes tabbable are buttons for VoiceOver on WebKit alone (webkit=${webkit})`, { tags: webkit ? [] : ['coverage'] }, async () => {
+      vi.resetModules();
+      vi.doMock('./platform', async (importOriginal) => {
+        const { platform } = await importOriginal<typeof import('./platform')>();
+        return { platform: { ...platform, engine: { ...platform.engine, webkit }, screenReader: { voiceOver: true } } };
+      });
+      const module = await import('./toast');
+      vi.doUnmock('./platform');
+      const element = document.createElement('div');
+      element.tabIndex = -1;
+      document.body.append(element);
+      const guards = renderGuards(element, -1);
+      guards.forEach((guard) => guard.setAttribute('aria-hidden', 'true'));
+      const read = () => guards.map((guard) => [guard.getAttribute('role'), guard.getAttribute('aria-hidden')]);
+      const current = options({ part: 'viewport', empty: false, hovering: false, focused: false, hasEnding: false });
+      const handle = module.attach(element, current, createFakeTwin().twin);
+      handles.push(handle);
+      expect(read()).toEqual(Array(3).fill([null, 'true']));
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', cancelable: true }));
+      expect(read()).toEqual(Array(3).fill(webkit ? ['button', null] : [null, 'true']));
+
+      // The guards C# renders again once the list was empty are in the tab order from their first render.
+      guards.forEach((guard) => guard.remove());
+      const next = renderGuards(element, 0);
+      next.forEach((guard) => guard.setAttribute('aria-hidden', 'true'));
+      handle.update(current);
+      expect(next.map((guard) => guard.getAttribute('role'))).toEqual(Array(3).fill(webkit ? 'button' : null));
+    });
+  }
+
   // PR 385's verifier nit (issue 316's follow-up): a viewport moved into a same-origin iframe has its guards in the frame's
   // realm, where `instanceof HTMLElement` of the host window is false.
   it('port: an inner guard inside a same-origin iframe moves focus to the first focusable toast', () => {
@@ -1002,5 +1035,75 @@ describe('the viewport', () => {
     outside.focus();
     viewport.update({ handOff: { revision: 2, toPrevious: false, targetRef: 0 } }, [next]);
     expect(document.activeElement).toBe(outside);
+  });
+});
+
+// The review of the lost answers, 2026-12-17: a toast whose dismissal was lost with the connection stayed where the finger
+// had let it go.
+describe('toast module: a dismissal lost with the connection', () => {
+  it('port: the toast returns to its place once its dismissal is known to be lost with the connection', async () => {
+    vi.useFakeTimers();
+    try {
+      const root = attachRoot({ directions: ['right'] });
+      root.fake.line.set('down');
+      simulateSwipe(root.element, 100, 100, 160, 100);
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(root.element.style.transform).not.toBe('');
+
+      root.fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(3_000);
+
+      expect(root.element.style.transform).toBe('');
+      expect(root.element.hasAttribute('data-swipe-direction')).toBe(false);
+      expect(releases(root).map((release) => release.dismiss)).toEqual([true, false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('port: the toast stays where the release left it while a slow server has not taken the dismissal', { tags: ['coverage'] }, async () => {
+    vi.useFakeTimers();
+    try {
+      const root = attachRoot({ directions: ['right'] });
+      root.fake.line.set('slow');
+      simulateSwipe(root.element, 100, 100, 160, 100);
+      await vi.advanceTimersByTimeAsync(30_000);
+      root.fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(root.element.style.transform).not.toBe('');
+      expect(releases(root).map((release) => release.dismiss)).toEqual([true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('port: a dismissed toast is not moved back on WebAssembly, where no answer is lost', { tags: ['coverage'] }, async () => {
+    vi.useFakeTimers();
+    try {
+      const root = attachRoot({ directions: ['right'] }, undefined, true);
+      simulateSwipe(root.element, 100, 100, 160, 100);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(root.element.style.transform).not.toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('port: a toast that closes is not moved back later', { tags: ['coverage'] }, async () => {
+    vi.useFakeTimers();
+    try {
+      const root = attachRoot({ directions: ['right'] });
+      simulateSwipe(root.element, 100, 100, 160, 100);
+      root.element.setAttribute('data-ending-style', '');
+      root.handle.dispose();
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(releases(root).map((release) => release.dismiss)).toEqual([true]);
+      expect(root.element.getAttribute('data-swipe-direction')).toBe('right');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

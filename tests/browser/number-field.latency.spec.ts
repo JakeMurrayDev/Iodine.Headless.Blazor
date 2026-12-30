@@ -187,6 +187,7 @@ const reviewed: Sequence[] = [
   { name: '5, ArrowUp, 3, Increment', acts: ['ArrowUp', '=3', increment], text: '64', value: '64', changes: '6/keyboard 63/input-change 64/increment-press', commits: '6/keyboard 64/increment-press' },
   { name: '5, an ArrowUp the app refuses, 3, Tab', query: '?mode=refuse', acts: ['ArrowUp', '=3', 'Tab'], text: '5', value: '5', changes: '6/keyboard 53/input-change 53/input-blur', commits: '6/keyboard 53/input-blur', heldTo: 400 },
   { name: '5, ArrowUp, 3, over what the app allows, Tab', query: '?mode=cap', acts: ['ArrowUp', '=3', 'Tab'], text: '50', value: '50', changes: '6/keyboard 63/input-change 63/input-blur', commits: '6/keyboard 63/input-blur' },
+  { name: '5, ArrowUp three times while the app\'s first OnValueCommitted still runs', query: '?commit=pending', acts: ['ArrowUp', 'ArrowUp', 'ArrowUp'], text: '8', value: '8', changes: '6/keyboard 7/keyboard 8/keyboard', commits: '6/keyboard 7/keyboard 8/keyboard', heldTo: -1 },
   { name: '5, ArrowUp, 3, the app\'s own button', acts: ['ArrowUp', '=3', read], text: '63', value: '63', changes: '6/keyboard 63/input-change', commits: '6/keyboard', read: '63' },
 ];
 

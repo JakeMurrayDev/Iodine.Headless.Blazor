@@ -216,7 +216,9 @@ internal sealed class PositionerBehavior : IDisposable
         {
             // The element was removed or replaced: the module let go of the old one; a new one is attached by id.
             await ReleaseAsync();
-            if (key is null)
+
+            // The positioner can leave while the browser releases the replaced element.
+            if (key is null || disposed)
             {
                 return;
             }
@@ -273,7 +275,7 @@ internal sealed class PositionerBehavior : IDisposable
         attaching = true;
         try
         {
-            handle = element is { } attached ? await twin.AttachAsync(attached, options, references) : await twin.AttachAsync(id!, options, references);
+            handle = element is { } attached ? await twin.AttachOrThrowAsync(attached, options, references) : await twin.AttachOrThrowAsync(id!, options, references);
         }
         catch (JSException)
         {

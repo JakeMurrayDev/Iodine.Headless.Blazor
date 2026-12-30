@@ -26,6 +26,9 @@ internal sealed class ComboboxTwin(IJSRuntime jsRuntime)
     /// <summary>Represents the decision point the chips' and the input group's handles ask before a press, the consumer's <c>onMouseDown</c> veto.</summary>
     public const string PressPoint = "press";
 
+    /// <summary>Represents the method of the input's handle that says whether the item a press's click went to still shows what it did.</summary>
+    public const string ShowsClicked = "showsClicked";
+
     /// <summary>Represents the part literal of an input's handle.</summary>
     public const string InputPart = "input";
 
@@ -69,16 +72,36 @@ internal sealed class ComboboxTwin(IJSRuntime jsRuntime)
     public event Action<EventSnapshot>? DismissPressed;
 
     /// <summary>Occurs before Enter's synthetic click on the highlighted item, with the keydown the selection is attributed to, and after it, with <see langword="null"/>.</summary>
-    public event Action<EventSnapshot?>? SelectionEventReported;
+    /// <remarks>The number is the one of a kept Enter (<see cref="EnterKept"/>), or <c>0</c>.</remarks>
+    public event Action<EventSnapshot?, int>? SelectionEventReported;
+
+    /// <summary>Occurs when the page keeps an Enter for the keys before it, with the number it gives that Enter.</summary>
+    public event Action<int>? EnterKept;
 
     /// <summary>Occurs before the click of a press inside a link of an item, with its <c>href</c>, and after it, with <see langword="null"/>.</summary>
     public event Action<string?>? ItemLinkPressed;
 
+    /// <summary>Occurs when the button goes down on an item, with the id of its element and the press's number, on Server.</summary>
+    public event Action<string, int>? ItemPressed;
+
+    /// <summary>
+    /// Occurs before the click such a press ends with, where the page clicks another element than the browser would (its id), the press may have
+    /// been lost, or the element's text has changed since (<see langword="true"/>), with the press's number.
+    /// </summary>
+    public event Action<string?, int, bool>? ItemPressEnded;
+
     /// <summary>Occurs when the input's handle handled and stopped a key without a synchronous decision (Server), so the consumer's <c>onKeyDown</c> runs.</summary>
     public event Action<EventSnapshot>? KeyHandled;
 
-    /// <summary>Occurs when Enter on an open list without a highlight closes the popup, with the reason <c>none</c>.</summary>
-    public event Action<EventSnapshot>? EnterCloseRequested;
+    /// <summary>Occurs when Enter on an open list without a highlight closes the popup, with the reason <c>none</c>, and the Enter's number.</summary>
+    public event Action<EventSnapshot, int>? EnterCloseRequested;
+
+    /// <summary>Occurs when an Enter's click on the highlighted item has been dispatched, with the Enter's number, on Server.</summary>
+    public event Action<int>? EnterRan;
+
+    /// <summary>Occurs when keys at the input wait until C# is done with all the page reported before, with the question's number, on Server.</summary>
+    /// <remarks>The second number is the one to acknowledge with the text a press leaves, or <c>0</c>.</remarks>
+    public event Action<int, int>? KeysWaiting;
 
     /// <summary>Occurs when a press on the input group or the chips focused the input, Base UI's <c>input-press</c>.</summary>
     public event Action<EventSnapshot>? InputPressed;
@@ -124,17 +147,61 @@ internal sealed class ComboboxTwin(IJSRuntime jsRuntime)
     /// <summary>Receives the keydown Enter's synthetic click on the highlighted item is attributed to.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="ComboboxKeyReport"/>.</param>
     [JSInvokable]
-    public void OnSelectionEvent(string payloadJson) => SelectionEventReported?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.ComboboxKeyReport).Event);
+    public void OnSelectionEvent(string payloadJson)
+    {
+        ComboboxKeyReport report = Deserialize(payloadJson, IodineJsonContext.Default.ComboboxKeyReport);
+        SelectionEventReported?.Invoke(report.Event, report.Kept);
+        if (report.Number != 0)
+        {
+            EnterRan?.Invoke(report.Number);
+        }
+    }
+
+    /// <summary>Receives an Enter the page keeps for the keys before it.</summary>
+    /// <param name="payloadJson">The JSON of a <see cref="ComboboxKeyReport"/>.</param>
+    [JSInvokable]
+    public void OnEnterKept(string payloadJson) => EnterKept?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.ComboboxKeyReport).Number);
+
+    /// <summary>Receives the question whether C# is done with all the page reported until now, as keys at the input wait for it.</summary>
+    /// <param name="payloadJson">The JSON of a <see cref="ComboboxKeyReport"/>.</param>
+    [JSInvokable]
+    public void OnKeysWait(string payloadJson)
+    {
+        ComboboxKeyReport question = Deserialize(payloadJson, IodineJsonContext.Default.ComboboxKeyReport);
+        KeysWaiting?.Invoke(question.Number, question.Text);
+    }
 
     /// <summary>Receives a press inside a link of an item before its click is dispatched, and its end after it.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="ComboboxLinkPress"/>.</param>
     [JSInvokable]
     public void OnItemLinkPress(string payloadJson) => ItemLinkPressed?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.ComboboxLinkPress).Href);
 
+    /// <summary>Receives a press on an item as the button goes down.</summary>
+    /// <param name="payloadJson">The JSON of a <see cref="ComboboxItemPress"/>.</param>
+    [JSInvokable]
+    public void OnItemPress(string payloadJson)
+    {
+        ComboboxItemPress press = Deserialize(payloadJson, IodineJsonContext.Default.ComboboxItemPress);
+        ItemPressed?.Invoke(press.Id, press.Number);
+    }
+
+    /// <summary>Receives the end of a press on an item before its click is dispatched.</summary>
+    /// <param name="payloadJson">The JSON of a <see cref="ComboboxItemPressEnd"/>.</param>
+    [JSInvokable]
+    public void OnItemPressEnd(string payloadJson)
+    {
+        ComboboxItemPressEnd end = Deserialize(payloadJson, IodineJsonContext.Default.ComboboxItemPressEnd);
+        ItemPressEnded?.Invoke(end.Id, end.Number, end.Changed);
+    }
+
     /// <summary>Receives Enter on an open list without a highlight.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="ComboboxKeyReport"/>.</param>
     [JSInvokable]
-    public void OnEnterClose(string payloadJson) => EnterCloseRequested?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.ComboboxKeyReport).Event ?? EventSnapshot.CreatePlaceholder());
+    public void OnEnterClose(string payloadJson)
+    {
+        ComboboxKeyReport report = Deserialize(payloadJson, IodineJsonContext.Default.ComboboxKeyReport);
+        EnterCloseRequested?.Invoke(report.Event ?? EventSnapshot.CreatePlaceholder(), report.Number);
+    }
 
     /// <summary>Receives a press on the input group or the chips that focused the input.</summary>
     /// <param name="payloadJson">The JSON of an <see cref="EventSnapshot"/>.</param>

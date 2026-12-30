@@ -138,6 +138,9 @@ public sealed partial class TooltipPopup : PartBase<TooltipPopupState>
     protected override bool UsesGeneratedId => RenderFunction is not null;
 
     /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
+    /// <inheritdoc />
     private protected override Func<AttributeList, bool>? TransitionsOpen => TransitionsOpenMarker.DataOpen;
 
     /// <inheritdoc />

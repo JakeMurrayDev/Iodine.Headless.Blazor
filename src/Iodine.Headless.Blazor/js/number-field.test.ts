@@ -2,10 +2,11 @@
 // the orchestrator 2026-11-18; ADR 04 Amendments 2026-11-18): the visible input's `value` handover with the revision rule,
 // and the focus and blur reports with their `defaultPrevented` checks and the `input-focus` / `input-blur` decision points
 // (fallback run). 6b adds the gate, paste, wheel and scrub.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { attach, HELD_SUBMIT_BOUND_MS, resetInputRevisionsForTest, type NumberFieldInputOptions, type NumberFieldOptions } from './number-field';
-import type { TwinHandle } from './twin';
+import type { DotNetTwin, TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin, type FakeTwinOptions } from './test-support/fake-twin';
+import { errorsOfKeylessEvents } from './test-support/keyless-events';
 
 const handles: TwinHandle[] = [];
 
@@ -178,6 +179,12 @@ describe('number-field module: the input role', () => {
 
       expect(event.defaultPrevented).toBe(true);
       expect(fake.reports).toEqual([]);
+    });
+
+    it("port: the browser's autofill, whose keydown has no key, throws nothing (NUM-KEY-05)", () => {
+      const { input, fake } = mount(EN_US, {}, '12');
+
+      expect([errorsOfKeylessEvents(input), fake.reports]).toEqual([[], []]);
     });
 
     it('port: lets every supported numeral system and the allowed set through (NUM-KEY-06, NUM-KEY-07)', () => {
@@ -513,6 +520,43 @@ describe('number-field module: the input role', () => {
       });
     });
 
+    // Blazor tells C# of a key at once, and the report of its step waits behind the submission. C# kept the application's word on the last key alone,
+    // so a step the application had prevented was made (2026-12-30).
+    it('port: a step that waited behind a submission says how many keys came behind it (NUM-KEY-11)', async () => {
+      const { input, hidden, handle, fake } = mount({ ...EN_US, hidden: '' });
+      const { button, submits } = form(input, hidden);
+      type(input, '5');
+      button.click();
+      for (const pressed of ['ArrowUp', '1', 'ArrowUp', 'ArrowDown']) {
+        key(input, { key: pressed });
+      }
+      const sent = () => fake.reported<{ key: string; behind?: number }>('OnKeyStep').map((step) => [step.key, step.behind]);
+      expect([submits, sent()]).toEqual([[], []]);
+
+      hidden.value = '5';
+      handle.update(optionsJson({ value: '5', revision: 1, hidden: '5' }));
+      await vi.waitFor(() => expect(sent()).toEqual([['ArrowUp', 3], ['ArrowUp', 1], ['ArrowDown', undefined]]));
+      expect(submits).toHaveLength(1);
+    });
+
+    // On a busy page the second key can come before the task that sends the first one's step. Blazor's listener is on the document.
+    it('port: the step of a key goes ahead of Blazor\'s event of the next one (NUM-KEY-11)', () => {
+      const order: string[] = [];
+      let steps = () => 0;
+      const blazor = () => order.push(`key behind ${steps()} steps`);
+      document.addEventListener('keydown', blazor);
+      try {
+        const { input, fake } = mount(EN_US);
+        steps = () => fake.reported('OnKeyStep').length;
+        key(input, { key: 'ArrowUp' });
+        key(input, { key: 'ArrowUp' });
+        key(input, { key: '1' });
+        expect(order).toEqual(['key behind 0 steps', 'key behind 1 steps', 'key behind 2 steps']);
+      } finally {
+        document.removeEventListener('keydown', blazor);
+      }
+    });
+
     it('port: a held submit goes ahead when the field is disposed (F7)', () => {
       const { input, hidden, handle } = mount(EN_US);
       const { button, submits } = form(input, hidden);
@@ -607,6 +651,187 @@ describe('number-field module: the input role', () => {
 
       expect(fake.reported('OnKeyStep')).toHaveLength(1);
     });
+
+    // Blazor sends nothing again, so C# asks the application itself about an event that went with the connection (2026-12-30).
+    it('port: says so where it is sent again, and so does the report of a blur (NUM-KEY-11, NUM-EVT-14)', () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+      try {
+        const { input, fake } = mount(EN_US);
+        key(input, { key: 'ArrowUp' });
+        input.dispatchEvent(new FocusEvent('blur'));
+        vi.advanceTimersByTime(2_000);
+
+        const reports = fake.reports.filter(({ method }) => method !== 'OnEventBehind').map(({ method, payload }) => [method, (payload as { again?: boolean }).again]);
+        expect(reports).toEqual([['OnKeyStep', undefined], ['OnInputBlur', undefined], ['OnKeyStep', true], ['OnInputBlur', true]]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // Blazor tells C# of the key first. A lost one that went again before the key's own report took the application's word on that key (2026-12-30).
+    it('port: a lost one does not go again between a key and the report of its step (NUM-KEY-11)', () => {
+      vi.stubGlobal('MessageChannel', undefined);
+      vi.useFakeTimers();
+      try {
+        const { input, fake } = mount(EN_US);
+        const sent = () => fake.reported<{ revision: number }>('OnKeyStep').map(({ revision }) => revision);
+        key(input, { key: 'ArrowUp' });
+        vi.advanceTimersByTime(490);
+        key(input, { key: 'ArrowUp' });
+        vi.setSystemTime(Date.now() + 20);
+        vi.advanceTimersByTime(10);
+        expect(sent()).toEqual([1, 2]);
+
+        key(input, { key: 'ArrowUp' });
+        vi.advanceTimersByTime(10);
+        expect(sent()).toEqual([1, 2, 1, 2, 3]);
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    // C# takes each number once, so a step that came first passed for the lost ones ahead of it (2026-12-30).
+    it('port: names the report before it while that one has no answer, and a digit does not where its text has every edit before it', () => {
+      const { input, fake, handle } = mount(EN_US);
+      const type = (text: string): void => {
+        input.dispatchEvent(new Event('beforeinput', { bubbles: true }));
+        input.value = text;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const sent = (): unknown[] => {
+        const all = fake.reports.filter(({ method }) => method !== 'OnEventBehind').map(({ method, payload }) => [method, (payload as { revision: number }).revision, (payload as { after?: number }).after]);
+        fake.reports.length = 0;
+        return all;
+      };
+
+      key(input, { key: 'ArrowUp' });
+      key(input, { key: 'ArrowUp' });
+      input.dispatchEvent(new FocusEvent('blur'));
+      expect(sent()).toEqual([['OnKeyStep', 1, undefined], ['OnKeyStep', 2, 1], ['OnInputBlur', 3, 2]]);
+
+      handle.update(JSON.stringify({ value: '2', revision: 3 }));
+      type('21');
+      type('213');
+      key(input, { key: 'ArrowUp' });
+      type('2134');
+      expect(sent()).toEqual([['OnInputChange', 4, undefined], ['OnInputChange', 5, undefined], ['OnKeyStep', 6, 5], ['OnInputChange', 7, 6]]);
+    });
+  });
+
+  // 2026-12-30: C# leaves a report that names one it has not had. Behind one the page did not send again it left every later one, and the field was
+  // dead: no step was made and its form never went.
+  describe('behind a report the connection took, with a C# that leaves what comes ahead of it', () => {
+    /** A number of 5 in a form, C#'s side of it, and a scrub area with a twin of its own; `shown` is what the person made of it before the module listened. */
+    function serve(shown = '5') {
+      // A key's step waits for the end of its dispatch, here on the test's clock.
+      vi.stubGlobal('MessageChannel', undefined);
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      });
+      const line = { up: true, scrubs: true };
+      const done: string[] = [];
+      let received = 0;
+      let value = 5;
+      const answer = () => {
+        const [text, revision] = [String(value), received];
+        setTimeout(() => {
+          hidden.value = text;
+          handle.update(optionsJson({ value: text, revision, hidden: text }));
+        }, 20);
+      };
+      const serverTwin = (isScrub: boolean): DotNetTwin => ({
+        invokeMethod() {
+          throw new Error('The current dispatcher does not support synchronous calls from JS to .NET.');
+        },
+        invokeMethodAsync<T>(method: string, message = 'null') {
+          if (isScrub && !line.scrubs) {
+            return Promise.reject<T>(new Error("There is no tracked object with id '3'. Perhaps the DotNetObjectReference instance was already disposed."));
+          }
+          const { revision = 0, after = 0 } = (JSON.parse(message as string) ?? {}) as { revision?: number; after?: number };
+          // A message over the limit goes with the connection.
+          if (line.up && (message as string).length < 32_000 && revision > 0 && after <= received) {
+            if (revision > received) {
+              received = revision;
+              value += method === 'OnKeyStep' ? 1 : 0;
+              done.push(method);
+            }
+            answer();
+          }
+          return Promise.resolve(undefined as T);
+        },
+      });
+      document.body.innerHTML = '<form><input value="5"><input type="number"></form><span></span>';
+      const form = document.querySelector('form')!;
+      const [input, hidden] = form.querySelectorAll('input') as unknown as [HTMLInputElement, HTMLInputElement];
+      const area = document.querySelector('span')!;
+      input.value = shown;
+      const handle = attach(input, optionsJson({ ...EN_US, value: '5', hidden: '5' }), serverTwin(false), [hidden]);
+      const scrub = attach(area, JSON.stringify({ part: 'scrub' }), serverTwin(true), [input]);
+      handles.push(handle, scrub);
+      const posts: string[] = [];
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        posts.push(hidden.value);
+      });
+      /** The application's own update, which answers no report. */
+      const update = () => handle.update(optionsJson({ value: String(value), revision: received, hidden: String(value) }));
+      return { line, done, posts, form, input, area, scrub, update };
+    }
+
+    const lost: [string, () => ReturnType<typeof serve>, string[], string][] = [
+      [
+        'while the application changes the value several times a second',
+        () => {
+          const page = serve();
+          page.line.up = false;
+          key(page.input, { key: 'ArrowUp' });
+          vi.advanceTimersByTime(10);
+          page.line.up = true;
+          setInterval(page.update, 400);
+          return page;
+        },
+        ['OnKeyStep', 'OnKeyStep'],
+        '7',
+      ],
+      [
+        'which was too long for a message',
+        // The person has left the field too: the blur names the text.
+        () => serve(`5${'1'.repeat(40_000)}`),
+        ['OnInputBlur', 'OnKeyStep'],
+        '6',
+      ],
+      [
+        'which was the step of a scrub area that has gone',
+        () => {
+          const page = serve();
+          page.line.up = false;
+          page.area.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+          page.area.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, movementX: 4 }));
+          page.line.up = true;
+          page.line.scrubs = false;
+          page.scrub.dispose();
+          return page;
+        },
+        ['OnKeyStep'],
+        '6',
+      ],
+    ];
+    for (const [report, lose, done, value] of lost) {
+      // The base makes the step behind the two that never go again, as it leaves no report.
+      it(`port: a step is made and the form goes, ${report}`, { tags: report.startsWith('which') ? ['coverage'] : [] }, async () => {
+        const page = lose();
+        await vi.advanceTimersByTimeAsync(100);
+        key(page.input, { key: 'ArrowUp' });
+        await vi.advanceTimersByTimeAsync(3_000);
+        page.form.requestSubmit();
+        await vi.advanceTimersByTimeAsync(3_000);
+
+        expect([page.done, page.input.value, page.posts]).toEqual([done, value, [value]]);
+      });
+    }
   });
 
   describe('paste', () => {
@@ -623,6 +848,32 @@ describe('number-field module: the input role', () => {
       handle.update(optionsJson({ ...EN_US, value: '1453', revision: 1, version: 1, caret: [3, 3] }));
       expect(input.value).toBe('1453');
       expect([input.selectionStart, input.selectionEnd]).toEqual([3, 3]);
+    });
+
+    // 2026-12-30: Blazor Server closed the connection at the message, and again each time the module sent it again.
+    it('port: on Server a text longer than any number changes nothing, and C# does not hear of it (NUM-EVT-16)', () => {
+      const { input, fake } = mount(EN_US, {}, '12');
+
+      expect(paste(input, '9'.repeat(40_000)).defaultPrevented).toBe(true);
+      expect([input.value, fake.reports]).toEqual(['12', []]);
+
+      paste(input, '3');
+      expect(fake.reported<{ text: string; revision: number }>('OnInputPaste')).toEqual([expect.objectContaining({ text: '123', revision: 1 })]);
+    });
+
+    // 2026-12-30: with the mouse the text went to C# all the same, the connection closed, and an Enter behind it sent nothing.
+    it('port: on Server a text longer than any number dropped into the field changes nothing either (NUM-EVT-15)', () => {
+      const { input, fake } = mount(EN_US, {}, '12');
+      const drop = (text: string): void => {
+        input.dispatchEvent(new Event('beforeinput', { bubbles: true }));
+        type(input, text);
+      };
+
+      drop(`12${'9'.repeat(40_000)}`);
+      expect([input.value, fake.reports]).toEqual(['12', []]);
+
+      drop('123');
+      expect(fake.reported<{ text: string; revision: number }>('OnInputChange')).toEqual([expect.objectContaining({ text: '123', revision: 1 })]);
     });
 
     it('port: a clipboard that throws warns once, with the development checks on, and lets the browser paste (NUM-EDGE-03)', () => {

@@ -5,7 +5,7 @@
 // `handleInputFocus`, `requestSubmit`). C# owns normalization and distribution: the module reports each edit once and
 // writes the slot values C# answers.
 import { decide } from './decide';
-import { contains, getTarget, ownerWindow, platform as runtimePlatform, selectAll, trackComposition, writeTextValue } from './dom';
+import { contains, getTarget, isKeyless, ownerWindow, platform as runtimePlatform, selectAll, trackComposition, writeTextValue } from './dom';
 import type { CompositionTracker, Platform } from './dom';
 import { eventInfo } from './event-info';
 import type { EventInfo } from './event-info';
@@ -67,6 +67,9 @@ export interface OtpFieldOptions extends TwinOptions {
 
 /** The keys, besides characters, that change the code or move between its slots. */
 const EDIT_KEYS = new Set(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
+
+/** The characters of a pasted text C# hears of on Server: Blazor closes the connection at a message over 32 KB. */
+const LONGEST_PASTE = 4_000;
 
 /** The kinds of edit the module reports. */
 export type OtpFieldEditKind = 'input' | 'paste' | 'backspace' | 'delete' | 'clear';
@@ -534,7 +537,7 @@ function attachWith(
       }
       return;
     }
-    if (edit(index, 'paste', raw, event, false)) {
+    if (edit(index, 'paste', twin.synchronous ? raw : raw.slice(0, LONGEST_PASTE), event, false)) {
       event.preventDefault();
     }
   };
@@ -560,7 +563,7 @@ function attachWith(
   // OTPFieldInput.tsx:219-304.
   const onKeyDown = (event: KeyboardEvent) => {
     const index = indexOf(event.target);
-    if (index < 0 || disposed) {
+    if (index < 0 || disposed || isKeyless(event)) {
       return;
     }
     const slot = event.target as HTMLInputElement;

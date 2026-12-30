@@ -89,7 +89,7 @@ By default, `SelectValue` renders the value as text.
 Passing the `Items` parameter to `SelectRoot` renders the matching label for the selected value instead. Each item is a `LabeledValue<TValue>`, a value with its label:
 
 ```razor title="Items"
-<SelectRoot TValue="string?" Items="@items">
+<SelectRoot Items="@items">
     <SelectValue />
 </SelectRoot>
 
@@ -109,11 +109,14 @@ Passing the `Items` parameter to `SelectRoot` renders the matching label for the
 The `ValueContent` template of `SelectValue` renders a formatted value. Its context is the selected value:
 
 ```razor title="Lookup map"
-<SelectValue>
-    <ValueContent Context="value">
-        <span style="font-family: @value">@fonts[value]</span>
-    </ValueContent>
-</SelectValue>
+<SelectRoot TValue="string" DefaultValue="@("serif")">
+    <SelectValue>
+        <ValueContent Context="value">
+            <span style="font-family: @value">@fonts[value]</span>
+        </ValueContent>
+    </SelectValue>
+    ...
+</SelectRoot>
 
 @code {
     private static readonly Dictionary<string, string> fonts = new()
@@ -164,7 +167,7 @@ To show a placeholder, use the `Placeholder` content of `SelectValue`:
 With a placeholder, the user cannot clear the selected value from the select itself. If the value should be clearable from the popup (rather than with a separate "reset" button), render a `null` item in the list itself, and give it a label in `Items`:
 
 ```razor title="Clearable item"
-<SelectRoot TValue="string?" Items="@items">
+<SelectRoot Items="@items">
     <SelectValue />
     ...
     <SelectItem Value="@((string?)null)">

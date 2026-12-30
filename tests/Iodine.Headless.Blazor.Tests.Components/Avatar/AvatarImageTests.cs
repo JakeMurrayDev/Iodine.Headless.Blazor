@@ -98,6 +98,25 @@ public sealed class AvatarImageTests : IDisposable
         Assert.Equal([ImageLoadingStatus.Loading, ImageLoadingStatus.Loaded], cut.Instance.Statuses);
     }
 
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29; useImageLoadingStatus calls the callback and sets the root's status in one
+    // effect, AvatarImage.tsx): the fallback stayed beside the loaded image, and for good where the first of two callbacks ended last.
+    [Fact(DisplayName = "port: the fallback leaves with the loaded image while the asynchronous OnLoadingStatusChange still runs, whichever call ends last")]
+    [Trait("Requirement", "AVA-EVT-01")]
+    [Trait("Requirement", "AVA-STA-09")]
+    public async Task The_fallback_leaves_while_the_asynchronous_OnLoadingStatusChange_still_runs()
+    {
+        Dictionary<ImageLoadingStatus, TaskCompletionSource> calls = new() { [ImageLoadingStatus.Loading] = new(), [ImageLoadingStatus.Loaded] = new() };
+        IRenderedComponent<AvatarHarness> cut = interop.Render(p => p.Add(x => x.Src, "avatar.png").Add(x => x.StatusChange, status => calls[status].Task));
+
+        interop.ReportImage(cut, "loading");
+        interop.ReportImage(cut, "loaded");
+
+        Assert.Empty(cut.FindAll("[data-testid=fallback]"));
+        await cut.InvokeAsync(calls[ImageLoadingStatus.Loaded].SetResult);
+        await cut.InvokeAsync(calls[ImageLoadingStatus.Loading].SetResult);
+        Assert.Empty(cut.FindAll("[data-testid=fallback]"));
+    }
+
     [Fact(DisplayName = "fires when the image errors")]
     [Trait("Requirement", "AVA-EVT-01")]
     [Trait("Requirement", "AVA-STA-09")]

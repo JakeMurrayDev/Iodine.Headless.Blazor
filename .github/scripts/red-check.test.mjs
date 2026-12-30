@@ -87,6 +87,17 @@ describe('the list of titles Playwright runs against the base', () => {
     expect(redCheck.playwrightTestList(listing, ['tests/browser/tabs.spec.ts::indicator > odd \u203a title'])).toEqual(['tabs.spec.ts \u203a indicator']);
     expect(redCheck.playwrightTestList(listing, ['tests/browser/tabs.spec.ts::indicator > stays '])).toEqual(['tabs.spec.ts \u203a indicator']);
   });
+
+  // Playwright loads the files a line names, and then keeps the tests whose own source file a line names.
+  it('names the file a shared suite is written in, beside the spec that runs it', () => {
+    const suites = [{ title: 'conformance', file: 'suites/triggers.ts', specs: [{ ...spec('returns the focus'), file: 'suites/triggers.ts' }] }];
+    const shared = JSON.stringify({ suites: [{ title: 'dialog.spec.ts', file: 'dialog.spec.ts', specs: [{ ...spec('opens'), file: 'dialog.spec.ts' }], suites }] });
+    expect(redCheck.playwrightTestList(shared, ['tests/browser/dialog.spec.ts::conformance > returns the focus', 'tests/browser/dialog.spec.ts::opens'])).toEqual([
+      'dialog.spec.ts \u203a opens',
+      'dialog.spec.ts \u203a conformance \u203a returns the focus',
+      'suites/triggers.ts \u203a conformance \u203a returns the focus',
+    ]);
+  });
 });
 
 describe('Playwright output lists a test once per project', () => {

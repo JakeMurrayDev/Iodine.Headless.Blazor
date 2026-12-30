@@ -257,7 +257,7 @@ test.describe('<Accordion.Trigger />', () => {
 });
 
 test.describe('<Accordion.Panel />', () => {
-  test('warns when hiddenUntilFound overrides keepMounted={false}', async ({ page, mode }) => {
+  test('warns when hiddenUntilFound overrides keepMounted={false}', { tag: '@development' }, async ({ page, mode }) => {
     const fixture = await gotoAccordion(page, mode, 'accordion-hidden-until-found');
     const panel = accordionCase(fixture, 'root-warning').container.getByText('Panel');
 
@@ -268,7 +268,7 @@ test.describe('<Accordion.Panel />', () => {
     );
   });
 
-  test('warns when a panel enables hiddenUntilFound and disables keepMounted', async ({ page, mode }) => {
+  test('warns when a panel enables hiddenUntilFound and disables keepMounted', { tag: '@development' }, async ({ page, mode }) => {
     const fixture = await gotoAccordion(page, mode, 'accordion-hidden-until-found');
     const panel = accordionCase(fixture, 'panel-warning').container.getByText('This is panel content');
 

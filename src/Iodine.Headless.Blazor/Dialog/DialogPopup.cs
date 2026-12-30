@@ -156,6 +156,9 @@ public sealed partial class DialogPopup : PartBase<DialogPopupState>
     /// <inheritdoc />
     protected override StateAttributesMapping<DialogPopupState>? StateAttributesMapping => s_mapping;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Context as IConsumerTaskOwner;
+
     // For the fixtures: completes once the transitions, focus and floating handles are attached.
     internal Task TwinAttached => behavior?.TwinAttached ?? Task.CompletedTask;
 

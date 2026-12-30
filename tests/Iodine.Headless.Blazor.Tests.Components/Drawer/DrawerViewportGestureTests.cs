@@ -162,6 +162,22 @@ public sealed class DrawerViewportGestureTests : IDisposable
         });
     }
 
+    // Issue 550: the module sends a request again when the connection took it or the answer to its call; it is made once.
+    [Fact(DisplayName = "port: a snap point request the module sends again is made once")]
+    [Trait("Requirement", "DRW-PTR-11")]
+    public async Task A_snap_point_request_the_module_sends_again_is_made_once()
+    {
+        IRenderedComponent<IComponent> cut = test.Context.Render(Drawer(snapPoints: [0.5, "200px"], defaultSnapPoint: "200px"));
+        cut.WaitForAssertion(() => Assert.Single(ViewportAttaches()));
+
+        foreach (string request in new[] { """{"request":1,"index":0""", """{"request":1,"index":0""", """{"request":2,"index":1""", """{"request":1,"index":0""" })
+        {
+            await cut.InvokeAsync(() => Twin().OnSnapPointRequest($$"""{{request}},"event":{{ReleaseJson}}}"""));
+        }
+
+        Assert.Equal([((SnapPointValue?)0.5, EventReason.Swipe), ((SnapPointValue?)"200px", EventReason.Swipe)], snapChanges);
+    }
+
     [Fact(DisplayName = "port: a snap point report selects the indexed snap point with reason swipe and answers it in the next update")]
     [Trait("Requirement", "DRW-PTR-11")]
     public async Task A_snap_point_report_selects_the_snap_point_and_answers_it()

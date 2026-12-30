@@ -12,11 +12,15 @@ import {
   enableFocusInside,
   enqueueFocus,
   getTabbableNearElement,
+  hearTriggerGuard,
   isTabbable,
   markOthers,
   dropReferenceFocusOut,
+  noteGuardFocus,
   noteReferenceFocusOut,
+  returnReferenceFocus,
   resetFocusManagerState,
+  returnFocus,
   tabbable,
   updateByElement,
   type FocusManagerOptions,
@@ -26,10 +30,10 @@ import {
 } from './focus-manager';
 import { attach as attachComposite, LIST_OPEN_REQUEST_REPORT, type CompositeOptions } from './composite';
 import { attach as attachPortal, getPortalState } from './portal';
-import { claimSessionClose, getSession, resetInteractionsForTest } from './interactions';
+import { awaitSessionAnswer, claimSessionClose, COLLAPSED_REOPEN_KEY, getSession, LIST_KEPT_KEYS_KEY, moveByTab, noteCloseRequest, resetInteractionsForTest, type CloseBehindKeptKeys } from './interactions';
 import { createPopupHarness, type PopupHarness } from './test-support/interactions-harness';
 import { resetFrameScheduler } from './transitions';
-import type { TwinHandle } from './twin';
+import { createTwinChannel, type TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
 
 // utils/visuallyHidden.ts, as React writes it onto `element.style` (unitless numbers become px).
@@ -418,6 +422,46 @@ describe('tabbable', () => {
     expect(tabbable(document.body)).toEqual(direction === 1 ? [peer, other] : [other, peer]);
     expect(getTabbableNearElement(anchor, direction)).toBe(peer);
     expect(getTabbableNearElement(anchor, direction === 1 ? -1 : 1)).toBe(other);
+  });
+});
+
+// ADR 04 Amendments 2026-12-29, "a Tab that waited moves in the browser's order": measured in Chromium, and the positive `tabindex` in WebKit too.
+describe('the move of a Tab that waited', () => {
+  const page = (html: string): void => {
+    document.body.innerHTML = html;
+  };
+  const moved = (from: string, backwards = false): string => {
+    byTestId(from).focus();
+    moveByTab(byTestId(from), backwards);
+    return document.activeElement!.getAttribute('data-testid')!;
+  };
+  const button = (id: string, tabIndex = 0): string => `<button data-testid="${id}" tabindex="${tabIndex}"></button>`;
+  const radio = (id: string, attributes = ''): string => `<input type="radio" name="size" data-testid="${id}" ${attributes}>`;
+
+  it('port: positive tabindexes come first, in ascending order', () => {
+    page(button('a') + button('two', 2) + button('b') + button('one', 1) + button('second two', 2));
+
+    expect(['one', 'two', 'second two', 'a'].map((from) => moved(from))).toEqual(['two', 'second two', 'a', 'b']);
+    expect(['b', 'a', 'second two', 'two'].map((from) => moved(from, true))).toEqual(['a', 'second two', 'two', 'one']);
+  });
+
+  it('port: from an element outside the order the move goes on from its place in the page', () => {
+    page(button('a') + button('one', 1) + button('item', -1) + button('b'));
+
+    expect([moved('item'), moved('item', true)]).toEqual(['b', 'one']);
+  });
+
+  it('port: a radio group with none chosen is entered at its first radio, and backwards at its last', () => {
+    page(button('before') + radio('small') + radio('medium') + radio('large') + radio('huge', 'disabled') + button('after'));
+
+    expect([moved('before'), moved('after', true)]).toEqual(['small', 'large']);
+    expect(['small', 'medium', 'large'].map((from) => [moved(from), moved(from, true)])).toEqual(Array(3).fill(['after', 'before']));
+  });
+
+  it('port: a radio group is entered at its chosen radio from both sides', () => {
+    page(button('before') + radio('small') + radio('medium', 'checked') + radio('large') + button('after'));
+
+    expect([moved('before'), moved('after', true)]).toEqual(['medium', 'medium']);
   });
 });
 
@@ -1499,6 +1543,176 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(reference);
     });
 
+    it('port: focus lost inside the leaving popup is no return target when what opened it is gone', async () => {
+      // A menu item opened the dialog and went away with its menu; the `portal` module puts the popup back hidden before the
+      // manager stops, so the field inside loses focus to the body while it is still connected.
+      const trigger = element('button', 'trigger', { id: 'trigger' });
+      const menu = element('div', undefined, { id: 'menu', 'data-open': '' });
+      const item = element('button', 'item');
+      menu.append(item);
+      const floating = element('div', undefined, { 'data-open': '' });
+      const field = element('input');
+      floating.append(field);
+      document.body.append(trigger, menu);
+      trigger.focus();
+
+      const opener = attachManager(menu);
+      await settle();
+      expect(document.activeElement).toBe(item);
+
+      document.body.append(floating);
+      const manager = attachManager(floating, { openInteractionType: null });
+      await settle();
+      expect(document.activeElement).toBe(field);
+      opener.handle.dispose();
+      menu.remove();
+      await settle();
+
+      field.blur();
+      floating.removeAttribute('data-open');
+      manager.handle.dispose();
+      await settle();
+
+      expect(document.activeElement).toBe(trigger);
+    });
+
+    // Base UI stops the manager in the commit that hides the popup (`disabled={!mounted}`); C# says so a round trip later.
+    it.each([
+      ['the popup', true],
+      ['its positioner', false],
+    ])('port: the batch that hides %s returns the focus, before C# stops the manager', async (_, treatPopupAsFloatingElement) => {
+      const trigger = element('button', 'trigger', { id: 'trigger' });
+      const positioner = element('div');
+      const popup = element('div', undefined, { 'data-open': '' });
+      const field = element('button', 'field');
+      popup.append(field);
+      positioner.append(popup);
+      document.body.append(trigger, positioner);
+      trigger.focus();
+      const manager = attachManager(popup, { domReferenceId: 'trigger', treatPopupAsFloatingElement });
+      await settle();
+      expect(document.activeElement).toBe(field);
+
+      popup.removeAttribute('data-open');
+      await settle();
+      expect(document.activeElement).toBe(field);
+      (treatPopupAsFloatingElement ? popup : positioner).setAttribute('hidden', '');
+      await settle();
+      expect(document.activeElement).toBe(trigger);
+
+      // The popup stays mounted and opens again: the manager works as on the first open.
+      manager.update({ disabled: true });
+      await settle();
+      (treatPopupAsFloatingElement ? popup : positioner).removeAttribute('hidden');
+      popup.setAttribute('data-open', '');
+      manager.update({ disabled: false });
+      await settle();
+      expect(document.activeElement).toBe(field);
+    });
+
+    // The scenario suite, 2026-12-15: a confirmation dialog closed while the menu behind it still animated out, and C# stopped
+    // both managers in one task, so the menu's took the focus out of the dialog that was on top.
+    it('port: a popup that was left long before it goes takes no focus from the one that just returned it', async () => {
+      const trigger = element('button', 'trigger', { id: 'trigger' });
+      const menu = element('div', undefined, { 'data-open': '' });
+      menu.append(element('button', 'item'));
+      const opener = element('button', 'opener', { id: 'opener' });
+      const dialog = element('div', undefined, { 'data-open': '' });
+      const field = element('button', 'field');
+      dialog.append(field);
+      document.body.append(trigger, menu, opener);
+      trigger.focus();
+      const leavingMenu = attachManager(menu, { domReferenceId: 'trigger' });
+      await settle();
+      menu.removeAttribute('data-open');
+      await settle();
+      opener.focus();
+      document.body.append(dialog);
+      const leavingDialog = attachManager(dialog, { domReferenceId: 'opener' });
+      await settle();
+      expect(document.activeElement).toBe(field);
+
+      dialog.removeAttribute('data-open');
+      await settle();
+      // A browser takes the focus from an element it hides; jsdom does not.
+      field.blur();
+      dialog.setAttribute('hidden', '');
+      await settle();
+      menu.setAttribute('hidden', '');
+      await settle();
+      leavingDialog.handle.dispose();
+      leavingMenu.handle.dispose();
+      await settle();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    // The scenario suite, 2026-12-16: Base UI's item has left the document with its menu by the time the dialog returns focus.
+    it('port: a dialog a menu item opened returns focus past the item when one batch hides both', async () => {
+      const trigger = element('button', 'trigger', { id: 'trigger' });
+      const menu = element('div', undefined, { 'data-open': '' });
+      const item = element('button', 'item');
+      menu.append(item);
+      const dialog = element('div', undefined, { 'data-open': '' });
+      const field = element('button', 'field');
+      dialog.append(field);
+      document.body.append(trigger, menu);
+      trigger.focus();
+      attachManager(menu, { domReferenceId: 'trigger' });
+      await settle();
+      expect(document.activeElement).toBe(item);
+      menu.removeAttribute('data-open');
+      document.body.append(dialog);
+      attachManager(dialog, { domReferenceId: undefined });
+      await settle();
+      expect(document.activeElement).toBe(field);
+
+      dialog.removeAttribute('data-open');
+      await settle();
+      menu.setAttribute('hidden', '');
+      dialog.setAttribute('hidden', '');
+      await settle();
+      expect(document.activeElement).toBe(trigger);
+    });
+
+    // Closed before the attach arrived: what C# sends next, such as the element its resolver answered, names the target.
+    it('port: a popup hidden before the manager attached returns the focus when C# stops the manager', { tags: ['coverage'] }, async () => {
+      const trigger = element('button', 'trigger', { id: 'trigger' });
+      const target = element('input', 'target', { id: 'target' });
+      const popup = element('div', undefined, { hidden: '' });
+      popup.append(element('button', 'close'));
+      document.body.append(trigger, target, popup);
+      const manager = attachManager(popup, { domReferenceId: 'trigger' });
+      await settle();
+      expect(document.activeElement).toBe(document.body);
+
+      manager.update({ returnFocusId: 'target', explicitReturnFocus: true });
+      manager.handle.dispose();
+      await settle();
+      expect(document.activeElement).toBe(target);
+    });
+
+    it('port: a popup closed before the manager attached and hidden after it waits for the target C# sends', { tags: ['coverage'] }, async () => {
+      const trigger = element('button', 'trigger', { id: 'trigger' });
+      const target = element('input', 'target', { id: 'target' });
+      const popup = element('div');
+      const close = element('button', 'close');
+      popup.append(close);
+      document.body.append(trigger, target, popup);
+      close.focus();
+      const manager = attachManager(popup, { domReferenceId: 'trigger' });
+      await settle();
+
+      close.blur();
+      popup.setAttribute('hidden', '');
+      await settle();
+      expect(document.activeElement).toBe(document.body);
+
+      manager.update({ returnFocusId: 'target', explicitReturnFocus: true });
+      manager.handle.dispose();
+      await settle();
+      expect(document.activeElement).toBe(target);
+    });
+
     it('does not return focus while open when the reference changes', async () => {
       const first = element('button', 'first', { id: 'first' });
       const second = element('button', 'second', { id: 'second' });
@@ -1605,6 +1819,127 @@ describe('FloatingFocusManager', () => {
       await unmount(byKeyboard);
 
       expect(document.activeElement).toBe(app.reference);
+    });
+
+    // Issue 552 (ADR 04 Amendments 2026-12-20): the popup was shown and closed again before its handle attached.
+    describe('a close before the handle attached', () => {
+      it('port: returns the focus to the anchor from the page itself, and to an explicit target from anywhere', async () => {
+        const app = renderApp();
+        returnFocus(JSON.stringify({ domReferenceId: 'reference' } satisfies FocusManagerOptions));
+        await settle();
+        expect(document.activeElement).toBe(app.reference);
+
+        app.last.focus();
+        returnFocus(JSON.stringify({ domReferenceId: 'reference' } satisfies FocusManagerOptions));
+        await settle();
+        expect(document.activeElement).toBe(app.last);
+
+        app.floating.setAttribute('data-open', '');
+        app.last.before(app.floating);
+        returnFocus(JSON.stringify({ domReferenceId: 'reference', returnFocusId: 'two' } satisfies FocusManagerOptions));
+        await settle();
+        expect(document.activeElement).toBe(app.two);
+
+        app.one.focus();
+        returnFocus(JSON.stringify({ domReferenceId: 'reference', returnFocus: false } satisfies FocusManagerOptions));
+        await settle();
+        expect(document.activeElement).toBe(app.one);
+      });
+
+      it('port: a handle that never saw the popup open returns the focus once when C# says it closed', async () => {
+        const app = renderApp();
+        app.last.before(app.floating);
+        const manager = attachManager(app.floating);
+        await settle();
+        expect(document.activeElement).toBe(document.body);
+
+        manager.update({ closedBeforeAttach: true });
+        await settle();
+        expect(document.activeElement).toBe(app.reference);
+
+        app.last.focus();
+        manager.update({ closedBeforeAttach: true, answered: 1 });
+        await settle();
+        expect(document.activeElement).toBe(app.last);
+        expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(0);
+      });
+
+      it('port: a handle that saw the popup open leaves the return to its close', { tags: ['coverage'] }, async () => {
+        const app = renderApp();
+        app.reference.focus();
+        const manager = app.open({}, {});
+        await settle();
+        expect(document.activeElement).toBe(app.one);
+
+        app.last.focus();
+        manager.update({ closedBeforeAttach: true });
+        await settle();
+        expect(document.activeElement).toBe(app.last);
+      });
+
+      // The `popup` module's trigger guard moves a Tab from the trigger onto the popup's first guard.
+      it('port: an inside guard focused from outside before the handle attached runs as a focus from there', async () => {
+        const run = async (noted: boolean): Promise<Element | null> => {
+          document.body.replaceChildren();
+          const app = renderApp({ modal: false });
+          const before = insideGuard();
+          const portal = element('div', 'portal', { 'data-base-ui-portal': '' });
+          app.floating.setAttribute('data-open', '');
+          portal.append(before, app.floating);
+          document.body.append(portal);
+          app.reference.focus();
+          if (noted) {
+            noteGuardFocus(app.floating, before, app.reference);
+            before.focus();
+            attachManager(app.floating, { modal: false, initialFocus: false });
+          } else {
+            attachManager(app.floating, { modal: false, initialFocus: false });
+            before.focus();
+          }
+          await settle();
+          return document.activeElement;
+        };
+        const heard = await run(false);
+        const testId = heard?.getAttribute('data-testid');
+        expect(testId).not.toBe('reference');
+        expect((await run(true))?.getAttribute('data-testid')).toBe(testId);
+      });
+
+      // ADR 04 Amendments 2026-12-23: the trigger's guard waits for the trigger's own handle, which the page may load later.
+      it.each(['after', 'before'] as const)('port: the initial focus leaves a Tab that stands on the guard %s the trigger', async (side) => {
+        const app = renderApp({ modal: false });
+        const guard = insideGuard();
+        app.reference[side](guard);
+        app.reference.focus();
+        guard.focus();
+
+        app.open();
+        await settle();
+
+        expect(document.activeElement).toBe(guard);
+      });
+
+      // The second review of 2026-12-23: the focus stayed on such a guard for good, as nobody was going to run it. A Select has no
+      // trigger guards, so the one beside its trigger is the portal's; and a Popover's own had run while the portal hid the popup.
+      for (const [on, prepare, tags] of [
+        ['the portal\'s own guard beside the trigger', (guard) => guard.setAttribute('data-type', 'outside'), ['coverage']],
+        ['a trigger\'s guard that its handle has run', hearTriggerGuard, []],
+      ] as [string, (guard: HTMLElement) => void, string[]][]) {
+        it(`port: the initial focus takes a Tab that stands on ${on}`, { tags }, async () => {
+          const app = renderApp({ modal: false });
+          const guard = insideGuard();
+          guard.removeAttribute('data-type');
+          prepare(guard);
+          app.reference.after(guard);
+          app.reference.focus();
+          guard.focus();
+
+          app.open();
+          await settle();
+
+          expect(app.floating.contains(document.activeElement)).toBe(true);
+        });
+      }
     });
   });
 
@@ -1762,6 +2097,24 @@ describe('FloatingFocusManager', () => {
       const reopened = app.open();
       await settle();
       expect(reopened.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(0);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "what comes behind a close of a Combobox": in Base UI the popup had closed by the time the focus came
+    // back to the input. Here its handle attaches after that, and the list stayed open with the text's items for the next keys.
+    it.each([
+      ['closes a popup', {}, 1],
+      ['whose target the press named closes a popup', { related: null, pressed: true }, 1],
+      ['leaves a popup open that does not close on focus-out', { closeOnFocusOut: false }, 0],
+    ] as const)('port: a noted focus-out that stands %s although the focus is back at the reference', async (_, { related = undefined, pressed = false, closeOnFocusOut = true }: { related?: null; pressed?: boolean; closeOnFocusOut?: boolean }, closes) => {
+      const app = renderApp({ modal: false });
+      app.last.focus();
+      noteReferenceFocusOut(app.reference, new FocusEvent('focusout', { relatedTarget: related === null ? null : app.last }), { stands: true, pressed: pressed ? app.last : null });
+      app.reference.focus();
+      returnReferenceFocus(app.reference);
+      const manager = app.open({ initialFocus: false, closeOnFocusOut });
+      await settle();
+
+      expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(closes);
     });
 
     // Issue 247: the first open sync consumes a noted focus-out whether or not it replays it, so a handle that does not close
@@ -3241,6 +3594,56 @@ describe('FloatingFocusManager', () => {
         expect(document.activeElement).toBe(app.last);
       });
 
+      // Firefox runs no microtask between the `focusout` and the `focusin` of one Tab, so the judgment of both `focusout`s of
+      // the chain (popup to inside guard, inside guard to outside guard; the Positioner holds both) runs after the guard's
+      // close, which WebAssembly commits inside the report: the guards are gone by then.
+      it('port: tabbing out asks for one close where C# removes the popup and its guards inside the report', async () => {
+        const app = renderTabbingApp();
+        app.reference.click();
+        const positioner = element('div', 'positioner');
+        app.floating.setAttribute('data-open', '');
+        positioner.append(insideGuard(), app.floating, insideGuard());
+        app.portal.node.append(positioner);
+        const manager = attachManager(app.floating, { modal: false, treatPopupAsFloatingElement: false });
+        app.portal.syncOutsideGuards();
+        await settle();
+        expect(document.activeElement).toBe(byTestId('inside'));
+        answerInside(manager, FOCUS_OUT_CLOSE_REPORT, () => {
+          manager.update({ answered: (manager.options.answered ?? 0) + 1, answeredClose: true });
+          app.floating.removeAttribute('data-open');
+          positioner.remove();
+          for (const guard of document.querySelectorAll('[data-type="outside"]')) {
+            guard.remove();
+          }
+        });
+
+        await tab();
+
+        expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(1);
+        expect(document.activeElement).toBe(app.last);
+      });
+
+      // The popup opens with the focus before this handle attaches on Server, so a Tab can reach a guard nobody listens to yet.
+      it('port: a focus that waits on a guard for the handle goes on from there', async () => {
+        const app = renderTabbingApp();
+        app.reference.click();
+        const manage = () => attachManager(app.floating, { modal: false });
+        // C# renders the outside guards with the popup; here they come with a first handle.
+        app.floating.setAttribute('data-open', '');
+        const after = insideGuard();
+        app.portal.node.append(insideGuard(), app.floating, after);
+        const first = manage();
+        app.portal.syncOutsideGuards();
+        await settle();
+        first.handle.dispose();
+        await settle();
+        byTestId('inside').focus();
+        after.focus();
+        const manager = manage();
+        await settle();
+        expect([document.activeElement, manager.fake.reported(FOCUS_OUT_CLOSE_REPORT).length]).toEqual([app.last, 1]);
+      });
+
       it('shift+tab', async () => {
         const app = renderTabbingApp();
 
@@ -3375,6 +3778,321 @@ describe('FloatingFocusManager', () => {
       return { reference, outside, popup, floating, one };
     }
 
+    // ADR 04 Amendments 2026-12-26, "the keys behind a press outside a popup": where the close gives the focus to nothing, as beside a menu, the
+    // browser's Tab goes on from what was pressed. A backdrop is gone with the popup: there the Tab begins at the page's first or last control.
+    it.each([
+      ['the text pressed, forward', 'text', false, 'second'],
+      ['the text pressed, backward', 'text', true, 'first'],
+      ['the page, where a backdrop was pressed, forward', 'backdrop', false, 'first'],
+      ['the page, where a backdrop was pressed, backward', 'backdrop', true, 'second'],
+    ] as const)('port: on Server a Tab behind a press outside a popup goes on from %s', async (_, pressed, shiftKey, expected) => {
+      const guard = element('span', undefined, { 'data-base-ui-focus-guard': '' });
+      const targets = {
+        first: element('button', 'first'),
+        text: element('span', 'text'),
+        second: element('button', 'second'),
+        backdrop: element('div', 'backdrop'),
+      };
+      const portal = element('div', undefined, { 'data-base-ui-portal': '' });
+      const floating = element('div', undefined, { 'data-open': '' });
+      portal.append(targets.backdrop, floating);
+      document.body.append(targets.first, targets.text, targets.second, guard, portal);
+      const popup = sessionPopup({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: { outsidePressEvent: { mouse: 'sloppy', touch: 'sloppy' } } } });
+      popup.attachFloating(floating);
+      await settle();
+      targets[pressed].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerType: 'mouse' }));
+      const tab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(tab);
+      expect(tab.defaultPrevented).toBe(true);
+
+      popup.runRequests();
+      await settle();
+      floating.remove();
+      await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+      expect(document.activeElement?.getAttribute('data-testid')).toBe(expected);
+    });
+
+    // ADR 04 Amendments 2026-12-25, "the focus a popup lost before its focus manager came": a page's first popup loads the manager's script
+    // after it shows. The person has clicked a field in it and the backdrop by then, and a dialog has opened over it.
+    describe('a manager that comes after the popup has lost the focus', () => {
+      async function lateManagers({ modal = true, lose = true, before }: { modal?: boolean; lose?: boolean; before?: () => Promise<void> } = {}) {
+        const { floating, one, popup } = sessionApp();
+        popup.attachFloating(floating);
+        const field = element('textarea', 'field');
+        floating.append(field);
+        if (lose) {
+          field.focus();
+          field.blur();
+        }
+        await before?.();
+        const outer = attachManager(floating, { modal, domReferenceId: 'reference', sessionToken: popup.token });
+        await settle();
+        return { floating, one, field, popup, outer };
+      }
+
+      it('port: leaves its own initial focus out, and a dialog over it returns the focus to the element that had it', async () => {
+        const { field } = await lateManagers();
+        expect(document.activeElement).toBe(document.body);
+
+        const confirmation = element('div', undefined, { 'data-open': '' });
+        const goBack = element('button', 'go back');
+        confirmation.append(goBack);
+        document.body.append(confirmation);
+        attachManager(confirmation, { modal: true, domReferenceId: null });
+        await settle();
+        expect(document.activeElement).toBe(goBack);
+
+        confirmation.remove();
+        await settle();
+        expect(document.activeElement).toBe(field);
+      });
+
+      it('port: leaves the focus in the dialog over it whose manager came first', async () => {
+        const goBack = element('button', 'go back');
+        await lateManagers({
+          before: async () => {
+            const confirmation = element('div', undefined, { 'data-open': '' });
+            confirmation.append(goBack);
+            document.body.append(confirmation);
+            attachManager(confirmation, { modal: true, domReferenceId: null });
+            await settle();
+          },
+        });
+        expect(document.activeElement).toBe(goBack);
+      });
+
+      it('port: leaves an element of a non-modal popup out of the dialogs\' memory, as Base UI does', async () => {
+        await lateManagers({ modal: false });
+        const confirmation = element('div', undefined, { 'data-open': '' });
+        const goBack = element('button', 'go back');
+        confirmation.append(goBack);
+        document.body.append(confirmation);
+        attachManager(confirmation, { modal: true, domReferenceId: null });
+        await settle();
+        confirmation.remove();
+        await settle();
+        expect(document.activeElement).toBe(document.body);
+      });
+
+      it('port: takes its initial focus where the popup never had the focus', { tags: ['coverage'] }, async () => {
+        const { one } = await lateManagers({ lose: false });
+        expect(document.activeElement).toBe(one);
+      });
+
+      // ADR 04 Amendments 2026-12-25, "a press in a popup before its focus manager came".
+      for (const [opener, target] of [[null, 'the element that had it before the press'], ['mouse', 'the trigger']] as const) {
+        it(`port: a press in the popup has moved the focus: a popup opened by ${opener === null ? 'the application' : 'its trigger'} returns it to ${target}`, { tags: opener === null ? [] : ['coverage'] }, async () => {
+          const { floating, popup, reference } = sessionApp();
+          popup.attachFloating(floating);
+          const own = element('button', 'own');
+          const close = element('button', 'close');
+          document.body.append(own);
+          floating.append(close);
+          own.focus();
+          popup.setOpen(true);
+          close.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+          close.focus();
+          const manager = attachManager(floating, { modal: true, domReferenceId: 'reference', sessionToken: popup.token, openInteractionType: opener });
+          await settle();
+
+          popup.setOpen(false);
+          floating.removeAttribute('data-open');
+          manager.update({ disabled: true });
+          await settle();
+
+          expect(document.activeElement).toBe(opener === null ? own : reference);
+        });
+      }
+
+      // On Server the popup can be seen a round trip before its session knows its element.
+      it('port: a press in the popup before its session has its element: the focus returns to the element that had it before the press', async () => {
+        const { floating, popup } = sessionApp();
+        const portal = element('div', 'portal-node');
+        portal.setAttribute('data-base-ui-portal', '');
+        document.body.append(portal);
+        portal.append(floating);
+        const own = element('button', 'own');
+        const close = element('button', 'close');
+        document.body.append(own);
+        floating.append(close);
+        own.focus();
+        for (const pressed of [close, floating]) {
+          pressed.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+          close.focus();
+        }
+        popup.setOpen(true);
+        popup.attachFloating(floating);
+        const manager = attachManager(floating, { modal: true, domReferenceId: 'reference', sessionToken: popup.token, openInteractionType: null });
+        await settle();
+
+        popup.setOpen(false);
+        floating.removeAttribute('data-open');
+        manager.update({ disabled: true });
+        await settle();
+
+        expect(document.activeElement).toBe(own);
+      });
+
+      for (const left of [false, true]) {
+        it(`port: a press closed the popup, ${left ? 'and it left the page' : 'still in the page'}, before the manager came: the focus returns to the element that had it before the press`, async () => {
+          const { floating, popup } = sessionApp();
+          const { dispose } = popup.attachFloating(floating);
+          const own = element('button', 'own');
+          const close = element('button', 'close');
+          document.body.append(own);
+          floating.append(close);
+          own.focus();
+          popup.setOpen(false);
+          popup.setOpen(true);
+          close.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+          close.focus();
+          popup.setOpen(false);
+          floating.removeAttribute('data-open');
+          const options = { domReferenceId: 'reference', sessionToken: popup.token, openInteractionType: null };
+
+          if (left) {
+            dispose();
+            floating.remove();
+            returnFocus(JSON.stringify(options satisfies FocusManagerOptions));
+            // A handle that attached for the popup's last moment is released right behind it, and asks once more.
+            returnFocus(JSON.stringify(options satisfies FocusManagerOptions));
+          } else {
+            attachManager(floating, { ...options, closedBeforeAttach: true });
+          }
+          await settle();
+
+          expect(document.activeElement).toBe(own);
+        });
+      }
+
+      // ADR 04 Amendments 2026-12-30, "a Close pressed before the popup's focus manager came": C# asks as it takes the popup away, and on Server the
+      // request is ahead of the render that does.
+      describe('the request that is ahead of the popup\'s removal', () => {
+        function leaving() {
+          const app = sessionApp();
+          const portal = element('div', undefined, { 'data-base-ui-portal': '' });
+          const guard = element('span', undefined, { 'tabindex': '0', 'data-base-ui-focus-guard': '' });
+          const own = element('button', 'own');
+          const close = element('button', 'close');
+          app.floating.setAttribute('_bl_7', '');
+          app.floating.append(close);
+          portal.append(app.floating, guard);
+          document.body.append(own, portal);
+          const press = (from: HTMLElement): void => {
+            from.focus();
+            close.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+            close.focus();
+          };
+          const ask = (options: FocusManagerOptions): Promise<void> => {
+            returnFocus(JSON.stringify(options), undefined, ['7']);
+            return settle();
+          };
+          return { ...app, portal, guard, own, close, press, ask };
+        }
+
+        it.each(['close', 'guard'] as const)('port: returns the focus from the popup\'s %s to the trigger', async (from) => {
+          const app = leaving();
+          app.press(app.reference);
+          app[from].focus();
+          await app.ask({ domReferenceId: 'reference', openInteractionType: 'mouse' });
+          expect(document.activeElement).toBe(app.reference);
+        });
+
+        it.each([['there', false], ['gone', true]])('port: returns the focus to the element that had it before the press, with no trigger and its session released, the popup %s', async (_, gone) => {
+          const app = leaving();
+          app.press(app.own);
+          app.popup.dispose();
+          if (gone) {
+            app.portal.remove();
+          }
+          await app.ask({ openInteractionType: 'mouse' });
+          expect(document.activeElement).toBe(app.own);
+        });
+
+        it('port: does not take the press in a popup that went before for one in this popup', async () => {
+          const app = leaving();
+          const before = element('div', undefined, { 'data-base-ui-portal': '' });
+          document.body.append(before);
+          app.own.focus();
+          before.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+          before.remove();
+          app.portal.remove();
+          (document.activeElement as HTMLElement).blur();
+          await app.ask({ openInteractionType: 'keyboard' });
+          expect(document.activeElement).toBe(document.body);
+        });
+
+        it('port: leaves a focus that is elsewhere, and one that is to stay', async () => {
+          const app = leaving();
+          app.press(app.reference);
+          await app.ask({ domReferenceId: 'reference', openInteractionType: 'mouse', returnFocus: false });
+          expect(document.activeElement).toBe(app.close);
+
+          app.outside.focus();
+          await app.ask({ domReferenceId: 'reference', openInteractionType: 'mouse' });
+          expect(document.activeElement).toBe(app.outside);
+        });
+
+        it('port: returns the focus at once where the manager has attached and C# does not know it yet, and only once', async () => {
+          const app = leaving();
+          app.popup.attachFloating(app.floating);
+          const options = { domReferenceId: 'reference', sessionToken: app.popup.token, returnFocusId: 'reference', explicitReturnFocus: true } satisfies FocusManagerOptions;
+          const manager = attachManager(app.floating, options);
+          await settle();
+          expect(document.activeElement).toBe(app.one);
+          await app.ask(options);
+          expect(document.activeElement).toBe(app.reference);
+
+          app.portal.remove();
+          app.outside.focus();
+          manager.handle.dispose();
+          await settle();
+          expect(document.activeElement).toBe(app.outside);
+        });
+      });
+
+      it('port: takes its initial focus in the next open', { tags: ['coverage'] }, async () => {
+        const { floating, one, popup, outer } = await lateManagers();
+        popup.setOpen(false);
+        floating.removeAttribute('data-open');
+        outer.update({ disabled: true });
+        await settle();
+        (document.activeElement as HTMLElement).blur();
+        popup.setOpen(true);
+        floating.setAttribute('data-open', '');
+        outer.update({ disabled: false });
+        await settle();
+        expect(document.activeElement).toBe(one);
+      });
+    });
+
+    // ADR 04 Amendments 2026-12-24, "a Tab through the portal's guard behind an Enter the list keeps".
+    it("port: the close a portal's guard asks for waits behind the keys the popup's list keeps", async () => {
+      const { reference, outside, popup, floating } = sessionApp();
+      const portal = renderPortal((wrapper) => reference.after(wrapper));
+      const manager = portal.open(floating, { domReferenceId: 'reference', sessionToken: popup.token });
+      await settle();
+      let keysRan: (() => void) | undefined;
+      const goneTo: (Element | null)[] = [];
+      getSession(popup.token)!.dataRef.current[LIST_KEPT_KEYS_KEY] = ((to, close) => {
+        goneTo.push(to);
+        keysRan = close;
+        return true;
+      }) satisfies CloseBehindKeptKeys;
+
+      getPortalState(portal.node)!.focusManager!.insideGuards!.after!.focus();
+      outside.focus();
+      getPortalState(portal.node)!.focusManager!.close!(new FocusEvent('focusin'));
+      expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toEqual([]);
+      // The focus that left the guard asks as well.
+      expect(new Set(goneTo)).toEqual(new Set([outside]));
+
+      getSession(popup.token)!.dataRef.current[LIST_KEPT_KEYS_KEY] = undefined;
+      keysRan!();
+      expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(1);
+    });
+
     it('port: a press outside while the session\'s close is in flight keeps the focus on the pressed control through the close', async () => {
       const app = sessionApp();
       app.reference.focus();
@@ -3394,6 +4112,439 @@ describe('FloatingFocusManager', () => {
       app.floating.removeAttribute('data-open');
       await settle();
       expect(document.activeElement).toBe(app.outside);
+    });
+
+    // ADR 04 Amendments 2026-12-23: C#'s answer can come before that frame and before the batch that hides the popup. No close is
+    // in flight any more then, and the popup still shows.
+    it('port: a close C# has committed before the initial focus\'s frame keeps the focus out of the popup that still shows', async () => {
+      const app = sessionApp();
+      // A guard moved the Tab past the trigger as the handle attached, and claimed the close.
+      app.outside.focus();
+      attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+      expect(claimSessionClose(getSession(app.popup.token)!)).not.toBeNull();
+      // The microtask that asks for the frame.
+      await Promise.resolve();
+      app.popup.setOpen(false, 'focus-out');
+      await settle();
+
+      expect(document.activeElement).toBe(app.outside);
+    });
+
+    it('port: a popup C# opened again before the initial focus\'s frame takes that focus', { tags: ['coverage'] }, async () => {
+      const app = sessionApp();
+      app.reference.focus();
+      attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+      await Promise.resolve();
+      app.popup.setOpen(false, 'none');
+      app.popup.setOpen(true, 'none');
+      await settle();
+
+      expect(document.activeElement).toBe(app.one);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "the keys behind the press that opens a dialog". Base UI's dialog is open from the press's commit and takes
+    // the focus a frame later, so the next key meets it. On Server it met the trigger: a Tab and an Enter pressed the page's next button.
+    describe('the keys behind the press that opens it', () => {
+      function opening(options: Parameters<typeof createPopupHarness>[0] = {}) {
+        const trigger = element('button', 'trigger', { id: 'reference', 'data-base-ui-click-trigger': '' });
+        const next = element('button', 'next');
+        document.body.append(trigger, next);
+        // C# renders the portal with its answer, and the content once the script has moved the portal.
+        const portal = element('div', undefined, { 'data-base-ui-portal': '' });
+        const popup = sessionPopup({
+          ...options,
+          onOpenChange: (open, details) => {
+            options.onOpenChange?.(open, details);
+            if (open && !details.isCanceled) {
+              document.body.append(portal);
+            }
+          },
+        });
+        popup.attachSession({ session: { dismiss: {} } });
+        popup.attachTrigger(trigger, { trigger: { click: {} } });
+        const floating = element('div', undefined, { 'data-open': '' });
+        const one = element('button', 'one');
+        const two = element('input', 'two');
+        floating.append(one, two);
+        const heard: string[] = [];
+        document.body.addEventListener('keydown', (event) => heard.push(`${(event.target as HTMLElement).dataset.testid ?? 'page'} ${event.key}`));
+        for (const button of [next, one]) {
+          button.addEventListener('click', () => heard.push(`${button.dataset.testid} click`));
+        }
+        trigger.focus();
+        const type = (key: string, init: KeyboardEventInit = {}): KeyboardEvent => {
+          const event = new KeyboardEvent('keydown', { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, bubbles: true, cancelable: true, ...init });
+          document.activeElement!.dispatchEvent(event);
+          document.activeElement!.dispatchEvent(new KeyboardEvent('keyup', { key, code: event.code, bubbles: true, cancelable: true }));
+          return event;
+        };
+        // C#'s render of the open popup, and its focus manager.
+        const show = (focusOptions: FocusManagerOptions = {}): void => {
+          portal.remove();
+          document.body.append(floating);
+          popup.attachFloating(floating);
+          attachManager(floating, { modal: false, sessionToken: popup.token, ...focusOptions });
+        };
+        return { trigger, next, popup, portal, floating, one, two, heard, type, show };
+      }
+
+      // An application renders the popup only once its data is there. Base UI's Tab goes on from the trigger at once.
+      it.each([['Server', false], ['WebAssembly', true]])('port: on %s they act on the trigger, soon, where the application has not rendered the popup yet', async (_, synchronous) => {
+        const app = opening({ synchronous });
+        app.trigger.click();
+        await settle();
+        app.portal.remove();
+        const tab = app.type('Tab');
+        app.type('x');
+        expect([app.popup.open, tab.defaultPrevented, app.heard]).toEqual([true, true, []]);
+
+        await vi.waitFor(() => expect(app.heard).toEqual(['trigger Tab', 'next x']), 500);
+        expect([document.activeElement, app.type('y').defaultPrevented]).toEqual([app.next, false]);
+      });
+
+      // The same with `@if` around the Popup, inside its Positioner.
+      it.each([['Server', false], ['WebAssembly', true]])('port: on %s they act on the trigger, soon, where the Positioner shows no popup yet', async (_, synchronous) => {
+        const app = opening({ synchronous });
+        app.trigger.click();
+        await settle();
+        app.portal.remove();
+        app.floating.replaceChildren();
+        app.floating.setAttribute('role', 'presentation');
+        document.body.append(app.floating);
+        app.popup.attachFloating(app.floating);
+        const tab = app.type('Tab');
+        app.type('x');
+        expect([app.popup.open, tab.defaultPrevented, app.heard]).toEqual([true, true, []]);
+
+        await vi.waitFor(() => expect(app.heard).toEqual(['trigger Tab', 'next x']), 500);
+        expect([document.activeElement, app.type('y').defaultPrevented]).toEqual([app.next, false]);
+      });
+
+      it.each([['Server', false], ['WebAssembly', true]])('port: on %s they wait for the focus of a dialog with nothing in it', async (_, synchronous) => {
+        const app = opening({ synchronous });
+        app.trigger.click();
+        await settle();
+        app.portal.remove();
+        app.floating.replaceChildren();
+        app.floating.tabIndex = -1;
+        app.floating.setAttribute('role', 'dialog');
+        app.floating.setAttribute('data-base-ui-focusable', '');
+        document.body.append(app.floating);
+        app.popup.attachFloating(app.floating);
+        app.type('x');
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect([app.popup.open, app.heard]).toEqual([true, []]);
+
+        attachManager(app.floating, { modal: false, sessionToken: app.popup.token });
+        await vi.waitFor(() => expect([document.activeElement, app.heard]).toEqual([app.floating, ['page x']]));
+      });
+
+      it.each([['Server', false], ['WebAssembly', true]])('port: on %s they wait on while the popup\'s portal is there without its script, and then its content', async (_, synchronous) => {
+        const app = opening({ synchronous });
+        app.trigger.click();
+        app.type('Tab');
+        app.type('x');
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect([app.popup.open, app.heard]).toEqual([true, []]);
+
+        app.show();
+        await vi.waitFor(() => expect([app.heard, app.two.value]).toEqual([['one Tab', 'two x'], 'x']));
+      });
+
+      it.each([['Server', false], ['WebAssembly', true]])('port: on %s they wait until the popup has taken the focus, then act there', async (_, synchronous) => {
+        const app = opening({ synchronous });
+        app.popup.line.set('slow');
+        app.trigger.click();
+        const keys = [app.type('Tab'), app.type('x'), app.type('y')];
+        await settle();
+        expect([keys.map((event) => event.defaultPrevented), app.heard]).toEqual([[true, true, true], []]);
+
+        app.popup.line.set('up');
+        await settle();
+        expect([app.popup.open, app.heard]).toEqual([true, []]);
+
+        app.show();
+        await settle();
+        await settle();
+        expect([app.heard, app.two.value]).toEqual([['one Tab', 'two x', 'two y'], 'xy']);
+      });
+
+      // ADR 04 Amendments 2026-12-26, "the keys behind an Escape the application refuses": in Base UI the popup stays, and the Tab meets it. On
+      // Server the Tab left the trigger ahead of the popup, which then took the focus, and the key behind the Tab ran there.
+      describe('a Tab behind an Escape, both ahead of the popup', () => {
+        async function escapeAndTab(refused: readonly string[], keepOpen = false) {
+          const app = opening({ keepOpen, channelAnswers: true, onOpenChange: (_, details) => refused.includes(details.reason) && details.cancel() });
+          app.popup.line.set('slow');
+          app.trigger.click();
+          app.type('Escape');
+          const tab = app.type('Tab');
+          app.type('x');
+          expect([tab.defaultPrevented, app.heard, document.activeElement]).toEqual([true, [], app.trigger]);
+          app.popup.line.set('up');
+          await settle();
+          return app;
+        }
+
+        it.each([
+          ['cancels the close', ['escape-key'], false],
+          ['keeps its controlled Open', [], true],
+        ])('port: on Server they act in the popup that stays, once it has the focus, where the application %s', async (_, refused, keepOpen) => {
+          const app = await escapeAndTab(refused, keepOpen);
+          expect([app.popup.open, app.heard, document.activeElement]).toEqual([true, [], app.trigger]);
+          app.show();
+          await settle();
+          await settle();
+          expect([app.heard, app.two.value, document.activeElement]).toEqual([['one Tab', 'two x'], 'x', app.two]);
+        });
+
+        it.each([
+          ['the Escape closes the popup', []],
+          ['the application has not opened the popup', ['trigger-press']],
+        ])('port: on Server the Tab goes on from the trigger when %s', async (_, refused) => {
+          const app = await escapeAndTab(refused);
+          await settle();
+          expect([app.popup.open, app.heard, document.activeElement]).toEqual([false, ['trigger Tab', 'next x'], app.next]);
+        });
+
+        it('port: on Server a Tab from the page\'s last control goes on at once, as the browser\'s own alone leaves the page', { tags: ['coverage'] }, async () => {
+          const app = opening();
+          app.next.remove();
+          app.popup.line.set('slow');
+          app.trigger.click();
+          app.type('Escape');
+          expect(app.type('Tab').defaultPrevented).toBe(false);
+        });
+      });
+
+      // ADR 04 Amendments 2026-12-25, "a focus that is in the popup already": the arrow waited, and the arrow that moves the caret dropped it.
+      it('port: on Server a key in the popup acts at once where the focus came there ahead of the popup\'s own', { tags: ['coverage'] }, async () => {
+        const app = opening();
+        app.trigger.click();
+        await settle();
+        document.body.append(app.floating);
+        app.popup.attachFloating(app.floating);
+        app.two.focus();
+
+        const keys = [app.type('ArrowDown'), app.type('ArrowRight')];
+        expect([keys.map((event) => event.defaultPrevented), app.heard]).toEqual([[false, false], ['two ArrowDown', 'two ArrowRight']]);
+      });
+
+      it('port: on Server the first Enter behind the press acts in the popup, not on the trigger', async () => {
+        const app = opening();
+        app.popup.line.set('slow');
+        app.trigger.click();
+        app.type('Enter');
+        app.popup.line.set('up');
+        app.show();
+        await settle();
+        await settle();
+        expect(app.heard).toEqual(['one Enter', 'one click']);
+      });
+
+      it('port: on Server they act on the trigger where the application refuses the open', { tags: ['coverage'] }, async () => {
+        const app = opening({ onOpenChange: (_, details) => details.cancel() });
+        app.popup.line.set('slow');
+        app.trigger.click();
+        app.type('x');
+        app.popup.line.set('up');
+        await settle();
+        await settle();
+        expect([app.popup.open, app.heard]).toEqual([false, ['trigger x']]);
+      });
+
+      it('port: on Server they act where the focus is when the popup takes none', { tags: ['coverage'] }, async () => {
+        const app = opening();
+        app.popup.line.set('slow');
+        app.trigger.click();
+        app.type('x');
+        app.popup.line.set('up');
+        app.show({ initialFocus: false });
+        await settle();
+        await settle();
+        expect(app.heard).toEqual(['trigger x']);
+      });
+
+      it('port: on Server a key held down behind the press repeats only once the popup has the focus', async () => {
+        const app = opening();
+        app.popup.line.set('slow');
+        app.trigger.click();
+        const repeated = app.type('Enter', { repeat: true });
+        app.popup.line.set('up');
+        app.show();
+        await settle();
+        await settle();
+        expect([repeated.defaultPrevented, app.heard]).toEqual([true, []]);
+      });
+
+      it('port: on Server an Escape right behind the press closes the popup, and the keys behind it act on the trigger', async () => {
+        const app = opening();
+        app.popup.line.set('slow');
+        app.trigger.click();
+        app.type('Escape');
+        app.type('x');
+        expect(app.heard).toEqual([]);
+        app.popup.line.set('up');
+        await settle();
+        await settle();
+        expect([app.popup.open, app.heard]).toEqual([false, ['trigger x']]);
+      });
+
+      it('port: on Server a press the connection lost drops them', async () => {
+        vi.useFakeTimers();
+        try {
+          const app = opening();
+          app.popup.line.set('down');
+          app.trigger.click();
+          app.type('Tab');
+          app.type('Enter');
+          app.popup.line.set('up');
+          await vi.advanceTimersByTimeAsync(30_000);
+          expect([app.popup.open, app.heard, document.activeElement]).toEqual([false, [], app.trigger]);
+          app.type('x');
+          expect(app.heard).toEqual(['trigger x']);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it.each(['menu', 'listbox'])('port: on Server the trigger of a %s leaves them to its list', { tags: ['coverage'] }, async (popup) => {
+        const app = opening();
+        app.trigger.setAttribute('aria-haspopup', popup);
+        app.popup.line.set('slow');
+        app.trigger.click();
+        expect([app.type('x').defaultPrevented, app.heard]).toEqual([false, ['trigger x']]);
+      });
+
+      it('port: on WebAssembly they wait for nothing where the application refuses the open', { tags: ['coverage'] }, async () => {
+        const app = opening({ synchronous: true, onOpenChange: (_, details) => details.cancel() });
+        app.trigger.click();
+        expect([app.popup.open, app.type('x').defaultPrevented, app.heard]).toEqual([false, false, ['trigger x']]);
+      });
+    });
+
+    // A close another module asked for, which the connection loses; the next question is answered.
+    const loseClose = (token: string): void => {
+      const session = getSession(token)!;
+      const fake = createFakeTwin();
+      const channel = createTwinChannel(fake.twin);
+      expect(claimSessionClose(session)).not.toBeNull();
+      fake.line.set('down');
+      awaitSessionAnswer(session, channel, channel.report('OnClose', {}));
+      fake.line.set('up');
+    };
+
+    // The review of the lost answers, 2026-12-17: the close counts as lost once that is known, and the initial focus held for it
+    // took the focus out of the field the person had pressed meanwhile.
+    it('port: an initial focus held for a close that was lost leaves the focus on the control pressed outside', async () => {
+      vi.useFakeTimers();
+      try {
+        const app = sessionApp();
+        app.reference.focus();
+        attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+        loseClose(app.popup.token);
+        await Promise.all([browserFocusMove(app.reference, app.outside), vi.advanceTimersByTimeAsync(50)]);
+        await vi.advanceTimersByTimeAsync(50);
+
+        await vi.advanceTimersByTimeAsync(5_100);
+        await vi.advanceTimersByTimeAsync(50);
+
+        expect(document.activeElement).toBe(app.outside);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('port: an initial focus held for a close that was lost moves into the popup when the focus has stayed on the trigger', async () => {
+      vi.useFakeTimers();
+      try {
+        const app = sessionApp();
+        app.reference.focus();
+        attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+        loseClose(app.popup.token);
+        await vi.advanceTimersByTimeAsync(50);
+        expect(document.activeElement).toBe(app.reference);
+
+        await vi.advanceTimersByTimeAsync(5_100);
+        await vi.advanceTimersByTimeAsync(50);
+
+        expect(document.activeElement).toBe(app.one);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('port: an initial focus held for a close that was lost moves into the popup when the focus is on the page itself', async () => {
+      vi.useFakeTimers();
+      try {
+        const app = sessionApp();
+        app.reference.focus();
+        attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+        loseClose(app.popup.token);
+        app.reference.blur();
+        await vi.advanceTimersByTimeAsync(50);
+        expect(document.activeElement).toBe(document.body);
+
+        await vi.advanceTimersByTimeAsync(5_100);
+        await vi.advanceTimersByTimeAsync(50);
+
+        expect(document.activeElement).toBe(app.one);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('port: a focus-out close that was lost with the connection is asked for again by the next focus-out', async () => {
+      vi.useFakeTimers();
+      try {
+        const app = sessionApp();
+        app.reference.focus();
+        const manager = attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+        await vi.advanceTimersByTimeAsync(50);
+        expect(document.activeElement).toBe(app.one);
+        manager.fake.line.set('down');
+        await Promise.all([browserFocusMove(app.one, app.outside), vi.advanceTimersByTimeAsync(50)]);
+        await vi.advanceTimersByTimeAsync(50);
+        expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(1);
+
+        manager.fake.line.set('up');
+        await vi.advanceTimersByTimeAsync(5_100);
+        app.one.focus();
+        await Promise.all([browserFocusMove(app.one, app.outside), vi.advanceTimersByTimeAsync(50)]);
+        await vi.advanceTimersByTimeAsync(50);
+
+        expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // The second review of the lost answers, 2026-12-17: a Tab out of the popup behind a lost Escape left it open, and its field
+    // counted as focused. Seconds have passed by then, so a focus that came back keeps the popup.
+    it.each([
+      ['is sent once the loss is known', false, 1],
+      ['is not sent when the focus is back in the popup', true, 0],
+    ])('port: a focus-out close dropped behind a close that was lost %s', async (_, back, sent) => {
+      vi.useFakeTimers();
+      try {
+        const app = sessionApp();
+        app.reference.focus();
+        const manager = attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+        await vi.advanceTimersByTimeAsync(50);
+        expect(document.activeElement).toBe(app.one);
+        loseClose(app.popup.token);
+        await Promise.all([browserFocusMove(app.one, app.outside), vi.advanceTimersByTimeAsync(50)]);
+        if (back) {
+          app.one.focus();
+        }
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(0);
+
+        await vi.advanceTimersByTimeAsync(2_000);
+
+        expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(sent);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     // The final review: the focus manager's own focus-out close, dropped for another close's claim (a trigger guard's), came
@@ -3429,6 +4580,80 @@ describe('FloatingFocusManager', () => {
       app.popup.updateSession({ session: { open: true, activeTriggerId: app.reference.id, answered: 1 } });
       await settle();
       expect(document.activeElement).toBe(app.one);
+    });
+
+    // ADR 04 Amendments 2026-12-26, "the next menu of a bar has the focus": an arrow in a bar's open menu gives the focus to that menu's
+    // trigger and at once to the next one. Both ask for their menu, and C# answers the first before the second.
+    describe('a bar menu whose trigger the focus only passed', () => {
+      function barMenus(onOpenChange?: NonNullable<Parameters<typeof createPopupHarness>[0]>['onOpenChange']) {
+        const app = sessionApp();
+        const bar = sessionPopup();
+        bar.attachSession();
+        app.popup.updateSession({ session: { open: true, activeTriggerId: app.reference.id, parentToken: bar.token } });
+        const next = sessionPopup({ deferred: true, onOpenChange });
+        next.attachSession({ session: { parentToken: bar.token } });
+        const nextTrigger = element('button', 'next', { id: 'next' });
+        document.body.append(nextTrigger);
+        next.attachTrigger(nextTrigger, { trigger: { menu: { rootId: 'root', release: true, keepArmedWhenClosed: true }, focus: {} } });
+        nextTrigger.focus();
+        const manager = attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+        return { ...app, bar, next, nextTrigger, manager };
+      }
+
+      it('port: leaves the focus on the next trigger while that one\'s menu has yet to open', async () => {
+        const { nextTrigger, next } = barMenus();
+        await settle();
+        expect(document.activeElement).toBe(nextTrigger);
+
+        next.runRequests();
+        await settle();
+        expect(next.open).toBe(true);
+        expect(document.activeElement).toBe(nextTrigger);
+      });
+
+      // C#'s answer reaches the next menu's session before the batch that hides this one.
+      it('port: leaves the focus on the next trigger when that one\'s menu opened before the frame of the focus', async () => {
+        const { nextTrigger, next } = barMenus();
+        next.runRequests();
+        expect(next.open).toBe(true);
+        await settle();
+        expect(document.activeElement).toBe(nextTrigger);
+      });
+
+      // Seen in the browser too: the page hears of both menus' ends before the batch that shows this one again.
+      it('port: leaves the focus on the next trigger when C# had closed this menu before its popup showed again', async () => {
+        const { nextTrigger, next, popup, floating, manager } = barMenus();
+        next.runRequests();
+        popup.setOpen(false, 'focus-out');
+        floating.removeAttribute('data-open');
+        await settle();
+        floating.setAttribute('data-open', '');
+        await settle();
+        expect(document.activeElement).toBe(nextTrigger);
+        manager.handle.dispose();
+      });
+
+      it('port: takes its initial focus once the next menu has closed and left this one open', async () => {
+        const { nextTrigger, next, one } = barMenus();
+        next.runRequests();
+        await settle();
+        expect(document.activeElement).toBe(nextTrigger);
+
+        next.setOpen(false, 'none');
+        await settle();
+        expect(document.activeElement).toBe(one);
+      });
+
+      it('port: takes its initial focus once the application has refused the next menu', async () => {
+        const { nextTrigger, next, one } = barMenus((_, details) => details.cancel());
+        await settle();
+        expect(document.activeElement).toBe(nextTrigger);
+
+        next.runRequests();
+        await settle();
+        expect(next.open).toBe(false);
+        expect(document.activeElement).toBe(one);
+      });
     });
 
     // The review of 2026-12-03, item 3 (issue 247 generalized): on Server a popup's focus manager attaches after the open's
@@ -3712,6 +4937,40 @@ describe('FloatingFocusManager', () => {
       manager.handle.dispose();
     });
 
+    // ADR 04 Amendments 2026-12-25, "a collapsed reopen asked for before the first open's focus manager": on Server the focus manager
+    // of an open can come behind the key that closes the popup and focuses its trigger again.
+    it('port: a focus manager that comes behind the reopen\'s request leaves its mark to the reopen', async () => {
+      const popup = sessionPopup({ deferred: true });
+      popup.attachSession();
+      const reference = element('button', 'reference', { id: 'reference' });
+      const floating = element('div', undefined, { 'data-open': '' });
+      floating.append(element('button', 'one'));
+      document.body.append(reference, floating);
+      popup.attachTrigger(reference, { trigger: { focus: {} } });
+      popup.setReference(reference);
+      popup.setOpen(true, 'list-navigation', reference.id, 'keydown');
+
+      const session = getSession(popup.token)!;
+      noteCloseRequest(session);
+      claimSessionClose(session, 'list-navigation');
+      reference.focus();
+      expect(session.dataRef.current[COLLAPSED_REOPEN_KEY]).toBeDefined();
+      const options: FocusManagerOptions = { modal: false, domReferenceId: 'reference', initialFocus: false, sessionToken: popup.token };
+      const manager = attachManager(floating, options);
+      await settle();
+
+      popup.setOpen(false, 'list-navigation');
+      floating.removeAttribute('data-open');
+      manager.update({ ...options, disabled: true });
+      popup.runRequests();
+      floating.setAttribute('data-open', '');
+      manager.update({ ...options, initialFocus: true, disabled: false });
+      await settle();
+
+      expect(document.activeElement).toBe(reference);
+      manager.handle.dispose();
+    });
+
     // Issue 367 (design point 10-367a (1), chosen by the user 2026-11-27): a bar trigger's blur close before its
     // press-opened menu's initial focus is held by the `interactions` module until this module's initial-focus arm, which
     // re-judges it from where the focus is before the initial focus moves: outside the popup and the bar, the held close
@@ -3875,6 +5134,164 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(listed.reference);
     });
 
+    // The release-readiness work, 2026-12-17: a handle that attached after the list had queued its open focus, and before that
+    // focus's frame, queued its own in its place, so the first focusable element of the popup kept the focus from the item.
+    for (const [lands, tags] of [[true, []], [false, ['coverage']]] as [boolean, string[]][]) {
+      it(`port: an arm while the list module’s open focus waits for its frame leaves the focus to the list, unless that focus does not land (lands: ${lands})`, { tags }, async () => {
+        const listed = markedList();
+        listed.reference.focus();
+        listed.data['iodine.composite.queuedFocus'] = true;
+        enqueueFocus(listed.two, {
+          shouldFocus: () => {
+            delete listed.data['iodine.composite.queuedFocus'];
+            if (lands) {
+              listed.two.focus();
+              listed.data['iodine.composite.openFocus'] = { element: listed.two, origin: listed.reference };
+            }
+            return false;
+          },
+        });
+        listed.attachLate();
+        await settle();
+        await settle();
+        expect(document.activeElement).toBe(lands ? listed.two : listed.one);
+      });
+    }
+
+    // The review of the fix above: the list queued its focus a second time, for another item, and the arm took the first one's
+    // frame for a place lost to another focus, so nothing inside the popup took the focus when the item did not.
+    for (const [lands, tags] of [[true, ['coverage']], [false, []]] as [boolean, string[]][]) {
+      it(`port: an arm while the list module queues its open focus again leaves the focus to the list, unless that focus does not land (lands: ${lands})`, { tags }, async () => {
+        const listed = markedList();
+        const queue = (item: HTMLElement): void => {
+          listed.data['iodine.composite.queuedFocus'] = true;
+          enqueueFocus(item, {
+            shouldFocus: () => {
+              delete listed.data['iodine.composite.queuedFocus'];
+              if (lands) {
+                item.focus();
+                listed.data['iodine.composite.openFocus'] = { element: item, origin: listed.reference };
+              }
+              return false;
+            },
+          });
+        };
+        listed.reference.focus();
+        queue(listed.one);
+        listed.attachLate();
+        await Promise.resolve();
+        queue(listed.two);
+        await settle();
+        await settle();
+        await settle();
+        expect(document.activeElement).toBe(lands ? listed.two : listed.one);
+      });
+    }
+
+    // The same review, round five: a focus of another popup that took the list's place in the queue, a focus the user moved inside
+    // the popup meanwhile, and a mark whose focus is gone, which says nothing.
+    it.each([
+      ['another queued focus replaced the list’s', 'elsewhere'],
+      ['the user moved the focus inside and the item takes none', 'three'],
+      ['no focus is queued any more', 'one'],
+    ])('port: an arm that finds the list module’s open focus waiting, where %s', { tags: ['coverage'] }, async (_, focused) => {
+      const listed = markedList();
+      const three = element('button', 'three');
+      const elsewhere = element('button', 'elsewhere');
+      listed.floating.append(three);
+      document.body.append(elsewhere);
+      listed.reference.focus();
+      listed.data['iodine.composite.queuedFocus'] = true;
+      if (focused !== 'one') {
+        enqueueFocus(listed.two, {
+          shouldFocus: () => {
+            delete listed.data['iodine.composite.queuedFocus'];
+            return false;
+          },
+        });
+      }
+      listed.attachLate({ closeOnFocusOut: false });
+      await Promise.resolve();
+      if (focused === 'elsewhere') {
+        enqueueFocus(elsewhere);
+      } else if (focused === 'three') {
+        three.focus();
+      }
+      await settle();
+      await settle();
+      expect((document.activeElement as HTMLElement).textContent || (document.activeElement as HTMLElement).dataset.testid).toBe(focused);
+      elsewhere.remove();
+    });
+
+    // The third review of the fixes, 2026-12-16: a Tab pressed while the open awaited C# took the focus to the next control, and
+    // the popup took it from there as it opened, so the letters typed next were lost.
+    it.each(['before the arm', 'before the focus it asked for runs'])('port: an open the user moved on from %s takes no initial focus, unless the focus moved again', async (when) => {
+      for (const movedAgain of [false, true]) {
+        const left = markedList();
+        const next = element('button', 'next');
+        const other = element('button', 'other');
+        document.body.append(next, other);
+        left.reference.focus();
+        const move = () => {
+          next.focus();
+          left.data['iodine.composite.movedOn'] = { to: next, until: performance.now() + 5_000 };
+          if (movedAgain) {
+            other.focus();
+          }
+        };
+        if (when === 'before the arm') {
+          move();
+          left.attachLate();
+        } else {
+          // A popup that closes when the focus leaves its trigger holds its focus for that close instead.
+          left.attachLate({ closeOnFocusOut: false });
+          await Promise.resolve();
+          move();
+        }
+        await settle();
+        expect([movedAgain, document.activeElement]).toEqual([movedAgain, movedAgain ? left.one : next]);
+        [left.floating, left.reference, next, other].forEach((node) => node.remove());
+      }
+    });
+
+    // The review of that fix, 2026-12-16: this handle attaches after the list's keys on Server and replays the focus-out of the
+    // trigger, so its close came before the item the Enter chose.
+    it('port: a close for the focus that left waits behind the keys the list keeps for an Enter', async () => {
+      const left = markedList();
+      const next = element('button', 'next');
+      document.body.append(next);
+      const kept: Array<[Element | null, () => void]> = [];
+      let waits = true;
+      left.data['iodine.composite.keptKeys'] = (to: Element | null, close: () => void) => {
+        if (waits) {
+          kept.push([to, close]);
+        }
+        return waits;
+      };
+      left.reference.focus();
+      noteReferenceFocusOut(left.reference, new FocusEvent('focusout', { relatedTarget: next }));
+      next.focus();
+      const manager = left.attachLate();
+      await settle();
+      expect([kept.map(([to]) => to), manager.fake.reported(FOCUS_OUT_CLOSE_REPORT).length]).toEqual([[next], 0]);
+
+      waits = false;
+      kept[0]![1]();
+      await settle();
+      expect(manager.fake.reported<FocusOutCloseRequest>(FOCUS_OUT_CLOSE_REPORT).map(({ event }) => event.type)).toEqual(['focusout']);
+      next.remove();
+    });
+
+    it('port: the mark of where the user took the focus ends with its open', async () => {
+      const left = markedList();
+      left.attachLate();
+      await settle();
+      left.data['iodine.composite.movedOn'] = { to: left.reference, until: performance.now() + 5_000 };
+      left.floating.removeAttribute('data-open');
+      await settle();
+      expect(left.data['iodine.composite.movedOn']).toBeUndefined();
+    });
+
     it('port: an arm with no open-focus mark takes the initial focus', { tags: ['coverage'] }, async () => {
       const plain = markedList();
       plain.reference.focus();
@@ -4030,6 +5447,50 @@ describe('FloatingFocusManager', () => {
       await Promise.resolve();
 
       expect(document.activeElement).toBe(one);
+    });
+
+    // The scenario suite, 2026-12-16: a button in the innermost of three dialogs closes them all, pressed before the innermost's
+    // manager attached. The outer two end their exits in one task; the innermost has no exit of its own and goes with them.
+    it('port: two levels hidden in one task return the focus past the level above them, which goes with them', async () => {
+      const opener = element('button', 'opener', { id: 'opener' });
+      document.body.append(opener);
+      const level = (name: string, parentToken?: string) => {
+        const popup = sessionPopup();
+        popup.attachSession({ session: { open: true, ...(parentToken === undefined ? {} : { parentToken }) } });
+        const floating = element('div', name, { tabindex: '-1', 'data-open': '' });
+        const button = element('button', `${name}-button`);
+        floating.append(button);
+        document.body.append(floating);
+        popup.attachFloating(floating);
+        return { popup, floating, button };
+      };
+      opener.focus();
+      const outer = level('outer');
+      attachManager(outer.floating, { sessionToken: outer.popup.token, domReferenceId: 'opener' });
+      await settle();
+      const middle = level('middle', outer.popup.token);
+      attachManager(middle.floating, { sessionToken: middle.popup.token, domReferenceId: undefined, openInteractionType: null });
+      await settle();
+      const inner = level('inner', middle.popup.token);
+      inner.button.focus();
+      const innerManager = attachManager(inner.floating, { sessionToken: inner.popup.token, domReferenceId: undefined });
+      await settle();
+      expect(document.activeElement).toBe(inner.button);
+
+      outer.floating.removeAttribute('data-open');
+      middle.floating.removeAttribute('data-open');
+      await settle();
+      outer.floating.setAttribute('hidden', '');
+      middle.floating.setAttribute('hidden', '');
+      await settle();
+      expect(document.activeElement).toBe(opener);
+
+      innerManager.handle.dispose();
+      for (const { floating } of [outer, middle, inner]) {
+        floating.remove();
+      }
+      await settle();
+      expect(document.activeElement).toBe(opener);
     });
 
     it('always returns to the reference for nested elements', async () => {

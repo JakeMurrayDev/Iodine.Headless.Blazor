@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { delayCircuitMessages, expect, holdCircuit, isScrollLocked, test, type Page, type RenderMode } from './helpers';
+import { delayCircuit, delayCircuitMessages, expect, holdCircuit, isScrollLocked, splitMessages, test, writeClipboard, type Page, type RenderMode } from './helpers';
 import { center, gotoCombobox, moveTo, recorded, touchTest, type FixtureOptions } from './combobox.helpers';
 import { settle } from './suites/popupFixture';
 
@@ -174,8 +174,7 @@ test.describe('<Combobox.Root />', () => {
   test('opens on paste input events', async ({ page, mode }) => {
     await gotoRoot(page, mode, { items: 'Darlinghurst|Sydney' });
 
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.evaluate(() => navigator.clipboard.writeText('Darlinghurst'));
+    await writeClipboard(page, 'Darlinghurst');
     await input(page).focus();
     await page.keyboard.press('ControlOrMeta+v');
 
@@ -837,6 +836,280 @@ test.describe('<Combobox.Root />', () => {
       await expect(field).toHaveAttribute('aria-activedescendant', (await cherry.getAttribute('id'))!);
     });
 
+    // The release-readiness work, 2026-12-17: on Server the Enter ran before C# had highlighted the first item of the query, so it
+    // chose nothing and the close emptied the input; after a Backspace it ran before the page knew the items that came back, so it
+    // chose the first item of the query before.
+    for (const { keys, chosen, opened, delay } of [
+      { keys: ['l', 'i', 's'], chosen: 'Lisbon', opened: true, delay: 50 },
+      { keys: ['l', 'i', 'Backspace'], chosen: 'Oslo', opened: true, delay: 50 },
+      { keys: ['l', 'i', 's', 'Backspace'], chosen: 'Lima', opened: false, delay: 25 },
+    ]) {
+      const title = `port: Enter right after ${keys.join(', ')} ${opened ? 'in an open popup ' : ''}chooses the first match, ${delay} ms each way`;
+      test(title, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, delay);
+        }
+        await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, animations: '1' });
+        const field = page.getByRole('combobox');
+        if (opened) {
+          await field.click();
+          await expect(page.getByRole('option')).toHaveCount(7);
+          // Past the attach of the list's handles, which holds the keys itself. The pauses are the network's time, not the page's.
+          await page.waitForTimeout(150);
+        } else {
+          await field.focus();
+        }
+
+        for (const [index, key] of keys.entries()) {
+          await page.keyboard.press(key);
+          if (index < keys.length - 1) {
+            await page.waitForTimeout(60);
+          }
+        }
+        await page.keyboard.press('Enter');
+
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue(chosen);
+      });
+    }
+
+    // Issue 541: Base UI highlights a typed query's first item in that change's commit, and a text emptied after it keeps the place
+    // (AriaCombobox.tsx:1104-1113, 1123-1189), so the keys around the Backspace move on from it. On Server the emptied text reached
+    // C# before the query's highlight, and those keys started from no item.
+    for (const { keys, chosen, pace } of [
+      { keys: ['ArrowDown', 'i', 'Backspace', 'ArrowDown', 'Enter'], chosen: 'Oslo', pace: 40 },
+      { keys: ['b', 'Backspace', 'Enter'], chosen: 'Bern', pace: 75 },
+      { keys: ['b', 'ArrowDown', 'Backspace', 'Enter'], chosen: 'Oslo', pace: 75 },
+    ]) {
+      test(`port: ${keys.join(', ')} ${pace} ms apart choose the item the emptied text kept highlighted, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, animations: '1' });
+        const field = page.getByRole('combobox');
+        await field.focus();
+        for (const [index, key] of keys.entries()) {
+          await page.keyboard.press(key);
+          if (index < keys.length - 1) {
+            await page.waitForTimeout(pace);
+          }
+        }
+
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue(chosen);
+      });
+    }
+
+    // Where the page renders the items itself, C# learns them from the page, so its highlight comes after the answer to the text.
+    test('port: Enter right after B, e in an open popup whose page renders the items chooses the first one, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      await gotoRoot(page, mode, { case: 'manual', items: 'Bern|Berlin|Beirut', autoHighlight: true, animations: '1' });
+      const field = page.getByRole('combobox');
+      await field.click();
+      await expect(page.getByRole('option')).toHaveCount(3);
+      for (const key of ['B', 'e', 'Enter']) {
+        await page.waitForTimeout(key === 'B' ? 150 : 60);
+        await page.keyboard.press(key);
+      }
+
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await expect(field).toHaveValue('Bern');
+    });
+
+    // Issue 545. Base UI renders the items a page filters itself in the change's commit, so an Enter right after a corrected text meets
+    // its items. On Server the input's acknowledgement went before the render of the page's items, and the Enter was lost, closed the
+    // list on no item and submitted the form, or took the first item of the text before.
+    for (const { keys, uncontrolledText } of [
+      { keys: ['B', 'e', 'r', 'Backspace', 'i', 'Enter'], uncontrolledText: false },
+      { keys: ['B', 'e', 'x', 'Backspace', 'i', 'Enter'], uncontrolledText: true },
+    ]) {
+      test(`port: ${keys.join(', ')} 20 ms apart in a popup whose page renders the items ${uncontrolledText ? 'and leaves the text to the root ' : ''}choose a match of the new text, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        const box = await gotoRoot(page, mode, { case: 'manual', items: 'Bern|Berlin|Beirut', autoHighlight: true, form: true, animations: '1', ...(uncontrolledText ? { uncontrolledText: true } : {}) });
+        const field = page.getByRole('combobox');
+        await field.click();
+        await expect(page.getByRole('option')).toHaveCount(3);
+        let due = Date.now();
+        for (const key of keys) {
+          await page.keyboard.press(key);
+          due += 20;
+          await page.waitForTimeout(Math.max(0, due - Date.now()));
+        }
+
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue('Beirut');
+        expect(await box.getAttribute('data-submits')).toBeNull();
+      });
+    }
+
+    // The review of the fix above, 2026-12-17. On Server the arrow reached C# before the close had ended, and the whole list started
+    // from the place the chosen item had in the filtered one (CMB-STA-25).
+    test('port: Enter, ArrowDown and Enter keep the item the first Enter chose, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, animations: '1' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      for (const key of ['l', 'Enter', 'ArrowDown', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(60);
+      }
+
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await expect(field).toHaveValue('Oslo');
+    });
+
+    // Issue 544. With `FilteredItems` no change of the items flushed the list's options after the close's end, so on Server the open
+    // of the arrow reached the page before them, with the open's focus off since the text was typed, and the list opened on no item.
+    // At 75 ms the arrow of WebAssembly can come while the close still animates, a reopen that Base UI starts on no item.
+    for (const pace of [75, 200]) {
+      test(`port: with FilteredItems, l, Enter, ArrowDown and Enter ${pace} ms apart choose the first item twice, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        test.skip(pace !== 200 && mode !== 'server', 'WebAssembly has no circuit to delay; its title runs at 200 ms.');
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        const box = await gotoRoot(page, mode, { case: 'filtered', items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, form: true, animations: '1' });
+        const field = page.getByRole('combobox');
+        await field.focus();
+        for (const [index, key] of ['l', 'Enter', 'ArrowDown', 'Enter'].entries()) {
+          await page.keyboard.press(key);
+          if (index < 3) {
+            await page.waitForTimeout(pace);
+          }
+        }
+
+        await expect.poll(() => recorded(box, 'data-value-changes')).toEqual(['Oslo:item-press', 'Oslo:item-press']);
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue('Oslo');
+        expect(await box.getAttribute('data-submits')).toBeNull();
+      });
+    }
+
+    // A typed change overtaken by the emptied text while its highlight clear waited for the page wrote over the restored item
+    // (combobox.root-a.spec.ts, the virtualized restore while the page answers late). Enter then met an open list with nothing
+    // highlighted and closed it with no choice; Base UI chooses the selected item again (ComboboxInput.tsx:404-418). The page
+    // answers C#'s calls 400 ms late here; WebAssembly has no circuit.
+    test('port: Enter after a cleared query chooses the selected item again and submits nothing, while the page answers late', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      await delayCircuitMessages(page, 0, 'EndInvokeJSFromDotNet', 400);
+      const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima', defaultValue: 'Oslo', popupInput: true, trigger: true, form: true });
+      await page.getByTestId('trigger').click();
+      const field = input(page);
+      await expect(field).toBeFocused();
+      const oslo = page.getByRole('option', { name: 'Oslo' });
+      await expect(oslo).toHaveAttribute('data-highlighted', '');
+
+      await field.pressSequentially('b');
+      await expect(oslo).toHaveCount(0);
+      await clearInput(field);
+
+      await expect.poll(() => lastHighlight(box)).toBe('Oslo');
+      await expect(oslo).toHaveAttribute('data-highlighted', '');
+      await page.keyboard.press('Enter');
+
+      await expect.poll(() => recorded(box, 'data-value-changes')).toEqual(['Oslo:item-press']);
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      expect(await box.getAttribute('data-submits')).toBeNull();
+    });
+
+    // The fourth review of the lost messages, 2026-12-17. On Server the arrow reached C# behind the Backspace, the list opened on the
+    // item whose text was just deleted, and the Enter chose it again (CMB-STA-25).
+    test('port: Backspace over the chosen text, ArrowDown and Enter choose the first item and not the deleted one, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      await page.keyboard.press('ArrowDown');
+      await page.getByRole('option', { name: 'Lima' }).click();
+      await expect(field).toHaveValue('Lima');
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await page.waitForTimeout(500);
+
+      await field.selectText();
+      for (const key of ['Backspace', 'ArrowDown', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(60);
+      }
+
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await expect(field).toHaveValue('Bern');
+    });
+
+    // The fix above held an Enter for the items of the query while the page showed the popup closed already.
+    test('port: Enter after an Escape that closed the popup submits the form, 50 ms each way', { tag: '@coverage' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, form: true, animations: '1' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      for (const key of ['l', 'i', 'Escape', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(140);
+      }
+
+      await expect(box).toHaveAttribute('data-submits', /./);
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+    });
+
+    // The third review, 2026-12-17: the letter's own popup was on its way while the page still told of the one Escape closed.
+    test('port: Enter after an Escape and a letter chooses an item of the letter\'s popup, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, form: true, animations: '1' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      await page.keyboard.press('l');
+      await expect(page.getByRole('option')).toHaveCount(5);
+      await page.waitForTimeout(400);
+      for (const key of ['Escape', 'l', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(75);
+      }
+
+      // The letter joins the text that the close clears a round trip later (Server), or comes after the clear.
+      await expect(field).toHaveValue(/^(Oslo|Lille)$/);
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      expect(await box.getAttribute('data-submits')).toBeNull();
+    });
+
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): in Base UI the letter after the Backspace opens the popup in
+    // its commit, and the Escape right after closes it and gives the input the selected value's text back, none; Enter then
+    // submits the form, as on WebAssembly. On Server the second Escape came while the letter's open was on its way and the
+    // popup the first Escape closed was still on the page: the letter's open came after the Escape, and Enter chose Oslo.
+    // WebAssembly records no value change. On Server the Backspace after the first Escape still empties the typed b, as the
+    // Escape before the open (the Autocomplete audit's F3) and the hold of the keys behind an Escape run it before the text the
+    // close gives back, and the emptied text clears the value, none here: those two are fixed apart (2026-12-21).
+    for (const pace of [35, 75, 130]) {
+      test(`port: b, Escape, Backspace, l, Escape and Enter ${pace} ms apart choose nothing and submit the form, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, form: true });
+        const field = page.getByRole('combobox');
+        await field.focus();
+        const keys = ['b', 'Escape', 'Backspace', 'l', 'Escape', 'Enter'];
+        for (const [index, key] of keys.entries()) {
+          await page.keyboard.press(key);
+          if (index < keys.length - 1) {
+            await page.waitForTimeout(pace);
+          }
+        }
+
+        await expect(box).toHaveAttribute('data-submits', /./);
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue('');
+        expect(await box.getAttribute('data-value-changes')).toBeNull();
+      });
+    }
+
     test('highlights the first matching item after IME composition', async ({ page, mode }) => {
       await gotoRoot(page, mode, { items: 'apple|banana|cherry', autoHighlight: true, openOnInputClick: false });
 
@@ -968,6 +1241,109 @@ test.describe('<Combobox.Root />', () => {
 
       const pythonOption = page.getByRole('option', { name: 'Python' });
       await expect(field).toHaveAttribute('aria-activedescendant', (await pythonOption.getAttribute('id'))!);
+    });
+
+    // The keys behind an Escape before the typed open (ADR 04 Amendments 2026-12-21). Base UI opens the popup in the typed change's
+    // handler, so the Escape closes it in its own commit and the next keys meet the closed input with the text of its value. On
+    // Server the Escape came before that open and was C#'s to run (the Autocomplete audit's F3), and the typed text stayed until
+    // then: a Backspace emptied it, which cleared Bern (`null:input-clear`), a letter joined it, and an Enter chose Oslo. At
+    // 130 ms the list has shown before the Escape, which the dismissal closes (the rows below). A letter right behind that
+    // Escape types onto the typed text there, as in Base UI during a close animation ("bx" where WebAssembly, with none, gives
+    // "x"): listed, not covered.
+    for (const { keys, text, defaultValue, paces, form } of [
+      { keys: ['ControlOrMeta+a', 'l', 'Escape', 'Backspace'], text: 'Ber', defaultValue: 'Bern', paces: [35, 75, 130], form: false },
+      { keys: ['ControlOrMeta+a', 'b', 'Escape', 'Backspace', 'l', 'Escape', 'Enter'], text: 'Bern', defaultValue: 'Bern', paces: [35, 75, 130], form: true },
+      { keys: ['b', 'Escape', 'x'], text: 'x', defaultValue: undefined, paces: [35, 75], form: false },
+    ]) {
+      for (const pace of paces) {
+        test(`port: ${keys.join(', ')} ${pace} ms apart ${defaultValue ? `keep ${defaultValue}` : 'type onto the closed input'}${form ? ' and submit the form' : ''}, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+          if (mode === 'server') {
+            await delayCircuit(page, 50);
+          }
+          const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, defaultValue, form, animations: '1' });
+          const field = page.getByRole('combobox');
+          await field.focus();
+          for (const key of keys) {
+            await page.keyboard.press(key);
+            await page.waitForTimeout(pace);
+          }
+
+          await expect(field).toHaveValue(text);
+          if (form) {
+            await expect(box).toHaveAttribute('data-submits', /./);
+          }
+          await settle(box);
+          await expect(field).toHaveValue(text);
+          expect(await recorded(box, 'data-value-changes')).toEqual([]);
+        });
+      }
+    }
+
+    // The same keys slower, the list open before the Escape, which the dismissal closes: a single Combobox's text comes back
+    // at the unmount, in the input's own update, which on Server trails the render that removed the popup. The Backspace held
+    // behind the Escape ran once the page showed the end, before that update, emptied the typed text and cleared Bern.
+    for (const pace of [130, 250]) {
+      test(`port: ControlOrMeta+a, b, Escape and Backspace ${pace} ms apart, the list open, keep Bern, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, defaultValue: 'Bern' });
+        const field = page.getByRole('combobox');
+        await field.focus();
+        for (const key of ['ControlOrMeta+a', 'b', 'Escape', 'Backspace']) {
+          await page.keyboard.press(key);
+          await page.waitForTimeout(pace);
+        }
+
+        await expect(field).toHaveValue('Ber');
+        await settle(box);
+        await expect(field).toHaveValue('Ber');
+        expect(await recorded(box, 'data-value-changes')).toEqual([]);
+      });
+    }
+
+    // The same with the input's own updates trailing the rest of the circuit by 80 ms, as they can (a busy server, a slow
+    // frame): the base ran the Backspace once the session said the popup unmounted, before the input's update gave it Bern
+    // back, in every run.
+    test('port: ControlOrMeta+a, b, the list open, Escape, Backspace keep Bern when the input\'s updates trail the popup\'s, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await page.routeWebSocket(/_blazor/, (socket) => {
+          const server = socket.connectToServer();
+          socket.onMessage((message) => {
+            setTimeout(() => server.send(message), 50);
+          });
+          let inputDue = 0;
+          server.onMessage((frame) => {
+            // One message at a time: under load the server flushes a render batch in one frame with the input's options, and a
+            // batch delayed with them came after the next one, which ends the page's rendering.
+            for (const message of typeof frame === 'string' ? [frame] : splitMessages(frame)) {
+              const text = typeof message === 'string' ? message : message.toString('latin1');
+              // The input's options, a JSON string inside the interop call's arguments, its quotes escaped.
+              if (text.includes('\\u0022part\\u0022:\\u0022input\\u0022')) {
+                inputDue = Math.max(inputDue, Date.now() + 130);
+                setTimeout(() => socket.send(message), inputDue - Date.now());
+              } else {
+                setTimeout(() => socket.send(message), 50);
+              }
+            }
+          });
+        });
+      }
+      const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, defaultValue: 'Bern' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.press('b');
+      await expect(page.getByRole('listbox')).toBeVisible();
+      await page.waitForTimeout(300);
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(30);
+      await page.keyboard.press('Backspace');
+
+      await expect(field).toHaveValue('Ber');
+      await settle(box);
+      await expect(field).toHaveValue('Ber');
+      expect(await recorded(box, 'data-value-changes')).toEqual([]);
     });
   });
 });

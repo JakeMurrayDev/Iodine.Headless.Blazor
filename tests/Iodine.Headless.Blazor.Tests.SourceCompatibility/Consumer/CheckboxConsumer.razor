@@ -1,0 +1,19 @@
+<CheckboxRoot @bind-Checked="accepted" Required="true" ReadOnly="false" Disabled="false" Name="terms" Value="yes" UncheckedValue="no" Form="signup"
+              NativeButton="false" OnCheckedChange="HandleChange">
+    <CheckboxIndicator KeepMounted="true">x</CheckboxIndicator>
+</CheckboxRoot>
+<CheckboxRoot @bind-Checked:get="accepted" @bind-Checked:set="SetAccepted" Indeterminate="@(!accepted)" />
+<CheckboxRoot @bind-Checked="accepted" @bind-Checked:after="Saved" />
+<CheckboxRoot Checked="accepted" CheckedChanged="SetAccepted" CheckedExpression="@(() => accepted)" />
+<CheckboxRoot DefaultChecked="true" Parent="false" />
+
+@code {
+    private bool accepted;
+    private int saves;
+
+    private void SetAccepted(bool value) => accepted = value;
+
+    private void Saved() => saves++;
+
+    private static void HandleChange(ValueChangeEventArgs<bool> args) => _ = args.Details.Event.Type;
+}

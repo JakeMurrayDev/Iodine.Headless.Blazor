@@ -1,4 +1,5 @@
 using Iodine.Headless.Blazor.Interop;
+using Iodine.Headless.Blazor.Rendering;
 using Iodine.Headless.Blazor.Store;
 using Iodine.Headless.Blazor.Utilities;
 using Microsoft.AspNetCore.Components;
@@ -21,7 +22,7 @@ namespace Iodine.Headless.Blazor;
 //   never on the first one nor while no item has a value.
 /// <summary>Holds the state of one select whose values are <typeparamref name="TValue"/>.</summary>
 /// <typeparam name="TValue">The type of the select's values.</typeparam>
-internal sealed class SelectStore<TValue> : SelectStore
+internal sealed class SelectStore<TValue> : SelectStore, IControlledValueOwner
 {
     private static readonly IReadOnlyList<TValue> s_empty = [];
     private static readonly bool s_nullableValue = ValueNull.IsNull(default(TValue));
@@ -47,6 +48,9 @@ internal sealed class SelectStore<TValue> : SelectStore
     private int? closingIndex;
     private bool closingTextsChanged;
 
+    /// <summary>Occurs when the root received its labels or its label converter again.</summary>
+    public event Action? InputsApplied;
+
     /// <summary>Initializes a new instance of the <see cref="SelectStore{TValue}"/> class.</summary>
     /// <param name="floatingId">The generated id of the popup.</param>
     /// <param name="sessionToken">The session token the root drew.</param>
@@ -63,6 +67,9 @@ internal sealed class SelectStore<TValue> : SelectStore
 
     /// <summary>Gets the multiple-mode value's controlled-or-uncontrolled state.</summary>
     public Controlled<IReadOnlyList<TValue>> ValuesState { get; }
+
+    /// <summary>Gets the notification of the parts whose template reads the root's selection.</summary>
+    public ReceivedData Data { get; } = new();
 
     /// <summary>Gets or sets the consumer's single-mode change callback.</summary>
     public EventCallback<ValueChangeEventArgs<TValue>> OnValueChange { get; set; }
@@ -93,6 +100,10 @@ internal sealed class SelectStore<TValue> : SelectStore
 
     /// <summary>Gets the multiple-mode values; the shared empty list when nothing is selected.</summary>
     public IReadOnlyList<TValue> Values => ValuesState.Value ?? s_empty;
+
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render".
+    /// <summary>Gets or sets the wait for the renders asked for so far, which the hidden inputs supply.</summary>
+    public Func<Task>? ReachRenders { get; set; }
 
     /// <summary>Gets a value indicating whether the single-mode value is a value, rather than Base UI's <c>null</c>.</summary>
     public bool HasValue => ValueState.IsControlled || defaultSupplied || committedOnce;
@@ -321,19 +332,7 @@ internal sealed class SelectStore<TValue> : SelectStore
         // The Select audit's F5 (2026-12-01; the orchestrator's decision: reproduce Base UI): an emptied list reconciles too.
         // Base UI's value registry keeps its length when its items unmount (`delete values[index]`, SelectItem.tsx:72-78), so
         // a map change to an empty map after a non-empty one finds no value and resets it (SelectPositioner.tsx:141-194).
-        Task pending = HighlightFirstItemIfPendingAsync();
-        if (!changed || previousCount == 0 || stale)
-        {
-            return pending;
-        }
-
-        return pending.IsCompletedSuccessfully ? ReconcileAsync() : ReconcileAfterAsync(pending);
-
-        async Task ReconcileAfterAsync(Task first)
-        {
-            await first;
-            await ReconcileAsync();
-        }
+        return !changed || previousCount == 0 || stale ? Task.CompletedTask : ReconcileAsync();
     }
 
     // The Select audit's F4 (2026-12-01; SEL-PTR-08, SEL-PTR-12, SEL-EVT-04): Base UI's single-mode activation closes inside
@@ -444,9 +443,10 @@ internal sealed class SelectStore<TValue> : SelectStore
 
         if (state.Multiple)
         {
-            IReadOnlyList<TValue> current = Values;
+            IReadOnlyList<TValue> current = ValuesState.Latest ?? s_empty;
             TValue itemValue = registration.Slot.Value;
-            IReadOnlyList<TValue> next = IsSelected(registration.Slot) ? ItemEquality.RemoveItem(current, itemValue, Comparer) : Append(current, itemValue);
+            bool selected = registration.Slot.Present && ItemEquality.Includes(current, itemValue, Comparer);
+            IReadOnlyList<TValue> next = selected ? ItemEquality.RemoveItem(current, itemValue, Comparer) : Append(current, itemValue);
             await RequestValuesAsync(next, new ChangeEventDetails(EventReason.ItemPress, snapshot));
             return;
         }
@@ -506,6 +506,9 @@ internal sealed class SelectStore<TValue> : SelectStore
 
     // A controlled value the root received, or a committed one: one write with the new counter, the selected flag and,
     // while closed, the selected index (SEL-EVT-06, SEL-STA-04).
+    /// <summary>Reports that the root received its labels or its label converter again, for the label a value part shows.</summary>
+    public void NotifyInputsApplied() => InputsApplied?.Invoke();
+
     /// <summary>Publishes a value that changed, its counter and what depends on it.</summary>
     public void ValueApplied()
     {
@@ -545,6 +548,9 @@ internal sealed class SelectStore<TValue> : SelectStore
             closingTextsChanged = UpdateTexts();
         }
     }
+
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => ReferenceEquals(state, ValuesState) ? ReachRenders?.Invoke() ?? Task.CompletedTask : Task.CompletedTask;
 
     // Issue 311: the closed sync moves the selected index a value changed while open left behind, and the text the next
     // aligned placement measures moves with it, in the same write.

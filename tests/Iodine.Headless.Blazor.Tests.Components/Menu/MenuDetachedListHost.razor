@@ -1,0 +1,35 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@* Issue 546: a trigger connected through a handle, rendered before the Root that uses the handle. `Second` replaces that
+   Root with another one on the same handle. *@
+<MenuTrigger TPayload="NoPayload" Handle="handle" id="detached">Actions</MenuTrigger>
+@if (Second)
+{
+    <MenuRoot @key="2" TPayload="NoPayload" Handle="handle">
+        <MenuPortal>
+            <MenuPositioner>
+                <MenuPopup>
+                    <MenuItem>Rename</MenuItem>
+                </MenuPopup>
+            </MenuPositioner>
+        </MenuPortal>
+    </MenuRoot>
+}
+else
+{
+    <MenuRoot @key="1" TPayload="NoPayload" Handle="handle">
+        <MenuPortal>
+            <MenuPositioner>
+                <MenuPopup>
+                    <MenuItem>Rename</MenuItem>
+                </MenuPopup>
+            </MenuPositioner>
+        </MenuPortal>
+    </MenuRoot>
+}
+
+@code {
+    private readonly MenuHandle<NoPayload> handle = new();
+
+    [Parameter]
+    public bool Second { get; set; }
+}

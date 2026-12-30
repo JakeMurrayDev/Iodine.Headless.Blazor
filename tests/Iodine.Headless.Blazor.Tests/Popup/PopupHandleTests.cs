@@ -7,8 +7,9 @@ namespace Iodine.Headless.Blazor.Tests;
 /// The popup handle at L1 (utils/popups/popupHandle.test.ts, titles verbatim; PSH-API-01/02/04/05, PSH-STA-34..38,
 /// PSH-EVT-06, PSH-DIS-03, PSH-EDGE-02..05/14). The handle points at <see cref="FakePopupStore{TPayload}"/>s, Base UI's
 /// FakeStore. The overlap warning's three titles are L2 (PSH-EDGE-06 at the render-batch boundary). Diagnostics follow
-/// design point 6 of M4 track 1 (settled by the orchestrator 2026-10-27): a handle writes through the logger of the root it
-/// last attached to, so a warning raised before any root attached is dropped (the dated note on PSH-EDGE-02), and the two
+/// design point 6 of M4 track 1 (settled by the orchestrator 2026-10-27) as the owner's decision of 2026-12-19 changed it
+/// (issue 555): a handle writes through the logger of the root it last attached to, else through that of a trigger that uses
+/// it, else to the console (the dated notes on PSH-EDGE-02; the console at L2, `PopupHandleConsoleWarningTests`), and the
 /// titles that warn before a first attach attach and detach a root first.
 /// </summary>
 public sealed class PopupHandleTests
@@ -126,13 +127,17 @@ public sealed class PopupHandleTests
     public async Task Ignores_open_and_close_with_a_warning_before_a_root_attaches_and_after_it_detaches()
     {
         CapturingLogger logger = new();
+        CapturingLogger triggerLogger = new();
         FakeStoreHandle<NoPayload> handle = new();
         FakePopupStore<NoPayload> rootStore = new(logger);
         RegisterTrigger(handle.Fallback, "trigger");
+        handle.UseTriggerLogger(triggerLogger);
 
-        // Before any root attached the handle has no logger: the two warnings are dropped (design point 6).
+        // Before any root attached the handle writes through the logger of the trigger that uses it (issue 555; the owner's
+        // decision of 2026-12-19), so Base UI's two warnings are there.
         await handle.OpenAsync("trigger");
         await handle.CloseAsync();
+        Assert.Equal(2, triggerLogger.Messages.Count(message => message.Contains(DetachedWarning, StringComparison.Ordinal)));
         Assert.Empty(logger.Messages);
         Assert.Empty(handle.Fallback.Requests);
 

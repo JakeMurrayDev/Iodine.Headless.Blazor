@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 
@@ -12,6 +13,7 @@ namespace Iodine.Headless.Blazor.Tests.Components;
 public sealed class EventBehindReportsTests : IDisposable
 {
     private readonly NumberFieldTestContext number = new();
+    private readonly SliderTestContext slider = new();
     private readonly OtpFieldTestContext otp = new();
     private readonly List<string> log = [];
 
@@ -19,6 +21,7 @@ public sealed class EventBehindReportsTests : IDisposable
     public void Dispose()
     {
         number.Dispose();
+        slider.Dispose();
         otp.Dispose();
     }
 
@@ -96,6 +99,45 @@ public sealed class EventBehindReportsTests : IDisposable
         Assert.Equal((20, "20", "20", 2), (cut.Instance.Value, number.Text, number.FormOptions[^1].Value, number.SentRevision));
     }
 
+    [Fact(DisplayName = "port: the slider's steps are made before the application's event behind them")]
+    [Trait("Requirement", "SLD-EVT-01")]
+    public async Task The_sliders_steps_are_made_before_the_applications_event_behind_them()
+    {
+        IRenderedComponent<BusyScreen<double?>> cut = await RenderSliderAsync();
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            Step(cut, 21, 22, 23);
+            slider.SliderTwin().OnEventBehind("{}");
+            log.Add($"{cut.Instance.Value}");
+            _ = cut.Instance.ValueChanged.InvokeAsync(40);
+        });
+
+        Assert.Equal("21 21! 22 22! 23 23! 23", string.Join(' ', log));
+        Assert.Equal(40, cut.Instance.Value);
+        Assert.Equal((40, 3), (slider.LastOptions.GetProperty("values")[0].GetDouble(), slider.LastOptions.GetProperty("revision").GetInt32()));
+    }
+
+    // The module computes its newest step again from the value the consumer kept, once it hears that the ones before were refused.
+    [Fact(DisplayName = "port: the slider goes back to the value its consumer kept behind an event of the application's")]
+    [Trait("Requirement", "SLD-STA-10")]
+    public async Task The_slider_goes_back_to_the_value_its_consumer_kept_behind_an_event_of_the_applications()
+    {
+        IRenderedComponent<BusyScreen<double?>> cut = await RenderSliderAsync(refuses: true);
+        int before = slider.SliderUpdates.Count;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            Step(cut, 21, 22);
+            slider.SliderTwin().OnEventBehind("{}");
+        });
+
+        JsonElement[] updates = [.. slider.SliderUpdates.Skip(before).Select(update => JsonDocument.Parse(update).RootElement)];
+        Assert.Contains(updates, update => update.TryGetProperty("rollback", out JsonElement rollback) && rollback.GetBoolean());
+        Assert.All(updates, update => Assert.Equal(20, update.GetProperty("values")[0].GetDouble()));
+        Assert.Equal(2, slider.LastOptions.GetProperty("revision").GetInt32());
+    }
+
     [Theory(DisplayName = "port: the edits behind a complete code are made before the application's event behind them")]
     [Trait("Requirement", "OTP-EVT-10")]
     [InlineData("123456<<9", "1 12 123 1234 12345 123456 123456! 12345 1234 1239 1239")]
@@ -147,6 +189,14 @@ public sealed class EventBehindReportsTests : IDisposable
         }
     }
 
+    private void Step(IRenderedComponent<BusyScreen<double?>> cut, params double[] values)
+    {
+        foreach (double value in values)
+        {
+            _ = slider.RequestAsync(cut, "keyboard", 0, [value], baseRevision: 0);
+        }
+    }
+
     private IRenderedComponent<BusyScreen<double?>> RenderNumberField(bool refuses = false) => number.Context.Render<BusyScreen<double?>>(p => p
         .Add(x => x.Value, 20)
         .Add(x => x.Refuses, refuses)
@@ -156,4 +206,19 @@ public sealed class EventBehindReportsTests : IDisposable
             .Add(x => x.ValueChanged, screen.ValueChanged)
             .Add(x => x.OnValueCommitted, Callback<ValueCommittedEventArgs<double?>>(args => log.Add($"{args.Value}!")))
             .Add(x => x.ChildContent, SliderTestContext.Part<NumberFieldInput>()))));
+
+    private async Task<IRenderedComponent<BusyScreen<double?>>> RenderSliderAsync(bool refuses = false)
+    {
+        IRenderedComponent<BusyScreen<double?>> cut = slider.Context.Render<BusyScreen<double?>>(p => p
+            .Add(x => x.Value, 20)
+            .Add(x => x.Refuses, refuses)
+            .Add(x => x.ChildContent, screen => SliderTestContext.Part<SliderRoot>(root => root
+                .Add(x => x.Value, screen.Value)
+                .Add(x => x.OnValueChange, Callback<ValueChangeEventArgs<double>>(args => log.Add($"{args.Value}")))
+                .Add(x => x.ValueChanged, screen.ValueChanged)
+                .Add(x => x.OnValueCommitted, Callback<ValueCommittedEventArgs<double>>(args => log.Add($"{args.Value}!")))
+                .Add(x => x.ChildContent, SliderTestContext.Part<SliderControl>(control => control.Add(x => x.ChildContent, SliderTestContext.Part<SliderThumb>()))))));
+        await slider.ReportThumbsAsync(cut);
+        return cut;
+    }
 }

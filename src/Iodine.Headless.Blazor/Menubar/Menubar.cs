@@ -154,7 +154,11 @@ public sealed partial class Menubar : PartBase<MenubarState>
         composite.SetDirectionContext(DirectionContext);
         composite.SetConsumerAttributes(AdditionalAttributes);
         context.Enclosing = EnclosingParent;
-        context.SetValues(Modal, Disabled, Orientation, Id);
+        if (context.SetValues(Modal, Disabled, Orientation, Id) && state is not null)
+        {
+            IdGenerator.ConfigurationChanged();
+        }
+
         session!.ParentToken = FloatingParent?.SessionToken;
         UpdateState();
 

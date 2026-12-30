@@ -315,6 +315,7 @@ public sealed class CompositeTwinContractTests
             DisabledIndices = [],
             DeriveDisabledIndices = true,
             SelectedIndex = 2,
+            SelectedIndexAct = 4,
             Grid = true,
             KeepOpenOnCrossOrientationKey = true,
             NestedReturnFocusElement = 0,
@@ -325,7 +326,7 @@ public sealed class CompositeTwinContractTests
             ItemCount = 40,
         };
         Assert.Equal(
-            """{"enabled":false,"loopFocus":true,"orientation":"horizontal","triggerOrientation":"vertical","rtl":true,"virtual":true,"nested":true,"parentOrientation":"both","focusItemOnOpen":false,"allowEscape":true,"openOnArrowKeyDown":false,"focusItemOnHover":false,"resetOnPointerLeave":false,"disabledIndices":[],"deriveDisabledIndices":true,"selectedIndex":2,"grid":true,"keepOpenOnCrossOrientationKey":true,"nestedReturnFocusElement":0,"relayElement":1,"highlight":{"revision":3},"typeahead":{"resetMs":500,"skip":"element","labels":["one",null]},"cols":3,"itemCount":40}""",
+            """{"enabled":false,"loopFocus":true,"orientation":"horizontal","triggerOrientation":"vertical","rtl":true,"virtual":true,"nested":true,"parentOrientation":"both","focusItemOnOpen":false,"allowEscape":true,"openOnArrowKeyDown":false,"focusItemOnHover":false,"resetOnPointerLeave":false,"disabledIndices":[],"deriveDisabledIndices":true,"selectedIndex":2,"selectedIndexAct":4,"grid":true,"keepOpenOnCrossOrientationKey":true,"nestedReturnFocusElement":0,"relayElement":1,"highlight":{"revision":3},"typeahead":{"resetMs":500,"skip":"element","labels":["one",null]},"cols":3,"itemCount":40}""",
             JsonSerializer.Serialize(every, IodineJsonContext.Default.CompositeListOptions));
         // Decision 6 (issue 271): a request's act crosses even when it is 0, since the module reads its absence as "outside the rule".
         Assert.Contains(""""
@@ -363,6 +364,46 @@ public sealed class CompositeTwinContractTests
         Assert.Contains("\"floatingActiveDescendant\":false", JsonSerializer.Serialize(new CompositeListOptions { FloatingActiveDescendant = false }, IodineJsonContext.Default.CompositeListOptions), StringComparison.Ordinal);
         Assert.DoesNotContain("floatingActiveDescendant", JsonSerializer.Serialize(new CompositeListOptions(), IodineJsonContext.Default.CompositeListOptions), StringComparison.Ordinal);
         Assert.NotEqual(new CompositeListOptions(), new CompositeListOptions { FloatingActiveDescendant = false });
+    }
+
+    // ADR 04 Amendments 2026-12-24, "the keys behind a choice".
+    [Fact(DisplayName = "port: the closes-on-click registration is written by its module name, only when true")]
+    [Trait("Requirement", "MNU-API-34")]
+    public void Closes_on_click_is_written_by_its_module_name_only_when_true()
+    {
+        CompositeItemRegistration item = new("base-ui-1", null, false, true);
+        Assert.Contains("\"closesOnClick\":true", JsonSerializer.Serialize(new CompositeOptions { Items = [item with { ClosesOnClick = true }] }, IodineJsonContext.Default.CompositeOptions), StringComparison.Ordinal);
+        Assert.DoesNotContain("closesOnClick", JsonSerializer.Serialize(new CompositeOptions { Items = [item] }, IodineJsonContext.Default.CompositeOptions), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "port: a list's request to close, and the question behind an item's click, are answered with the close; a request to open at once")]
+    [Trait("Requirement", "MNU-API-34")]
+    [Trait("Requirement", "MNU-KEY-16")]
+    public async Task A_close_is_answered_with_the_close_and_an_open_at_once()
+    {
+        using BunitContext context = new();
+        CompositeTwin twin = new(context.JSInterop.JSRuntime);
+        static string Request(bool open) => $$"""{"open":{{(open ? "true" : "false")}},"reason":"list-navigation","event":{{KeydownJson}},"triggerId":null}""";
+        Assert.True(twin.OnListOpenRequest(Request(open: false)).IsCompletedSuccessfully);
+        Assert.True(twin.OnItemPress("{}").IsCompletedSuccessfully);
+
+        TaskCompletionSource closed = new();
+        List<string> order = [];
+        twin.ListOpenRequested += request => order.Add(request.Open ? "open" : "close");
+        twin.CloseSettler = () =>
+        {
+            order.Add("asked");
+            return closed.Task;
+        };
+
+        Assert.True(twin.OnListOpenRequest(Request(open: true)).IsCompletedSuccessfully);
+        Task close = twin.OnListOpenRequest(Request(open: false));
+        Task press = twin.OnItemPress("{}");
+
+        Assert.Equal(["open", "close", "asked", "asked"], order);
+        Assert.False(close.IsCompleted || press.IsCompleted);
+        closed.SetResult();
+        await Task.WhenAll(close, press);
     }
 
     [Fact]

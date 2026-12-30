@@ -48,6 +48,7 @@ internal sealed class CompositeRootBehavior : IDisposable
 {
     private static readonly IReadOnlyList<string> s_noModifierKeys = [];
     private static readonly CompositeReferenceOptions s_referenceRole = new();
+    private static readonly CompositeReferenceOptions s_fieldRole = new() { Field = true };
     private static readonly CompositeTriggerOptions s_triggerRole = new();
     private static readonly CompositeFloatingOptions s_floatingRole = new();
 
@@ -90,7 +91,9 @@ internal sealed class CompositeRootBehavior : IDisposable
     // promotes; while 0, no id is shared and a removal looks nothing up.
     private int shadowedItems;
     private string? lateId;
+    private string? renderedId;
     private ListNavigationContext? list;
+    private ListNavigationContext? attachedList;
     private CompositeListRole listRole;
 
     // The list's options with this handle's typeahead, kept while neither changes (ADR 16 rule 7).
@@ -218,6 +221,10 @@ internal sealed class CompositeRootBehavior : IDisposable
     /// <value><see langword="false"/>, the default.</value>
     public bool DecidedKeysMayPropagate { get; set; }
 
+    /// <summary>Gets or sets a value indicating whether the part is the field of a menu's filter; set before the first render.</summary>
+    /// <value><see langword="false"/>, the default. A field's keys wait until its own <c>menu-filter</c> handle is there.</value>
+    public bool IsFilterField { get; set; }
+
     /// <summary>Gets or sets the part's chain of the selection decision point, such as an item's consumer focus handler.</summary>
     /// <value>
     /// A function that receives the focus event of the item about to be selected and returns
@@ -225,6 +232,10 @@ internal sealed class CompositeRootBehavior : IDisposable
     /// synchronously inside the dispatch, and must not await.
     /// </value>
     public Func<EventSnapshot, DecisionPolicy>? SelectionDecider { get; set; }
+
+    /// <summary>Gets what answers a key or a click that closes the list's popup, and a letter that chooses on the closed list (<see cref="CompositeTwin.CloseSettler"/>).</summary>
+    /// <value>The function, or <see langword="null"/> for a list without such items.</value>
+    public Func<Task>? CloseSettler { get; init; }
 
     /// <summary>Gets the registry the part cascades to its items.</summary>
     /// <value>The context, cascaded with <c>IsFixed</c> inside the root's element.</value>
@@ -302,6 +313,7 @@ internal sealed class CompositeRootBehavior : IDisposable
             twin.NavigationDecider = null;
             twin.SelectionDecider = null;
             twin.LeaveDecider = null;
+            twin.CloseSettler = null;
             _ = twin.DisposeAsync().AsTask();
             twin = null;
             handle = null;
@@ -391,6 +403,7 @@ internal sealed class CompositeRootBehavior : IDisposable
     {
         // The root rendered in this batch, so its after-render sends whatever the batch changed.
         renderPending = true;
+        renderedId = consumerId ?? lateId;
 
         if (lateId is not null && consumerId is null)
         {
@@ -429,7 +442,7 @@ internal sealed class CompositeRootBehavior : IDisposable
             return;
         }
 
-        if (handle is not null)
+        if (handle is not null && ReferenceEquals(attachedList, list))
         {
             await FlushAsync();
             return;
@@ -457,6 +470,20 @@ internal sealed class CompositeRootBehavior : IDisposable
         attaching = true;
         try
         {
+            // Issue 546: the module joins a list handle to its list's session at the attach, and an update does not move it.
+            // A part whose list changed after it attached (a menu trigger whose handle went over to another root) leaves the
+            // old session and attaches again in the new one.
+            if (handle is { } left)
+            {
+                handle = null;
+                sentOptions = null;
+                await left.DisposeAsync();
+                if (disposed)
+                {
+                    return;
+                }
+            }
+
             if (list is not null)
             {
                 // A list handle attaches after the session's handle, so the module reads the session's committed state.
@@ -467,6 +494,7 @@ internal sealed class CompositeRootBehavior : IDisposable
                 }
             }
 
+            attachedList = list;
             CompositeOptions options = BuildOptions(attach: true);
 
             // A list handle's element-typed options name the list's references by index.
@@ -488,6 +516,13 @@ internal sealed class CompositeRootBehavior : IDisposable
         }
 
         attachedSignal.Complete();
+
+        // A render that changed the list while the attach was in flight found it running: the next one attaches again.
+        if (!ReferenceEquals(attachedList, list))
+        {
+            stateChanged();
+            return;
+        }
 
         // Registrations that arrived while the attach was in flight.
         await FlushAsync();
@@ -656,6 +691,12 @@ internal sealed class CompositeRootBehavior : IDisposable
         }
     }
 
+    /// <summary>Finds a registered item.</summary>
+    /// <param name="id">The id its part renders.</param>
+    /// <returns>The first item registered with that id, or <see langword="null"/>.</returns>
+    internal CompositeItemBehavior? FindItem(string? id) =>
+        !string.IsNullOrEmpty(id) && firstById.TryGetValue(id, out CompositeItemBehavior? item) ? item : null;
+
     /// <summary>Records that a registered item rendered a new element under the same id, which the module must resolve again.</summary>
     internal void ElementReplaced() => elementReplaced = true;
 
@@ -767,9 +808,6 @@ internal sealed class CompositeRootBehavior : IDisposable
         }
     }
 
-    private CompositeItemBehavior? FindItem(string? id) =>
-        !string.IsNullOrEmpty(id) && firstById.TryGetValue(id, out CompositeItemBehavior? item) ? item : null;
-
     // Whether the item's first occurrence in the reported order lies before `end`.
     private bool IsOrderedBefore(CompositeItemBehavior item, int end)
     {
@@ -853,6 +891,7 @@ internal sealed class CompositeRootBehavior : IDisposable
             created.ListOpenRequested += OnListOpenRequest;
             created.ListMatched += OnListMatch;
             created.LeaveDecider = DecideLeave;
+            created.CloseSettler = CloseSettler;
         }
 
         return created;
@@ -900,7 +939,7 @@ internal sealed class CompositeRootBehavior : IDisposable
             SessionToken = list?.List.SessionToken,
             List = ListOptions(),
             TypeaheadOnly = list is not null && TypeaheadOnly,
-            Reference = list is not null && listRole == CompositeListRole.Reference ? s_referenceRole : null,
+            Reference = list is not null && listRole == CompositeListRole.Reference ? (IsFilterField ? s_fieldRole : s_referenceRole) : null,
             Trigger = list is not null && listRole == CompositeListRole.Trigger ? s_triggerRole : null,
             Floating = list is not null && listRole == CompositeListRole.Floating ? s_floatingRole : null,
         };
@@ -996,7 +1035,20 @@ internal sealed class CompositeRootBehavior : IDisposable
         next?.SetHighlighted(true);
     }
 
-    private void OnListOpenRequest(CompositeListOpenRequest request) => list?.List.OnOpenRequest(request);
+    // ADR 04 Amendments 2026-12-30, "an arrow on a trigger whose id has changed": the page names the trigger by the id it last heard of, which can be
+    // an older one, or another trigger's by now. The part knows itself, as PopupTriggerBehavior does for a press.
+    private void OnListOpenRequest(CompositeListOpenRequest request)
+    {
+        if (list?.List is { } navigation)
+        {
+            if (request is { Open: true, TriggerId: not null } && renderedId is { } current)
+            {
+                request = request with { TriggerId = current };
+            }
+
+            navigation.OnOpenRequest(request, InteractionsSessionBehavior.Find(jsRuntime, navigation.SessionToken));
+        }
+    }
 
     private void OnListMatch(CompositeListMatch match) => list?.List.OnMatch(match);
 
@@ -1100,26 +1152,18 @@ internal sealed class CompositeRootBehavior : IDisposable
 
     // Option (i), chosen by the user 2026-10-23: the module handled and stopped a key without running the chain inside the dispatch
     // (Server). The focused item's and the root's consumer key handlers run now, in Base UI's order, and cannot veto.
-    private void OnKeyHandled(EventSnapshot snapshot) => _ = RunHandledKeyAsync(snapshot);
-
-    private async Task RunHandledKeyAsync(EventSnapshot snapshot)
+    // Neither waits for the other's rest or is stopped by its failure, as in DecideNavigation (ADR 05 Amendments 2026-12-01).
+    private void OnKeyHandled(EventSnapshot snapshot)
     {
         KeyboardEventArgs args = snapshot.ToKeyboardEventArgs();
-        try
+        if (FindItem(snapshot.Target?.Id) is { HasKeyHandler: true } item)
         {
-            if (FindItem(snapshot.Target?.Id) is { HasKeyHandler: true } item)
-            {
-                await item.InvokeKeyHandler(args);
-            }
-
-            if (consumerKeyDown.IsHandler)
-            {
-                await consumerKeyDown.InvokeAsync(args);
-            }
+            RunConsumerHandler(item.InvokeKeyHandler, args);
         }
-        catch (Exception exception)
+
+        if (consumerKeyDown.IsHandler)
         {
-            await dispatchException(exception);
+            RunConsumerHandler(e => consumerKeyDown.InvokeAsync(e), args);
         }
     }
 

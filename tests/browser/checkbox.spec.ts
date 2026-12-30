@@ -1304,12 +1304,18 @@ test.describe('<Checkbox.Indicator />', () => {
     // FFI-FRM-04 (the second review of ADR 05 Amendments 2026-12-03, item A): the box's blur (the submit button's press) ran
     // the reaction its toggle's after-render owed, and the box then read as current while the render that re-registers its
     // value was unacknowledged, so the submission skipped its read and validated the unchecked box. The circuit's messages
-    // to the page are held from the toggle's render until the page asks for the submission.
+    // to the page are held from the toggle's render until the submit button was pressed. Since 2026-12-24 the submission itself waits for
+    // C#'s answer to the toggle (ADR 04 Amendments of that date), so it asks nothing while they are held (`CheckableRefreshOrderTests`
+    // has the order of the two in C#).
     // Server-only: on WebAssembly C# renders before the next event, so the title passes there on the base as well.
     test('port: a box its validator asks for, checked and submitted inside one round trip, submits its form', { tag: '@coverage' }, async ({ page, mode }) => {
+      let asked = 0;
       const hold = await holdCircuit(page, {
         from: (text) => text.includes('RenderBatch'),
-        until: (text) => text.includes('OnSubmitRequest'),
+        until: (text) => {
+          asked += text.includes('OnSubmitRequest') ? 1 : 0;
+          return false;
+        },
       });
       const fixture = await gotoCheckboxes(page, mode, 'checkbox-base-ui-form');
       const { container, root } = checkboxCase(fixture, 'validated');
@@ -1321,7 +1327,8 @@ test.describe('<Checkbox.Indicator />', () => {
       }
       await container.locator('[data-submit]').click();
       if (mode === 'server') {
-        await hold.released();
+        expect(asked).toBe(0);
+        await hold.release();
       }
 
       await expect(container).toHaveAttribute('data-submits', '1');

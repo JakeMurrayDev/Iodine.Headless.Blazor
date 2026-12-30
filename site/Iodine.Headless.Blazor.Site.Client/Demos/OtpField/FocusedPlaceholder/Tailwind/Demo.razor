@@ -20,7 +20,7 @@
     private const string DescriptionId = Id + "-description";
 
     // The placeholder turns transparent on the focused slot.
-    private const string SlotClass = "m-0 size-10 rounded-[0.625rem] [corner-shape:squircle] border border-ink-300 bg-white p-0 text-center text-base font-medium text-ink-900 shadow-[0_1px_2px_rgb(24_20_29/0.06)] transition-[border-color] duration-150 ease-out data-filled:border-iodine-400 focus:outline-2 focus:-outline-offset-1 focus:outline-iodine-500 dark:border-ink-700 dark:bg-ink-850 dark:text-ink-100 dark:data-filled:border-iodine-600 placeholder:text-ink-400 focus:placeholder:text-transparent dark:placeholder:text-ink-500";
+    private const string SlotClass = "m-0 size-10 rounded-[0.625rem] [corner-shape:squircle] border border-ink-300 bg-white p-0 text-center text-base font-medium text-ink-900 shadow-[0_1px_2px_rgb(24_20_29/0.06)] transition-[border-color] duration-150 ease-out data-filled:border-iodine-400 focus:outline-2 focus:-outline-offset-1 focus:outline-iodine-500 dark:border-ink-700 dark:bg-ink-850 dark:text-ink-100 dark:data-filled:border-iodine-600 placeholder:text-ink-500 focus:placeholder:text-transparent dark:placeholder:text-ink-400";
 
     // The first slot is named by the label; the others say which character they hold.
     private static string? SlotLabel(int index) => index == 0 ? null : $"Character {index + 1} of {CodeLength}";

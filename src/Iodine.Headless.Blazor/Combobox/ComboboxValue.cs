@@ -47,17 +47,17 @@ public sealed class ComboboxValue<TValue> : ComponentBase, IDisposable
         value.CheckTemplates(ValueContent is not null, ValuesContent is not null);
         if (ValuesContent is { } valuesContent)
         {
-            value.ShowContent();
+            value.ShowContent(template: true);
             builder.AddContent(0, valuesContent(value.Values));
         }
         else if (ValueContent is { } valueContent)
         {
-            value.ShowContent();
+            value.ShowContent(template: true);
             builder.AddContent(1, valueContent(value.Value));
         }
         else if (ChildContent is { } childContent)
         {
-            value.ShowContent();
+            value.ShowContent(template: false);
             builder.AddContent(2, childContent);
         }
         else if (value.ShowText(Placeholder is not null) is { } label)

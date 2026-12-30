@@ -59,6 +59,20 @@ public sealed class AssemblyContractTests
         Assert.Empty(offenders);
     }
 
+    // ADR 20 Amendments 2026-12-25: a protected member of a class a consumer can derive from is a promise for the whole of 1.x.
+    [Fact]
+    public void No_component_can_be_a_base_class_outside_the_library()
+    {
+        string[] open = s_library.GetExportedTypes()
+            .Where(type => type.IsAssignableTo(typeof(Microsoft.AspNetCore.Components.IComponent)) && type is { IsClass: true, IsSealed: false })
+            .Where(type => type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                .Any(constructor => constructor.IsPublic || constructor.IsFamily || constructor.IsFamilyOrAssembly))
+            .Select(type => type.FullName!)
+            .ToArray();
+
+        Assert.Empty(open);
+    }
+
     private static string? MetadataValue(Assembly assembly, string key)
     {
         return assembly

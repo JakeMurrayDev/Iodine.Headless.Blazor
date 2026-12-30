@@ -1,0 +1,26 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@page "/scenario-app/{Mode}/projects"
+@using Iodine.Headless.Blazor
+@inject NavigationManager Navigation
+
+<PageTitle>Projects</PageTitle>
+<OverlaysScreen SessionLength="1500" />
+
+<DialogRoot TPayload="NoPayload">
+    <DialogTrigger>Leave…</DialogTrigger>
+    <DialogPortal>
+        <DialogBackdrop class="sc-backdrop" />
+        <DialogPopup class="sc sc-dialog">
+            <DialogTitle>Leave this page?</DialogTitle>
+            <a href="@($"/scenario-app/{Mode}/settings")">Go to the settings</a>
+            <Button @onclick="@(() => Navigation.NavigateTo($"/scenario-app/{Mode}/settings"))">Leave</Button>
+            <DialogClose>Stay</DialogClose>
+        </DialogPopup>
+    </DialogPortal>
+</DialogRoot>
+
+@code {
+    /// <summary>Gets or sets the render mode's segment.</summary>
+    [Parameter]
+    public string Mode { get; set; } = string.Empty;
+}

@@ -1,0 +1,42 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+
+@* One person's row: its own context menu, and a button that opens the page's one row menu. *@
+<ContextMenuRoot>
+    <ContextMenuTrigger>
+        <Render><tr></tr></Render>
+        <ChildContent>
+            <td>@Person.Name</td>
+            <td>@Person.Team</td>
+            <td>
+                <MenuTrigger Handle="Menu" Payload="Person" id="@($"actions-{Person.Id}")" aria-label="@($"Actions for {Person.Name}")">…</MenuTrigger>
+            </td>
+        </ChildContent>
+    </ContextMenuTrigger>
+    <ContextMenuPortal>
+        <ContextMenuPositioner>
+            <ContextMenuPopup class="sc sc-popup">
+                <ContextMenuItem class="sc-item" @onclick="() => OnRename.InvokeAsync(Person)">Add a title</ContextMenuItem>
+                <ContextMenuItem class="sc-item" @onclick="() => OnDelete.InvokeAsync(Person)">Delete…</ContextMenuItem>
+            </ContextMenuPopup>
+        </ContextMenuPositioner>
+    </ContextMenuPortal>
+</ContextMenuRoot>
+
+@code {
+    /// <summary>Gets or sets the person.</summary>
+    [Parameter, EditorRequired]
+    public required Person Person { get; set; }
+
+    /// <summary>Gets or sets the handle of the page's row menu.</summary>
+    [Parameter, EditorRequired]
+    public required MenuHandle<Person> Menu { get; set; }
+
+    /// <summary>Gets or sets the callback of "Add a title".</summary>
+    [Parameter]
+    public EventCallback<Person> OnRename { get; set; }
+
+    /// <summary>Gets or sets the callback of "Delete…".</summary>
+    [Parameter]
+    public EventCallback<Person> OnDelete { get; set; }
+}

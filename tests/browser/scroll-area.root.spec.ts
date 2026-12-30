@@ -104,7 +104,7 @@ test.describe('ScrollArea.Root', () => {
   // The attach-order rule (standing rules; ADR 04 Amendments 2026-10-29, the attach-overtaken rule): the parts' handles can
   // attach before the root's. The route serves the module through a wrapper whose `attach` holds the root's handle back
   // until its parts attached; the root's state is created by whichever handle comes first.
-  test('port: parts whose handles attach before the root\'s are measured once the root attaches', async ({ page, mode }) => {
+  test('port: parts whose handles attach before the root\'s are measured once the root attaches', { tag: '@development' }, async ({ page, mode }) => {
     // The served name may carry a fingerprint (`scroll-area.<hash>.js`); the wrapper imports the same URL with `?original`,
     // which passes through.
     await page.route(/\/js\/scroll-area(\.[\w-]+)?\.js(\?.*)?$/, async (route) => {

@@ -71,7 +71,7 @@ public static class RadioGroupDataAttributes
 /// <see cref="InvalidOperationException"/> when it is initialized.
 /// </remarks>
 [CascadingTypeParameter(nameof(TValue))]
-public sealed partial class RadioGroup<TValue> : PartBase<RadioGroupState>
+public sealed partial class RadioGroup<TValue> : PartBase<RadioGroupState>, IControlledValueOwner
 {
     private const string DefaultTag = "div";
 
@@ -109,6 +109,7 @@ public sealed partial class RadioGroup<TValue> : PartBase<RadioGroupState>
     private bool claimRegistered;
     private string? renderedLabelId;
     private string? renderedDescribedBy;
+    private RenderTurn? turn;
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="RadioGroup{TValue}"/> class.</summary>
@@ -307,7 +308,7 @@ public sealed partial class RadioGroup<TValue> : PartBase<RadioGroupState>
             SelectOnNavigation = true,
             SelectionDecider = DecideSelection,
         };
-        context = new RadioGroupContext<TValue>(RequestAsync, OnRadioRendered);
+        context = new RadioGroupContext<TValue>(RequestAsync, OnRadioRendered) { ValueState = valueState };
         participation = new EditContextParticipation(OnEditContextMessages);
         fieldScope = FieldContext;
         fieldset = FieldsetContext;
@@ -365,6 +366,7 @@ public sealed partial class RadioGroup<TValue> : PartBase<RadioGroupState>
         if (disposing && !disposed)
         {
             disposed = true;
+            turn?.Rendered();
             participation?.Dispose();
             composite?.Dispose();
             if (fieldChanged is not null)
@@ -391,6 +393,7 @@ public sealed partial class RadioGroup<TValue> : PartBase<RadioGroupState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn?.Rendered();
         composite!.AddAttributes(attributes, IdParameter ?? GeneratedId);
         attributes.Set("role", "radiogroup");
         if (Required)
@@ -445,6 +448,9 @@ public sealed partial class RadioGroup<TValue> : PartBase<RadioGroupState>
 
     /// <inheritdoc />
     protected override bool ForwardsConsumerHandler(string eventName) => composite!.ForwardsConsumerHandler(eventName);
+
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => disposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
 
     // RDG §7, RDG-EVT-01..05: the group's half of a radio's request, with the radio's details. OnValueChange runs before the
     // commit, and a cancel stops it.

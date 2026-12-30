@@ -20,6 +20,9 @@ internal interface IDialogRootContext
     /// <summary>Gets the session token of the dialog, never rendered.</summary>
     string? SessionToken { get; }
 
+    /// <summary>Gets the dialog's close parts.</summary>
+    CloseParts CloseParts { get; }
+
     /// <summary>Gets the id the internal backdrop renders.</summary>
     string InternalBackdropId { get; }
 

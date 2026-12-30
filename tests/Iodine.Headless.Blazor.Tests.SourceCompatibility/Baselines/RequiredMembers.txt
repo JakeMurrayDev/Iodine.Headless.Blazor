@@ -1,0 +1,4 @@
+PartIdScope.Prefix
+ToastPromiseOptions<TValue, TData>.Error
+ToastPromiseOptions<TValue, TData>.Loading
+ToastPromiseOptions<TValue, TData>.Success

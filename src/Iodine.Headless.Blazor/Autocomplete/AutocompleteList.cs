@@ -88,6 +88,9 @@ public sealed partial class AutocompleteList<TValue> : PartBase<AutocompleteList
         }
     }
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Root;
+
     // For the fixtures: completes once the list's handles are attached.
     internal Task TwinAttached => behavior?.TwinAttached ?? Task.CompletedTask;
 

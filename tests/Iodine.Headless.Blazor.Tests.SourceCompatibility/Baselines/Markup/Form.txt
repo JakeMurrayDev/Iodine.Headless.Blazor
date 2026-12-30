@@ -1,0 +1,12 @@
+Form: <form data-iodine-form novalidate>
+  FieldRoot: <div data-invalid>
+    FieldControl: <input aria-describedby="id1" aria-invalid="true" data-invalid id="id2" name="url">
+    FieldError: <div data-invalid id="id1">
+      "Taken"
+Form: <form data-iodine-form novalidate>
+  FieldRoot: <div data-invalid>
+    FieldControl: <input aria-describedby="id3" aria-invalid="true" data-invalid id="id4" name="url">
+    FieldError: <div data-invalid data-starting-style id="id3">
+      "Enter a URL"
+  FormErrorSummary: <div id="id5" tabindex="-1">
+    "The form has errors"

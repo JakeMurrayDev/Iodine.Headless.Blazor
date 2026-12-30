@@ -1,6 +1,7 @@
 @namespace Iodine.Headless.Blazor.Tests.Components
 @inherits SelectTestBase
 @using Bunit
+@using Iodine.Headless.Blazor.Interop
 @using Microsoft.AspNetCore.Components.Web
 @using Microsoft.Extensions.DependencyInjection
 @using Microsoft.Extensions.Time.Testing
@@ -55,5 +56,216 @@
 
         Assert.Equal(0, clicks);
         Assert.Empty(changes);
+    }
+
+    // Issue 547 (select.md's port note of 2026-12-20 under SEL-KEY-08): a press right behind an Enter that chose waits for the
+    // Positioner's acknowledgement of the activation, which comes in an update after the close it made, and for one that ran
+    // nothing as well.
+    [Fact(DisplayName = "port: on Server an activation is acknowledged by its number in the Positioner's update after the close it made, and one that ran nothing too")]
+    [Trait("Requirement", "SEL-KEY-08")]
+    public async Task An_activation_is_acknowledged_by_its_number_after_the_close_it_made()
+    {
+        List<string?> changes = [];
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<SelectRoot TValue="string" OnValueChange="e => changes.Add(e.Value)">
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectPortal>
+                <SelectPositioner AlignItemWithTrigger="false">
+                    <SelectPopup>
+                        <SelectItem Value="@("a")">a</SelectItem>
+                        <SelectItem Value="@("b")">b</SelectItem>
+                    </SelectPopup>
+                </SelectPositioner>
+            </SelectPortal>
+        </SelectRoot>);
+        await OpenAsync(cut);
+        Assert.DoesNotContain("activationAck", LastSelectOptions("\"part\":\"positioner\"")!, StringComparison.Ordinal);
+        string b = cut.FindAll("[role=\"option\"]")[1].Id!;
+        SelectTwin twin = SelectTwinOf("\"part\":\"positioner\"")!;
+
+        await cut.InvokeAsync(() => twin.OnActivate($$"""{"itemId":"{{b}}","number":3,"event":{{Click("mouse", 0)}}}"""));
+
+        Assert.Equal(["b"], changes);
+        string options = LastSelectOptions("\"part\":\"positioner\"")!;
+        Assert.Contains("\"open\":false", options, StringComparison.Ordinal);
+        Assert.Contains("\"activationAck\":3", options, StringComparison.Ordinal);
+
+        // The popup is closed now: the activation runs nothing, and is acknowledged all the same.
+        await cut.InvokeAsync(() => twin.OnActivate($$"""{"itemId":"{{b}}","number":4,"event":{{Click("mouse", 0)}}}"""));
+
+        Assert.Equal(["b"], changes);
+        Assert.Contains("\"activationAck\":4", LastSelectOptions("\"part\":\"positioner\"")!, StringComparison.Ordinal);
+    }
+
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): the merged handler waits for no promise (mergeProps.ts:218-237).
+    [Theory(DisplayName = "port: an item is chosen at the click while its asynchronous onclick still runs, and a PreventPartHandler() behind the first await does nothing")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "SEL-PTR-08")]
+    [Trait("Requirement", "RND-EVT-02")]
+    public async Task An_item_is_chosen_at_the_click_while_its_asynchronous_onclick_still_runs(bool decided)
+    {
+        TaskCompletionSource save = new();
+        List<string?> changes = [];
+        async Task OnClick(MouseEventArgs e)
+        {
+            await save.Task;
+            e.PreventPartHandler();
+        }
+
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<SelectRoot TValue="string" OnValueChange="e => changes.Add(e.Value)">
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectPortal>
+                <SelectPositioner AlignItemWithTrigger="false">
+                    <SelectPopup>
+                        <SelectItem Value="@("a")" @onclick="OnClick">a</SelectItem>
+                        <SelectItem Value="@("b")">b</SelectItem>
+                    </SelectPopup>
+                </SelectPositioner>
+            </SelectPortal>
+        </SelectRoot>);
+        await OpenAsync(cut);
+        string a = cut.FindAll("[role=\"option\"]")[0].Id!;
+        SelectTwin twin = SelectTwinOf("\"part\":\"positioner\"")!;
+        string json = $$"""{"itemId":"{{a}}","event":{{Click()}}}""";
+
+        if (decided)
+        {
+            await cut.InvokeAsync(() => twin.OnActivating($$"""{"itemId":"{{a}}"}"""));
+            Assert.Equal("run", await cut.InvokeAsync(() => twin.Decide(SelectTwin.ActivatePoint, Click())));
+        }
+        else
+        {
+            await cut.InvokeAsync(() => twin.OnActivate(json));
+        }
+
+        Assert.Equal(["a"], changes);
+        Assert.Equal("false", Trigger(cut).GetAttribute("aria-expanded"));
+        await cut.InvokeAsync(save.SetResult);
+        Assert.Equal(["a"], changes);
+    }
+
+    // The owner's list of 2026-12-24, group 2 (ADR 04 Amendments 2026-12-24, "a submission waits for the value a Select posts").
+    [Theory(DisplayName = "port: the question behind a choice is answered on the trigger once the hidden inputs have the value")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "SEL-FRM-01")]
+    public async Task The_question_behind_a_choice_is_answered_once_the_hidden_inputs_have_the_value(bool refused)
+    {
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<BusyScreen TValue="string">
+            <SelectRoot TValue="string" Name="city" DefaultValue="@("a")" OnValueChange="e => { if (refused) { e.Details.Cancel(); } }">
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectPortal>
+                    <SelectPositioner AlignItemWithTrigger="false">
+                        <SelectPopup>
+                            <SelectItem Value="@("a")">a</SelectItem>
+                            <SelectItem Value="@("b")">b</SelectItem>
+                        </SelectPopup>
+                    </SelectPositioner>
+                </SelectPortal>
+            </SelectRoot>
+        </BusyScreen>);
+        await OpenAsync(cut);
+        List<string?> postedAtAnswer = [];
+        SelectHandle.SetupVoid("update", invocation =>
+        {
+            if (invocation.Arguments[0] is string json && json.Contains("\"part\":\"trigger\"", StringComparison.Ordinal) && json.Contains("\"activationAck\":3", StringComparison.Ordinal))
+            {
+                postedAtAnswer.Add(this.InputOptions()?.Value);
+            }
+
+            return false;
+        });
+
+        SelectTwin trigger = SelectTwinOf("\"part\":\"trigger\"")!;
+        SelectTwin positioner = SelectTwinOf("\"part\":\"positioner\"")!;
+        string b = cut.FindAll("[role=\"option\"]")[1].Id!;
+        // One packet can carry both reports, and the renders wait for the page's acknowledgement of earlier ones.
+        await cut.FindComponent<BusyScreen<string>>().Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            positioner.OnActivate($$"""{"itemId":"{{b}}","number":2,"event":{{Click()}}}""");
+            trigger.OnValueAwait("""{"number":3}""");
+        });
+
+        cut.WaitForAssertion(() => Assert.Equal([refused ? "a" : "b"], postedAtAnswer));
+    }
+
+    [Fact(DisplayName = "port: the question behind a choice in a list of several values is answered behind the render of its hidden inputs, with the shared input where the root names a form")]
+    [Trait("Requirement", "SEL-FRM-01")]
+    public async Task The_question_behind_a_choice_of_several_values_is_answered_behind_the_render_of_its_inputs()
+    {
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<BusyScreen TValue="string">
+            <SelectRoot TValue="string" Name="city" Form="order" Multiple="true">
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectPortal>
+                    <SelectPositioner AlignItemWithTrigger="false">
+                        <SelectPopup>
+                            <SelectItem Value="@("a")">a</SelectItem>
+                            <SelectItem Value="@("b")">b</SelectItem>
+                        </SelectPopup>
+                    </SelectPositioner>
+                </SelectPortal>
+            </SelectRoot>
+        </BusyScreen>);
+        Assert.Contains("\"value\":0", LastSelectOptions("\"part\":\"trigger\"")!, StringComparison.Ordinal);
+        await OpenAsync(cut);
+        List<int> inputsAtAnswer = [];
+        SelectHandle.SetupVoid("update", invocation =>
+        {
+            if (invocation.Arguments[0] is string json && json.Contains("\"part\":\"trigger\"", StringComparison.Ordinal) && json.Contains("\"activationAck\":3", StringComparison.Ordinal))
+            {
+                inputsAtAnswer.Add(cut.FindAll("input[type=\"hidden\"][name=\"city\"][form=\"order\"]").Count);
+            }
+
+            return false;
+        });
+
+        SelectTwin trigger = SelectTwinOf("\"part\":\"trigger\"")!;
+        SelectTwin positioner = SelectTwinOf("\"part\":\"positioner\"")!;
+        string b = cut.FindAll("[role=\"option\"]")[1].Id!;
+        await cut.FindComponent<BusyScreen<string>>().Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            positioner.OnActivate($$"""{"itemId":"{{b}}","number":2,"event":{{Click()}}}""");
+            trigger.OnValueAwait("""{"number":3}""");
+        });
+
+        cut.WaitForAssertion(() => Assert.Equal([1], inputsAtAnswer));
+    }
+
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render"; the other parts are in Rendering/HeldAnswerTests.razor.
+    [Fact(DisplayName = "port: items of a list of several values pressed behind each other are all chosen, also where their renders are held back")]
+    [Trait("Requirement", "SEL-EVT-05")]
+    public async Task Items_pressed_behind_each_other_are_all_chosen()
+    {
+        List<string> asked = [];
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<BusyScreen TValue="IReadOnlyList<string>" Context="screen">
+            <SelectRoot TValue="string" Multiple="true" Values="screen.Value ?? []" ValuesChanged="@(new EventCallback<IReadOnlyList<string>>(null, (IReadOnlyList<string> values) => { asked.Add(string.Join('+', values)); return screen.ValueChanged.InvokeAsync(values); }))">
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectPortal>
+                    <SelectPositioner AlignItemWithTrigger="false">
+                        <SelectPopup>
+                            <SelectItem Value="@("a")">a</SelectItem>
+                            <SelectItem Value="@("b")">b</SelectItem>
+                        </SelectPopup>
+                    </SelectPositioner>
+                </SelectPortal>
+            </SelectRoot>
+        </BusyScreen>);
+        await OpenAsync(cut);
+        SelectTwin positioner = SelectTwinOf("\"part\":\"positioner\"")!;
+        string[] ids = [.. cut.FindAll("[role=\"option\"]").Select(option => option.Id!)];
+        BusyScreen<IReadOnlyList<string>> screen = cut.FindComponent<BusyScreen<IReadOnlyList<string>>>().Instance;
+
+        await screen.WhileRendersAreHeldBackAsync(() =>
+        {
+            int number = 1;
+            foreach (int index in new[] { 0, 1, 0 })
+            {
+                positioner.OnActivate($$"""{"itemId":"{{ids[index]}}","number":{{number++}},"event":{{Click()}}}""");
+            }
+        });
+
+        cut.WaitForAssertion(() => Assert.Equal(["a", "a+b", "b"], asked));
+        Assert.Equal(["b"], screen.Value);
+        Assert.Equal(["false", "true"], cut.FindAll("[role=\"option\"]").Select(option => option.GetAttribute("aria-selected")));
     }
 }

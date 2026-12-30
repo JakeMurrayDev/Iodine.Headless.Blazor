@@ -97,6 +97,9 @@ public sealed partial class NavigationMenuLink : PartBase<NavigationMenuLinkStat
     /// <inheritdoc />
     protected override bool UsesGeneratedId => true;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.Store;
+
     /// <summary>Gets the link's <c>navigation-menu</c> twin, or <see langword="null"/> inside its Root's content.</summary>
     internal NavigationMenuTwin? ModuleTwin => module?.Twin;
 

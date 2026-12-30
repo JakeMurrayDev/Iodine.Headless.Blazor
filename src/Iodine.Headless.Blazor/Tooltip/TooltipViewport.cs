@@ -32,6 +32,12 @@ public static class TooltipViewportDataAttributes
     /// <summary>Represents the attribute whose value is the direction from the previous trigger to the new one: <c>data-activation-direction</c>.</summary>
     public const string ActivationDirection = PopupViewportDataAttributes.ActivationDirection;
 
+    /// <summary>Represents the attribute of the container of the current content: <c>data-current</c>.</summary>
+    public const string Current = PopupViewportDataAttributes.Current;
+
+    /// <summary>Represents the attribute of the container of the previous content: <c>data-previous</c>.</summary>
+    public const string Previous = PopupViewportDataAttributes.Previous;
+
     /// <summary>Represents the attribute present while the previous content is still shown: <c>data-transitioning</c>.</summary>
     public const string Transitioning = PopupViewportDataAttributes.Transitioning;
 

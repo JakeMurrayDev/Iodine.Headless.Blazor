@@ -72,7 +72,7 @@ internal sealed class UnmatchedAttributesBag : IReadOnlyDictionary<string, objec
         if (!changed && index < previousCount)
         {
             ref KeyValuePair<string, object> prev = ref entries[index];
-            if ((ReferenceEquals(prev.Key, name) || string.Equals(prev.Key, name, StringComparison.Ordinal)) && ValuesEqual(prev.Value, value))
+            if ((ReferenceEquals(prev.Key, name) || string.Equals(prev.Key, name, StringComparison.Ordinal)) && !ParameterChange.OfObject(prev.Value, value))
             {
                 count = index + 1;
                 return;
@@ -169,36 +169,6 @@ internal sealed class UnmatchedAttributesBag : IReadOnlyDictionary<string, objec
     /// <inheritdoc />
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 #pragma warning restore IOD2005
-
-    private static bool ValuesEqual(object? left, object? right)
-    {
-        if (ReferenceEquals(left, right))
-        {
-            return true;
-        }
-
-        if (left is null || right is null)
-        {
-            return false;
-        }
-
-        if (left is string leftString && right is string rightString)
-        {
-            return string.Equals(leftString, rightString, StringComparison.Ordinal);
-        }
-
-        if (left is bool leftBool && right is bool rightBool)
-        {
-            return leftBool == rightBool;
-        }
-
-        if (left is int leftInt && right is int rightInt)
-        {
-            return leftInt == rightInt;
-        }
-
-        return false;
-    }
 
     /// <summary>Enumerates the entries of an <see cref="UnmatchedAttributesBag"/> without allocating.</summary>
     public struct Enumerator : IEnumerator<KeyValuePair<string, object>>

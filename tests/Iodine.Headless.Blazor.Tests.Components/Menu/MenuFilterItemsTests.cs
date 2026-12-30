@@ -97,6 +97,21 @@ public sealed class MenuFilterItemsTests : BunitContext
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=status]")));
     }
 
+    [Fact(DisplayName = "port: Empty goes when the items arrive after the menu opened, and returns when they go")]
+    [Trait("Requirement", "MNU-STA-23")]
+    public void Empty_follows_items_that_arrive_later()
+    {
+        IRenderedComponent<MenuFilterItemsHost> cut = Render<MenuFilterItemsHost>(p => p.Add(x => x.Case, "loaded"));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=status]")));
+
+        cut.Render(p => p.Add(x => x.Loaded, ["Rename", "Copy"]));
+        cut.WaitForAssertion(() => Assert.Equal(["Rename", "Copy"], Items(cut)));
+        Assert.Empty(cut.FindAll("[role=status]"));
+
+        cut.Render(p => p.Add(x => x.Loaded, []));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=status]")));
+    }
+
     [Fact(DisplayName = "port: an item that does not match the first committed query never renders")]
     [Trait("Requirement", "MNU-STA-15")]
     [Trait("Requirement", "MNU-STA-16")]

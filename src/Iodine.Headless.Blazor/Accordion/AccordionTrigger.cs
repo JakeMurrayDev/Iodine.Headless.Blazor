@@ -315,6 +315,6 @@ public sealed partial class AccordionTrigger<TValue> : PartBase<AccordionTrigger
         }
 
         CollapsibleRootContext root = collapsible!;
-        return root.RequestOpenAsync(!root.State.Open, new ChangeEventDetails(EventReason.TriggerPress, EventSnapshot.FromEventArgs(e)));
+        return root.RequestOpenAsync(!item!.LatestOpen, new ChangeEventDetails(EventReason.TriggerPress, EventSnapshot.FromEventArgs(e)));
     }
 }

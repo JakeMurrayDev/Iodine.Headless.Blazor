@@ -447,6 +447,8 @@ test.describe('Toast.Viewport', () => {
   test('high priority toasts in dialogs have correct accessibility structure', async ({ page, mode }) => {
     await openToast(page, mode, {}, 'toast-dialog');
     await expect(page.getByTestId('dialog')).toBeVisible();
+    // The dialog's focus script comes after the dialog shows, and marks what is there then, as Base UI's effect does.
+    await expect(page.locator('main')).toHaveAttribute('data-base-ui-inert', '');
 
     await page.getByTestId('add').click();
 

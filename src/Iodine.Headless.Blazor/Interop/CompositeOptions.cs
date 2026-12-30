@@ -161,6 +161,16 @@ internal sealed record CompositeOptions : TwinOptions
     /// <summary>Gets the options of a list's floating handle.</summary>
     /// <value>The floating role, whose items are <see cref="Items"/>, or <see langword="null"/> for another role.</value>
     public CompositeFloatingOptions? Floating { get; init; }
+
+    // Issue 553: a handle moved to another element attaches with every registration.
+    /// <inheritdoc />
+    /// <remarks>An update whose registrations did not change leaves out <see cref="Items"/>.</remarks>
+    internal override bool IsComplete => Items is not null;
+
+    /// <inheritdoc />
+    internal override TwinOptions CompleteWith(TwinOptions complete) =>
+        Items is not null || complete is not CompositeOptions { Items: { } items } ? this : this with { Items = items };
+
 }
 
 // ADR 04 Amendments 2026-10-22 (the items by element id; a consumer tabindex wins, RAD-DOM-16); the flags of ADR 04
@@ -223,4 +233,31 @@ internal sealed record CompositeItemRegistration(
     /// <value><see langword="true"/> for a native <c>button</c>; the default is <see langword="false"/>, which is not sent.</value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ButtonNative { get; init; }
+
+    // ADR 04 Amendments 2026-12-25, "an Enter on a menu's item before the item's script".
+    /// <summary>Gets a value indicating whether the item attaches a <c>button</c> handle of its own, which acts on its Enter and Space.</summary>
+    /// <value>
+    /// <see langword="true"/> for an item of a menu or a select that does not delegate its button behavior, and for a submenu's trigger, so that
+    /// the module holds such a key until that handle is there; the default is <see langword="false"/>, which is not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OwnButton { get; init; }
+
+    // The second review of the fixes, 2026-12-16: composite-and-list-navigation.md, the keys held for a submenu's trigger.
+    /// <summary>Gets a value indicating whether the item opens a submenu, with a list of its own.</summary>
+    /// <value>
+    /// <see langword="true"/> for a submenu's trigger, whose own handles attach after the list's, so that a key that opens
+    /// the submenu waits for them; the default is <see langword="false"/>, which is not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SubmenuTrigger { get; init; }
+
+    // ADR 04 Amendments 2026-12-24, "the keys behind a choice".
+    /// <summary>Gets a value indicating whether a click on the item closes the popup the list is in.</summary>
+    /// <value>
+    /// <see langword="true"/> for a menu item that closes its menu, behind whose click the module asks for C#'s answer; the
+    /// default is <see langword="false"/>, which is not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ClosesOnClick { get; init; }
 }

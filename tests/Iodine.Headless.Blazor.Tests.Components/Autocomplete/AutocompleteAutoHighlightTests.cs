@@ -113,6 +113,37 @@ public sealed class AutocompleteAutoHighlightTests : IDisposable
         Assert.Equal(["banana"], highlights);
     }
 
+    // Base UI 1.9.0 completes a typed letter in that letter's commit (AriaCombobox.tsx:1104-1113, AutocompleteRoot.tsx:90-105), so
+    // the key after it edits the completion: b and Backspace leave "Ber" (2026-12-21, Chromium). On Server the acknowledgement
+    // of the letter, which releases the keys typed behind it, came a round trip before the completion, and the Backspace
+    // emptied "b". The acknowledgement now waits until the list took the highlight and the completion is written.
+    [Fact(DisplayName = "port: a typed letter of a root that completes the text is acknowledged with its completion")]
+    [Trait("Requirement", "AUT-STA-05")]
+    [Trait("Requirement", "CMB-KEY-02")]
+    public async Task A_typed_letter_of_a_completing_root_is_acknowledged_with_its_completion()
+    {
+        IRenderedComponent<AutocompleteHarness> cut = Render(new()
+        {
+            ["Items"] = s_items,
+            ["DefaultOpen"] = true,
+            ["Mode"] = AutocompleteMode.Both,
+            ["AutoHighlight"] = (AutoHighlightValue?)true,
+        });
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+
+        // The page takes the highlight a round trip later.
+        JSRuntimeInvocationHandler highlight = test.CompositeHandle.SetupVoid(
+            "update",
+            invocation => invocation.Arguments[0] is string json && json.Contains("\"highlight\":{\"index\":0,", StringComparison.Ordinal));
+        await cut.InvokeAsync(() => twin.OnInputChange($$"""{"text":"b","typed":true,"composing":false,"seq":1,"event":{{ComboboxTestContext.InputEvent}}}"""));
+        string beforeHighlight = test.LastInputOptions();
+        await cut.InvokeAsync(highlight.SetVoidResult);
+        Assert.True(await test.InputSentAsync(options => options.Contains("\"inputAck\":1", StringComparison.Ordinal)));
+
+        Assert.DoesNotContain("\"inputAck\":1", beforeHighlight, StringComparison.Ordinal);
+        Assert.Contains("\"value\":\"banana\"", test.LastInputOptions(), StringComparison.Ordinal);
+    }
+
     // §16 Q3, AUT-STA-08 (ComboboxItem.tsx:110-135; design point 1 (ii), settled by the orchestrator 2026-11-12): without
     // `Items`, a mounted Item equal to the activated value registers its index as the selected index, which an opening arrow
     // with AutoHighlight highlights; no Item is ever selected.

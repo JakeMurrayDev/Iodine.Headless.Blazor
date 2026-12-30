@@ -36,6 +36,15 @@
   </ItemGroup>
 
   <!--
+    The Razor SDK takes every .json and .config file of the project for content, and NuGet copies packed content into the
+    consumer's projects (content/, contentFiles/): the test data under js/test-support/ shipped that way until 1.0.0-rc.2.
+    js/ holds the TypeScript sources and their tests; what ships of it is built into wwwroot/.
+  -->
+  <ItemGroup>
+    <Content Remove="js/**" />
+  </ItemGroup>
+
+  <!--
     The JavaScript build (ADR 04 §4). esbuild emits the initializer and one ESM entry per module of ADR 04 §1 into
     wwwroot/, which is build output and ignored by git. `node` is needed at build time only; `-p:IodineSkipJsBuild=true`
     skips the step and requires the outputs to be present (the packaging path, ADR 04 verification item 4).

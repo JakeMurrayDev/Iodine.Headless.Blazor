@@ -183,6 +183,13 @@
                 rootParameters["DefaultValue"] = "apple";
                 layout = "clear";
                 break;
+            case "escape-clear-unobserved":
+                // No callback, the two above included: each renders this fixture, and the root with it, after a change.
+                rootParameters.Clear();
+                rootParameters["Items"] = (IReadOnlyList<string>)["apple", "banana"];
+                rootParameters["DefaultValue"] = "apple";
+                layout = "clear";
+                break;
             case "plain":
             case "android":
                 layout = "bare";

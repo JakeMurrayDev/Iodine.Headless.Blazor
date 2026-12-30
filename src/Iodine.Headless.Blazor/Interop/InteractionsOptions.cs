@@ -38,6 +38,10 @@ internal sealed record InteractionsOptions : TwinOptions
     /// <value>The floating options, or <see langword="null"/> for another role.</value>
     public InteractionsFloatingOptions? Floating { get; init; }
 
+    /// <summary>Gets the names of the popup's close parts, which the floating element's handle sends.</summary>
+    /// <value>The names of <see cref="Iodine.Headless.Blazor.CloseParts"/>, or <see langword="null"/> for none and for another role.</value>
+    public string? CloseParts { get; init; }
+
     /// <summary>Gets the options of a tooltip provider's handle, which has no element.</summary>
     /// <value>The provider options, or <see langword="null"/> for another role.</value>
     public InteractionsProviderOptions? Provider { get; init; }
@@ -61,6 +65,16 @@ internal sealed record InteractionsSessionOptions
     /// <summary>Gets the id of the popup element.</summary>
     /// <value>The id, or <see langword="null"/> while the popup renders no element.</value>
     public string? FloatingId { get; init; }
+
+    /// <summary>Gets a value indicating whether the list shows without a popup, so the session is open and no popup ever shows it.</summary>
+    /// <value><see langword="true"/> for an inline Combobox; the default <see langword="false"/> is not sent.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Inline { get; init; }
+
+    /// <summary>Gets a value indicating whether the popup has no focus manager, so an open moves no focus into it and no key waits for one.</summary>
+    /// <value><see langword="true"/> for a navigation menu, a tooltip and a preview card; the default <see langword="false"/> is not sent.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool KeepsFocus { get; init; }
 
     /// <summary>Gets a value indicating whether the popup is in its closing transition.</summary>
     /// <value><see langword="true"/> while the exit animation runs; the default <see langword="false"/> is not sent.</value>
@@ -231,6 +245,16 @@ internal sealed record InteractionsTriggerOptions
     /// <summary>Gets a menu trigger's configuration: the press-drag-release arm and the pointer move it records.</summary>
     /// <value>The configuration, or <see langword="null"/> for a trigger that is not a menu's.</value>
     public InteractionsMenuTriggerOptions? Menu { get; init; }
+
+    // ADR 04 Amendments 2026-12-25, "a list's keys before its script".
+    /// <summary>Gets a value indicating whether the keys on the trigger are a list's, which the list's own handle hears.</summary>
+    /// <value><see langword="true"/> for a trigger or an input with a list handle beside this one; the default <see langword="false"/> is not sent.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool List { get; init; }
+
+    /// <summary>Gets a value indicating whether the trigger is a Combobox's, whose own handle (<c>combobox</c>) keeps the keys pressed on it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Field { get; init; }
 }
 
 /// <summary>The menu configuration of a trigger.</summary>
@@ -282,6 +306,15 @@ internal sealed record InteractionsClickOptions
     /// </value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ToggleActive { get; init; }
+
+    // CMB-PTR-02, CMB-POS-01 (ComboboxTrigger.tsx:196-199), the accessibility work of 2026-12-15 and its review of 2026-12-16.
+    /// <summary>Gets a value indicating whether a mousedown makes its trigger the session's reference for that press, before its toggle is decided.</summary>
+    /// <value>
+    /// <see langword="true"/> for a combobox's trigger, whose popup's reference is the input; the default
+    /// <see langword="false"/> is not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TakesReference { get; init; }
 
     /// <summary>Gets a value indicating whether strictly mouse-like presses are ignored.</summary>
     /// <value><see langword="true"/> to ignore them; the default <see langword="false"/> is not sent.</value>

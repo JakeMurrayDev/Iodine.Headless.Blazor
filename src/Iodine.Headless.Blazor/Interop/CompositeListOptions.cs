@@ -117,6 +117,14 @@ internal sealed record CompositeListOptions
     /// <value>The index, or <see langword="null"/>, the default, when no item is selected.</value>
     public int? SelectedIndex { get; init; }
 
+    /// <summary>Gets the highest act (<see cref="CompositeListHighlight.Act"/>) C# had received when <see cref="SelectedIndex"/> last changed.</summary>
+    /// <value>
+    /// The act, by which the module leaves a highlight the user moved since alone; the default is 0, before any act, which is
+    /// not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int SelectedIndexAct { get; init; }
+
     /// <summary>Gets a value indicating whether the items are a grid, navigated in two dimensions.</summary>
     /// <value>
     /// <see langword="true"/> for a grid of two columns, or of the rows the items' <c>role="row"</c> ancestors form; the
@@ -209,11 +217,26 @@ internal sealed record CompositeTypeaheadOptions
     /// the labels of the registered items.
     /// </value>
     public IReadOnlyList<string?>? Labels { get; init; }
+
+    // ADR 04 Amendments 2026-12-24, "a letter behind the Escape that closes the popup around its input".
+    /// <summary>Gets whether the labels of the closed list are still to come, as the list is open or keeps its search until it unmounts.</summary>
+    /// <value><see langword="true"/> while they are; otherwise <see langword="null"/>, the default.</value>
+    public bool? Awaited { get; init; }
 }
 
 // The reference role of CMP-STR-06: the trigger's handlers and, under virtual focus, `aria-activedescendant`.
 /// <summary>The role of the element that holds the focus outside the list: the active trigger, or the input under virtual focus.</summary>
-internal sealed record CompositeReferenceOptions;
+internal sealed record CompositeReferenceOptions
+{
+    // ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script".
+    /// <summary>Gets a value indicating whether the element is the field of a menu's filter, whose own handle decides what its keys do.</summary>
+    /// <value>
+    /// <see langword="true"/> so that the module holds the keys until that handle is there; the default is <see langword="false"/>, which is
+    /// not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Field { get; init; }
+}
 
 // The trigger role of CMP-STR-06: an inactive or detached trigger, or the trigger whose list is navigated from an input.
 /// <summary>The role of a trigger that opens the list but is not its reference.</summary>

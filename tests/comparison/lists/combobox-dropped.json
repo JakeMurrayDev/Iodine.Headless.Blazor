@@ -1,0 +1,72 @@
+{
+  "about": "A connection that loses the reports or the answers from a key on, drops for real and comes back.",
+  "speeds": [[60, 50]],
+  "roots": {
+    "cb-auto": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "autoHighlight": "true"}},
+    "cb-def": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "defaultValue": "Bern"}},
+    "chips": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "case": "chips", "defaultValues": "Bern"}},
+    "chips-auto": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "case": "chips", "defaultValues": "Bern", "autoHighlight": "true"}},
+    "ac-list-auto": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "list", "autoHighlight": "true"}},
+    "ac-both-auto": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "both", "autoHighlight": "true"}},
+    "ac-inline": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "inline"}},
+    "three chips": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima"}},
+    "one chip": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Lima"}}
+  },
+  "cells": {
+    "cb-auto": [
+      "l @lose:report E l N @wait:300 @disconnect", "l E @lose:report l N @wait:300 @disconnect", "l E l @lose:report N @wait:300 @disconnect",
+      "l @lose:answer E l N @wait:300 @disconnect", "l E @lose:answer l N @wait:300 @disconnect", "l E l @lose:answer N @wait:300 @disconnect",
+      "l @lose:report B E D N @wait:300 @disconnect", "l B @lose:report E D N @wait:300 @disconnect", "l B E @lose:report D N @wait:300 @disconnect",
+      "l B E D @lose:report N @wait:300 @disconnect", "l @lose:answer B E D N @wait:300 @disconnect", "l B @lose:answer E D N @wait:300 @disconnect",
+      "l B E @lose:answer D N @wait:300 @disconnect", "l B E D @lose:answer N @wait:300 @disconnect", "l @lose:report N @wait:300 @disconnect",
+      "l @lose:answer N @wait:300 @disconnect", "@lose:report l E l N @wait:300 @disconnect", "@lose:answer l E l N @wait:300 @disconnect"
+    ],
+    "cb-def": [
+      "@lose:report D l B D N @wait:300 @disconnect", "@lose:answer D l B D N @wait:300 @disconnect", "D @lose:report l B D N @wait:300 @disconnect",
+      "D @lose:answer l B D N @wait:300 @disconnect"
+    ],
+    "chips": [
+      "l D @lose:report N B @wait:300 @disconnect", "l D @lose:answer N B @wait:300 @disconnect"
+    ],
+    "chips-auto": [
+      "l @lose:report D B D N @wait:300 @disconnect", "l D @lose:report B D N @wait:300 @disconnect", "l D B @lose:report D N @wait:300 @disconnect",
+      "l D B D @lose:report N @wait:300 @disconnect", "l @lose:answer D B D N @wait:300 @disconnect", "l D @lose:answer B D N @wait:300 @disconnect",
+      "l D B @lose:answer D N @wait:300 @disconnect", "l D B D @lose:answer N @wait:300 @disconnect", "l @lose:report N B @wait:300 @disconnect",
+      "l @lose:answer N B @wait:300 @disconnect", "@lose:report l N B @wait:300 @disconnect", "@lose:answer l N B @wait:300 @disconnect"
+    ],
+    "ac-list-auto": [
+      "b @lose:report e B E D N @wait:300 @disconnect", "b e @lose:report B E D N @wait:300 @disconnect",
+      "b e B @lose:report E D N @wait:300 @disconnect", "b e B E @lose:report D N @wait:300 @disconnect",
+      "b e B E D @lose:report N @wait:300 @disconnect", "b @lose:answer e B E D N @wait:300 @disconnect",
+      "b e @lose:answer B E D N @wait:300 @disconnect", "b e B @lose:answer E D N @wait:300 @disconnect",
+      "b e B E @lose:answer D N @wait:300 @disconnect", "b e B E D @lose:answer N @wait:300 @disconnect"
+    ],
+    "ac-both-auto": [
+      "l @lose:report A b N N @wait:300 @disconnect", "l A @lose:report b N N @wait:300 @disconnect", "l A b @lose:report N N @wait:300 @disconnect",
+      "l A b N @lose:report N @wait:300 @disconnect", "l @lose:answer A b N N @wait:300 @disconnect", "l A @lose:answer b N N @wait:300 @disconnect",
+      "l A b @lose:answer N N @wait:300 @disconnect", "l A b N @lose:answer N @wait:300 @disconnect", "l @lose:report D B N @wait:300 @disconnect",
+      "l D @lose:report B N @wait:300 @disconnect", "l D B @lose:report N @wait:300 @disconnect", "l @lose:answer D B N @wait:300 @disconnect",
+      "l D @lose:answer B N @wait:300 @disconnect", "l D B @lose:answer N @wait:300 @disconnect", "l @lose:report E l N @wait:300 @disconnect",
+      "l E @lose:report l N @wait:300 @disconnect", "l E l @lose:report N @wait:300 @disconnect", "l @lose:answer E l N @wait:300 @disconnect",
+      "l E @lose:answer l N @wait:300 @disconnect", "l E l @lose:answer N @wait:300 @disconnect", "@lose:report l D i N @wait:300 @disconnect",
+      "@lose:answer l D i N @wait:300 @disconnect", "l @lose:report D i N @wait:300 @disconnect", "l @lose:answer D i N @wait:300 @disconnect",
+      "@lose:report D D x N @wait:300 @disconnect", "@lose:answer D D x N @wait:300 @disconnect", "D @lose:report D x N @wait:300 @disconnect",
+      "D @lose:answer D x N @wait:300 @disconnect"
+    ],
+    "ac-inline": [
+      "l @lose:report D i D N @wait:300 @disconnect", "l D @lose:report i D N @wait:300 @disconnect", "l D i @lose:report D N @wait:300 @disconnect",
+      "l D i D @lose:report N @wait:300 @disconnect", "l @lose:answer D i D N @wait:300 @disconnect", "l D @lose:answer i D N @wait:300 @disconnect",
+      "l D i @lose:answer D N @wait:300 @disconnect", "l D i D @lose:answer N @wait:300 @disconnect"
+    ],
+    "three chips": [
+      "@lose:report L X @wait:400 @disconnect @wait:9000 @focus:input L X", "@lose:answer L X @wait:400 @disconnect @wait:9000 @focus:input L X",
+      "@lose:report @remove:Lima @wait:400 @disconnect @wait:9000 @focus:input L X",
+      "@lose:report @remove:Lima @wait:400 @disconnect @wait:9000 @focus:input @remove:Lima",
+      "@lose:report B @wait:400 @disconnect @wait:9000 @focus:input B", "@lose:report l D N @wait:400 @disconnect @wait:9000 @focus:input E D N",
+      "@lose:answer l D N @wait:400 @disconnect @wait:9000 @focus:input E D N"
+    ],
+    "one chip": [
+      "@lose:report L X @wait:400 @disconnect @wait:9000 @focus:input L X"
+    ]
+  }
+}

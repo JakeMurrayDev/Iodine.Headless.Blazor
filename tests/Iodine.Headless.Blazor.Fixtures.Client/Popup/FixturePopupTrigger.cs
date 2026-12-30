@@ -1,6 +1,7 @@
 using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.Logging;
 
 namespace Iodine.Headless.Blazor.Fixtures.Client.PopupFixtures;
 
@@ -26,6 +27,10 @@ public sealed class FixturePopupTrigger<TPayload> : PartBase<FixturePopupTrigger
         behavior = new(this, "FixturePopupTrigger", StateHasChanged);
         onClick = CreateHandler<MouseEventArgs>("onclick", OnClickAsync);
     }
+
+    // PSH-EDGE-02 (issue 555): as the families' triggers, it gives a handle that no root has used its logger.
+    [Inject]
+    private ILogger<FixturePopupTrigger<TPayload>> Logger { get; set; } = null!;
 
     [CascadingParameter]
     private FixturePopupStore<TPayload>? RootStore { get; set; }
@@ -67,7 +72,7 @@ public sealed class FixturePopupTrigger<TPayload> : PartBase<FixturePopupTrigger
 
     protected override void OnParametersSet()
     {
-        behavior.Apply(RootStore, Handle, Id, Element, payloadSupplied, Payload, "Iodine: `FixturePopupTrigger` must be either used within a `FixturePopupRoot` component or provided with a handle.");
+        behavior.Apply(RootStore, Handle, Id, Element, payloadSupplied, Payload, "Iodine: `FixturePopupTrigger` must be either used within a `FixturePopupRoot` component or provided with a handle.", Logger);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -102,4 +107,23 @@ public sealed class FixturePopupTrigger<TPayload> : PartBase<FixturePopupTrigger
         bool open = !(store.IsOpen && store.Popup.IsTriggerActive(Id));
         return store.RequestOpenAsync(open, new OpenChangeEventDetails(EventReason.TriggerPress, EventSnapshot.FromEventArgs(e), new EventTrigger(Id, Element)));
     }
+}
+
+/// <summary>
+/// Lets this host build against the source of <c>1.0.0-rc.2</c> too, as the red check builds it (decision record 11, section 3): the
+/// behavior's <c>Apply</c> took no logger there. Where the behavior has one that does, C# prefers it and nothing calls this.
+/// </summary>
+internal static class BaseBranchPopupTrigger
+{
+    public static void Apply<TPayload>(
+        this PopupTriggerBehavior<FixturePopupStore<TPayload>, FixturePopupStoreState<TPayload>, TPayload> behavior,
+        FixturePopupStore<TPayload>? cascadedStore,
+        PopupHandle<TPayload>? handle,
+        string? triggerId,
+        ElementReference? element,
+        bool payloadSupplied,
+        TPayload? triggerPayload,
+        string missingRootMessage,
+        ILogger? _) =>
+        behavior.Apply(cascadedStore, handle, triggerId, element, payloadSupplied, triggerPayload, missingRootMessage);
 }

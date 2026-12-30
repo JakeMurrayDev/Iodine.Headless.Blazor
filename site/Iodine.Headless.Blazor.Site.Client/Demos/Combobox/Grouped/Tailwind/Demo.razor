@@ -1,8 +1,9 @@
 <ComboboxRoot TValue="Produce" ItemGroups="@s_groups" ItemToStringLabel="@(static produce => produce.Label)">
     <div class="relative flex flex-col gap-1.5">
-        <label class="text-sm leading-5 font-medium text-ink-900 dark:text-ink-100" for="combobox-grouped-input-tw">Select produce</label>
+        @* An open list hides the rest of the page from screen readers, the label with it: aria-labelledby keeps the input's name. *@
+        <label class="text-sm leading-5 font-medium text-ink-900 dark:text-ink-100" id="combobox-grouped-label-tw" for="combobox-grouped-input-tw">Select produce</label>
         <ComboboxInputGroup class="@InputGroupClass">
-            <ComboboxInput placeholder="e.g. Mango" id="combobox-grouped-input-tw" class="@InputClass" />
+            <ComboboxInput placeholder="e.g. Mango" id="combobox-grouped-input-tw" aria-labelledby="combobox-grouped-label-tw" class="@InputClass" />
             <div class="absolute top-0 right-1 bottom-0 flex items-center">
                 <ComboboxClear class="@($"combobox-clear {ActionButtonClass}")" aria-label="Clear selection">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="round" style="display: block"><path d="m4.5 4.5 7 7m-7 0 7-7" /></svg>
@@ -47,7 +48,7 @@
     private const string InputGroupClass = "relative h-9 w-56 rounded-lg [corner-shape:squircle] border border-ink-300 bg-white shadow-[0_1px_2px_rgb(24_20_29/0.06)] transition-[border-color] duration-150 ease-out hover:not-focus-within:border-iodine-300 focus-within:outline-2 focus-within:-outline-offset-1 focus-within:outline-iodine-500 dark:border-ink-700 dark:bg-ink-850 dark:shadow-[0_1px_2px_rgb(0_0_0/0.3)] dark:hover:not-focus-within:border-iodine-600 [&>input]:pr-[calc(0.25rem+1.75rem)] has-[.combobox-clear]:[&>input]:pr-[calc(0.25rem+1.75rem*2)]";
 
     // 16px text on touch screens keeps mobile browsers from zooming in on focus.
-    private const string InputClass = "h-full w-full rounded-[inherit] border-0 bg-transparent pl-3 text-sm leading-5 font-normal text-ink-900 outline-none any-pointer-coarse:text-base placeholder:text-ink-400 dark:text-ink-100 dark:placeholder:text-ink-500";
+    private const string InputClass = "h-full w-full rounded-[inherit] border-0 bg-transparent pl-3 text-sm leading-5 font-normal text-ink-900 outline-none any-pointer-coarse:text-base placeholder:text-ink-500 dark:text-ink-100 dark:placeholder:text-ink-400";
 
     // 1.75rem buttons in a 2.25rem box with a 1px border: 0.25rem of air above and below.
     private const string ActionButtonClass = "flex size-7 cursor-pointer items-center justify-center rounded-md [corner-shape:squircle] border-0 bg-transparent p-0 text-ink-500 transition-colors duration-150 ease-out hover:bg-ink-100 hover:text-ink-900 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-iodine-500 dark:text-ink-400 dark:hover:bg-ink-800 dark:hover:text-ink-100";

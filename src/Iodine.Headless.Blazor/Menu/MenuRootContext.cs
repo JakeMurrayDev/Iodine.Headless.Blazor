@@ -24,6 +24,10 @@ internal abstract class MenuRootContext
     /// <summary>Gets the name of the family whose root created the context, such as <c>Menu</c> or <c>ContextMenu</c>.</summary>
     public abstract string FamilyName { get; }
 
+    // ADR 05 Amendments 2026-12-30.
+    /// <summary>Gets the root's store, which takes the failure of a part that has left the page with the popup.</summary>
+    public abstract IConsumerTaskOwner FailureOwner { get; }
+
     /// <summary>Gets the menu's resolved parent.</summary>
     public abstract MenuParent Parent { get; }
 
@@ -106,8 +110,9 @@ internal abstract class MenuRootContext
 
     /// <summary>Asks the menu's list to highlight an item, or nothing.</summary>
     /// <param name="index">The item's index, or <see langword="null"/> for no highlight.</param>
+    /// <param name="yields">Whether a later highlight of the user counts, although its report comes before the list has the request.</param>
     /// <returns>A task that completes when the list has the request.</returns>
-    public abstract Task RequestHighlightAsync(int? index);
+    public abstract Task RequestHighlightAsync(int? index, bool yields = false);
 
     /// <summary>Registers a part that selects the open or mounted state and brings the render-batch boundary.</summary>
     /// <returns>The registration; disposing it unregisters the part.</returns>
@@ -149,7 +154,8 @@ internal abstract class MenuRootContext
     public abstract void SetPositionerElement(ElementReference? element);
 
     /// <summary>Records whether the menu's positioner is rendered, so a menubar or context menu parent hears the menu.</summary>
-    /// <param name="registered"><see langword="true"/> after the positioner rendered; <see langword="false"/> when it is disposed.</param>
+    /// <param name="registered"><see langword="true"/> once the positioner is created, and after each of its renders while it renders an
+    /// element; <see langword="false"/> when it renders none or is disposed.</param>
     public abstract void SetPositionerRegistered(bool registered);
 
     /// <summary>Mirrors the popup's reported transition status.</summary>
@@ -298,6 +304,9 @@ internal sealed class MenuRootContext<TPayload> : MenuRootContext
     public MenuStore<TPayload> Store => store;
 
     /// <inheritdoc />
+    public override IConsumerTaskOwner FailureOwner => store;
+
+    /// <inheritdoc />
     public override IMenuState State => store.State;
 
     /// <inheritdoc />
@@ -352,7 +361,7 @@ internal sealed class MenuRootContext<TPayload> : MenuRootContext
     public override MenuSubscription Subscribe(Action changed) => new Subscription(store, changed);
 
     /// <inheritdoc />
-    public override Task RequestHighlightAsync(int? index) => ListNavigation?.RequestHighlightAsync(index) ?? Task.CompletedTask;
+    public override Task RequestHighlightAsync(int? index, bool yields = false) => ListNavigation?.RequestHighlightAsync(index, yields) ?? Task.CompletedTask;
 
     /// <inheritdoc />
     public override IDisposable RegisterBoundaryPart() => store.RegisterBoundaryPart();
@@ -409,7 +418,7 @@ internal sealed class MenuRootContext<TPayload> : MenuRootContext
     // MBR-STA-04 (MenuPositioner.tsx:218-227), design point 3 (b) of M5 track 8 (settled by the orchestrator 2026-11-11):
     // Base UI's Positioner tells the tree of the menu's open state when it mounts and on each change while it is mounted,
     // so a parent menubar or context menu hears a menu only while its positioner is rendered, and a menu open at its first
-    // render is heard once the positioner registers (design point 2 (ii)).
+    // render is heard once the positioner registers (design point 2 (ii)), as it is created (issue 540, 2026-12-20).
     /// <inheritdoc />
     public override void SetPositionerRegistered(bool registered)
     {

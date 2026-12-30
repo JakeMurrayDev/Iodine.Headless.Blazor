@@ -64,18 +64,18 @@ const debug = options.configuration !== 'Release';
 // In Release builds, trim each library entry point to the exports C# interop and browser tests call, letting esbuild
 // tree-shake unit-test-only helpers and shrink entry re-export shims. Fixture entries are not in this map and pass through.
 const runtimeExports = {
-  'js/initializer.ts': ['beforeWebStart', 'beforeStart', 'afterWebStarted', 'afterStarted'],
+  'js/initializer.ts': ['beforeWebStart', 'beforeServerStart', 'beforeStart', 'afterWebStarted', 'afterStarted'],
   'js/dom.ts': ['attach', 'markRuntime', 'readDefaultLocale', 'getCssDimensions', 'getPseudoElementBounds'],
   'js/interactions.ts': ['attach', 'readPlatformFlags'],
   'js/transitions.ts': ['attach', 'retainExit'],
-  'js/focus-manager.ts': ['attach', 'isTabbable', 'tabbable'],
+  'js/focus-manager.ts': ['attach', 'updateByElement', 'returnFocus', 'isTabbable', 'tabbable'],
   'js/scroll-lock.ts': ['attach', 'scrollLockCount'],
   'js/button.ts': ['attach'],
   'js/collapsible.ts': ['attach'],
   'js/composite.ts': ['attach'],
   'js/form.ts': ['attach'],
   'js/tabs.ts': ['attach'],
-  'js/portal.ts': ['attach'],
+  'js/portal.ts': ['attach', 'returnFocus'],
   'js/positioning.ts': ['attach'],
   'js/popup.ts': ['attach'],
   'js/navigation-menu.ts': ['attach'],

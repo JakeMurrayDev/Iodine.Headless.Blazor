@@ -35,7 +35,7 @@ Assemble the parts:
                 </ContextMenuGroup>
 
                 <ContextMenuRadioGroup TValue="string">
-                    <ContextMenuRadioItem>
+                    <ContextMenuRadioItem Value="@("list")">
                         <ContextMenuRadioItemIndicator />
                     </ContextMenuRadioItem>
                 </ContextMenuRadioGroup>

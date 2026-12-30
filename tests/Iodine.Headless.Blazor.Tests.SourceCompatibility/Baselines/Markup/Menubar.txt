@@ -1,0 +1,5 @@
+Menubar: <div aria-orientation="horizontal" data-modal data-orientation="horizontal" id="id1" role="menubar">
+  MenuTrigger: <button aria-disabled="false" aria-expanded="false" aria-haspopup="menu" data-base-ui-click-trigger id="id2" role="menuitem" tabindex="-1" type="button">
+    "File"
+  MenuTrigger: <button aria-disabled="false" aria-expanded="false" aria-haspopup="menu" data-base-ui-click-trigger id="id3" role="menuitem" tabindex="-1" type="button">
+    "Edit"

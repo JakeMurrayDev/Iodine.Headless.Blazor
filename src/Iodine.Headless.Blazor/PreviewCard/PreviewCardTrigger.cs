@@ -2,6 +2,7 @@ using Iodine.Headless.Blazor.Interop;
 using Iodine.Headless.Blazor.Rendering;
 using Iodine.Headless.Blazor.Store;
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
 
 namespace Iodine.Headless.Blazor;
@@ -66,6 +67,10 @@ public sealed partial class PreviewCardTrigger<TPayload> : PartBase<PreviewCardT
 
     [Inject]
     private IJSRuntime JSRuntime { get; set; } = null!;
+
+    // PSH-EDGE-02 (issue 555): the logger a handle that no root has used writes its warnings through.
+    [Inject]
+    private ILogger<PreviewCardTrigger<TPayload>> Logger { get; set; } = null!;
 
     [CascadingParameter]
     private PreviewCardStore<TPayload>? CascadedStore { get; set; }
@@ -139,7 +144,7 @@ public sealed partial class PreviewCardTrigger<TPayload> : PartBase<PreviewCardT
     protected override void OnParametersSet()
     {
         // PRV-EDGE-02 (PreviewCardTrigger.tsx), in every build.
-        popup.Apply(CascadedStore, Handle, Id, Element, payloadSupplied, Payload, "Iodine: `<PreviewCardTrigger>` must be either used within a `<PreviewCardRoot>` component or provided with a handle.");
+        popup.Apply(CascadedStore, Handle, Id, Element, payloadSupplied, Payload, "Iodine: `<PreviewCardTrigger>` must be either used within a `<PreviewCardRoot>` component or provided with a handle.", Logger);
         interactions!.SetConsumerAttributes(AdditionalAttributes);
     }
 
@@ -223,7 +228,8 @@ public sealed partial class PreviewCardTrigger<TPayload> : PartBase<PreviewCardT
         }
     }
 
-    private Task<bool> RequestAsync(OpenChangeRequest request) => popup.Store.RequestOpenAsync(request.Open, request.Details);
+    private Task<bool> RequestAsync(OpenChangeRequest request) =>
+        popup.DeclineIfRemoved(request) ?? popup.Store.RequestOpenAsync(request.Open, request.Details);
 
     private readonly record struct OptionInputs(string? Id, int OpenDelay, int CloseDelay);
 }

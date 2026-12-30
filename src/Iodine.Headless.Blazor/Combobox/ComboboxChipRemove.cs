@@ -78,6 +78,9 @@ public sealed partial class ComboboxChipRemove : PartBase<ComboboxChipRemoveStat
     }
 
     /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Root;
+
+    /// <inheritdoc />
     protected override void OnInitialized()
     {
         behavior = new ComboboxChipRemoveBehavior(new ComboboxPartServices("Combobox", JSRuntime, Logger, IdGenerator, StateHasChanged, InvokeAsync, DispatchExceptionAsync), DevelopmentLog, onKeyDown, onKeyUp);

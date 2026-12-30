@@ -641,13 +641,16 @@ test.describe('<Tooltip.Provider />', () => {
 
   test.describe('prop: timeout', () => {
     test('opens an adjacent tooltip instantly while the group is active', async ({ page, mode }) => {
-      await open(page, mode, { timeout: 400, delay: 100 });
+      const fixture = await open(page, mode, { timeout: 400, delay: 100 });
       await freezeClock(page);
       await trigger(page, 1).hover();
       await page.clock.runFor(100);
       await expect(popup(page, 1)).toHaveText('Content One');
+      // The first popup's script has attached, and C# has answered the hover, before the frame on which the popup leaves.
+      await waitForPositioned(popup(page, 1).locator('..'), { clockFrozen: true });
 
       await trigger(page, 2).hover();
+      await settle(fixture);
       // Base UI's `tick(0)`; the first popup's removal is on the next frame (TIP-ANI-01).
       await runFrame(page);
 
@@ -666,13 +669,21 @@ test.describe('<Tooltip.Provider />', () => {
       await page.clock.runFor(1);
       await expect(popup(page, 1)).toBeVisible();
 
+      // The first popup's script has attached, and C# has answered the hover, before the frame on which the popup leaves.
+      await waitForPositioned(popup(page, 1).locator('..'), { clockFrozen: true });
+
       await trigger(page, 2).hover();
-      // Base UI's `tick(0)`: the first trigger's leave closes it through a zero-delay timer.
+      // Base UI's `tick(0)`: the first trigger's leave closes it through a zero-delay timer; its removal is on the next frame (TIP-ANI-01).
       await page.clock.runFor(0);
       await expect(popup(page, 2)).toBeVisible();
+      await settle(fixture);
+      await runFrame(page);
       await expect(popup(page, 1)).toHaveCount(0);
 
+      await waitForPositioned(popup(page, 2).locator('..'), { clockFrozen: true });
       await moveAway(page);
+      await settle(fixture);
+      await runFrame(page);
       await expect(popup(page, 2)).toHaveCount(0);
       await page.clock.runFor(400);
       await settle(fixture);
@@ -1912,6 +1923,27 @@ test.describe('Server relaxations (tooltip.md §9)', () => {
       expect(popup - trigger).toBeLessThan(2 * LATENCY - 20);
     }
   });
+
+  // TIP-DIS-05 (PSH-STA-23), the accessibility review of 2026-12-16: the trigger's removal reaches C# after the open but
+  // before the open's first batch boundary, which on Server waits for the browser. On WebAssembly the boundary runs first.
+  for (const latency of [0, 150]) {
+    test(`port: closes when its trigger is removed in the task that focused it${latency ? ', under circuit latency on Server' : ''}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      test.skip(latency > 0 && mode !== 'server', 'WebAssembly has no circuit');
+      if (latency > 0) {
+        await delayCircuit(page, latency);
+      }
+      const fixture = await gotoPopupFixture(page, mode, 'tooltip-root', { case: 'detached' });
+
+      await page.evaluate(() => {
+        const trigger = document.querySelector<HTMLElement>('[data-testid="trigger"]')!;
+        trigger.focus({ focusVisible: true } as FocusOptions);
+        document.querySelector<HTMLElement>('[data-toggle-trigger]')!.click();
+      });
+
+      await expect(fixture).toHaveAttribute('data-open-changes', 'true:trigger-focus false:none');
+      await expect(byTestId(page, 'popup')).toHaveCount(0);
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

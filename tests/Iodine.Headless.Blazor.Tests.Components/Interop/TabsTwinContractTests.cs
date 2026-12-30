@@ -93,6 +93,36 @@ public sealed class TabsTwinContractTests
         Assert.Equal(3.5, selection.Event.TimeStamp);
     }
 
+    // The second review of the lost answers, 2026-12-17: the report's answer comes only once the activation ran, so the module asks
+    // whether one it has not heard from still runs or was lost with the connection.
+    [Fact]
+    [Trait("Requirement", "TAB-PTR-01")]
+    public async Task The_twin_says_whether_an_activation_still_runs_until_every_one_ended()
+    {
+        await using TabsTwin twin = new(new NoRuntime());
+        Queue<TaskCompletionSource> runs = new([new(), new()]);
+        TaskCompletionSource first = runs.ElementAt(0);
+        TaskCompletionSource second = runs.ElementAt(1);
+        Assert.False(twin.IsSelecting());
+
+        // An activation that ran at once leaves nothing to ask about.
+        await twin.OnSelect("{\"tabId\":\"base-ui-7\",\"direction\":\"right\"}");
+        Assert.False(twin.IsSelecting());
+
+        twin.SelectionHandler = _ => runs.Dequeue().Task;
+        Task one = twin.OnSelect("{\"tabId\":\"base-ui-7\",\"direction\":\"right\"}");
+        Task two = twin.OnSelect("{\"tabId\":\"base-ui-8\",\"direction\":\"right\"}");
+        Assert.True(twin.IsSelecting());
+
+        first.SetResult();
+        await one;
+        Assert.True(twin.IsSelecting());
+
+        second.SetException(new InvalidOperationException("The application's handler failed."));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => two);
+        Assert.False(twin.IsSelecting());
+    }
+
     [Fact]
     [Trait("Requirement", "TAB-PTR-09")]
     [Trait("Requirement", "TAB-KEY-10")]

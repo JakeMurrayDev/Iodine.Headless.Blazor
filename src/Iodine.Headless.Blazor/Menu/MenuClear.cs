@@ -94,6 +94,9 @@ public sealed partial class MenuClear : PartBase<MenuClearState>
     protected override bool UsesGeneratedId => RenderFunction is not null;
 
     /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
+    /// <inheritdoc />
     protected override void OnInitialized()
     {
         // MNU-EDGE-04, STR-15.
@@ -195,7 +198,12 @@ public sealed partial class MenuClear : PartBase<MenuClearState>
         if (elementId is not null && Element is { } element)
         {
             await PopupPortalContext.WhenMoved(Portal);
-            clearModule = new MenuFilterModuleAttachment(JSRuntime);
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            clearModule = new MenuFilterModuleAttachment(JSRuntime, followsElement: true);
             await clearModule.SyncAsync(element, new MenuFilterOptions { Part = MenuFilterTwin.ClearPart, MenuKey = RootContext!.SessionToken });
         }
     }

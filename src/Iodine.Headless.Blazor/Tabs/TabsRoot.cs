@@ -61,7 +61,7 @@ public static class TabsRootDataAttributes
 /// <see cref="InvalidOperationException"/> when it is initialized.
 /// </remarks>
 [CascadingTypeParameter(nameof(TValue))]
-public sealed partial class TabsRoot<TValue> : PartBase<TabsRootState>
+public sealed partial class TabsRoot<TValue> : PartBase<TabsRootState>, IControlledValueOwner
 {
     private const string DefaultTag = "div";
 
@@ -84,6 +84,7 @@ public sealed partial class TabsRoot<TValue> : PartBase<TabsRootState>
     private string? renderedDirection;
     private RenderFragment? cascade;
     private RenderFragment? cascadedContent;
+    private RenderTurn? turn;
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="TabsRoot{TValue}"/> class.</summary>
@@ -193,7 +194,7 @@ public sealed partial class TabsRoot<TValue> : PartBase<TabsRootState>
     {
         base.OnInitialized();
         panelList = new CompositeListBehavior(JSRuntime, IdGenerator, StateHasChanged);
-        context = new TabsRootContext<TValue>(valueState!.IsControlled, RequestAsync, ValidateAsync) { PanelList = panelList.Context };
+        context = new TabsRootContext<TValue>(valueState!.IsControlled, RequestAsync, ValidateAsync) { PanelList = panelList.Context, ValueState = valueState, FailureOwner = this };
         context.AddListener(contextChanged);
     }
 
@@ -227,6 +228,7 @@ public sealed partial class TabsRoot<TValue> : PartBase<TabsRootState>
         if (disposing && !disposed)
         {
             disposed = true;
+            turn?.Rendered();
             context?.RemoveListener(contextChanged);
             panelList?.Dispose();
         }
@@ -239,10 +241,14 @@ public sealed partial class TabsRoot<TValue> : PartBase<TabsRootState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn?.Rendered();
         panelList!.AddAttributes(attributes, Id);
         renderedDirection ??= TabsLiterals.ToLiteral(context!.Direction);
         attributes.Set(TabsRootDataAttributes.ActivationDirection, renderedDirection);
     }
+
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => disposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
 
     // TAB-STA-03, TAB-EVT-02/03: the Root's half of a user activation. OnValueChange runs before any commit, and a cancel
     // stops it; a controlled Root commits nothing itself.
@@ -405,8 +411,10 @@ public sealed partial class TabsRoot<TValue> : PartBase<TabsRootState>
     }
 
     // TAB-EVT-04: a fresh placeholder event, no trigger, direction none.
-    private Task NotifyAutomaticAsync(TValue value, EventReason reason) =>
-        OnValueChange.InvokeAsync(new ValueChangeEventArgs<TValue>(value, new TabsChangeEventDetails(reason, TabsActivationDirection.None, EventSnapshot.CreatePlaceholder())));
+    // Waited for up to its synchronous part (ADR 05 Amendments 2026-12-01): the parts show the fallback only behind it.
+    private Task NotifyAutomaticAsync(TValue value, EventReason reason) => ConsumerTasks.SynchronousPart(
+        OnValueChange.InvokeAsync(new ValueChangeEventArgs<TValue>(value, new TabsChangeEventDetails(reason, TabsActivationDirection.None, EventSnapshot.CreatePlaceholder()))),
+        this);
 
     // A change of the mirrored direction or of the orientation renders the root; a change of the value does not.
     private void OnContextChanged()

@@ -42,7 +42,7 @@ test.describe('mixed render-mode islands on one page', () => {
     expect(duplicates).toEqual([]);
   });
 
-  test('port: a page with a Server island and a WebAssembly island and no PartIdScope warns once in the console; with one it does not', async ({ page }) => {
+  test('port: a page with a Server island and a WebAssembly island and no PartIdScope warns once in the console; with one it does not', { tag: '@development' }, async ({ page }) => {
     const warnings: string[] = [];
     page.on('console', (message) => {
       if (message.type() === 'warning' && message.text().startsWith('Iodine: this page has parts from')) {

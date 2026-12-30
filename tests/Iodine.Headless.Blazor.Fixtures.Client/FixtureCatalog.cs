@@ -1,3 +1,4 @@
+using Iodine.Headless.Blazor.Fixtures.Client.AccessibilityFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.AccordionFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.AlertDialogFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.Allocation;
@@ -18,6 +19,7 @@ using Iodine.Headless.Blazor.Fixtures.Client.FieldsetFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.FloatingFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.FocusManagerFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.FormFixtures;
+using Iodine.Headless.Blazor.Fixtures.Client.HeldPresses;
 using Iodine.Headless.Blazor.Fixtures.Client.InputFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.ListValuesFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.Interactions;
@@ -39,6 +41,7 @@ using Iodine.Headless.Blazor.Fixtures.Client.Probe;
 using Iodine.Headless.Blazor.Fixtures.Client.ProgressFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.RadioFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.RadioGroupFixtures;
+using Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.ScrollAreaFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.ToastFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.ScrollLockFixtures;
@@ -69,6 +72,9 @@ public static class FixtureCatalog
         ["interactions-mousedown"] = new(typeof(InteractionsMouseDownFixture)),
         ["interactions-platform-flags"] = new(typeof(InteractionsPlatformFlagsFixture)),
         ["keep-alive"] = new(typeof(KeepAliveFixture)),
+        ["held-presses"] = new(typeof(HeldPressesFixture)),
+        ["soak"] = new(typeof(SoakFixtures.SoakFixture)),
+        ["element-change"] = new(typeof(ElementChangeFixtures.ElementChangeFixture)),
         ["button-behavior"] = new(typeof(ButtonBehaviorFixture)),
         ["button-native"] = new(typeof(ButtonNativeFixture)),
         ["button-focusable"] = new(typeof(ButtonFocusableFixture)),
@@ -229,6 +235,7 @@ public static class FixtureCatalog
         ["popup-conformance"] = new(typeof(PopupConformanceFixture)),
         ["popup-triggers"] = new(typeof(PopupTriggersFixture)),
         ["popup-unmount"] = new(typeof(PopupUnmountFixture)),
+        ["popup-unseen-open"] = new(typeof(PopupUnseenOpenFixture)),
         ["popup-lifecycle"] = new(typeof(PopupLifecycleFixture)),
         ["popover-conformance"] = new(typeof(PopoverConformanceFixture)),
         ["popover-focus"] = new(typeof(PopoverFocusFixture)),
@@ -397,8 +404,9 @@ public static class FixtureCatalog
         ["combobox-parts"] = new(typeof(ComboboxPartsL4Fixture)),
         // combobox.root-a.spec.ts
         ["combobox-root-a"] = new(typeof(ComboboxRootAL4Fixture)),
-        ["form-comparison"] = new(typeof(FormComparisonFixture)),
         // combobox.root-b.spec.ts
+        ["combobox-comparison"] = new(typeof(ComboboxComparisonL4Fixture)),
+        ["form-comparison"] = new(typeof(FormComparisonFixture)),
         ["combobox-root-b"] = new(typeof(ComboboxRootBL4Fixture)),
         // combobox.root-c.spec.ts
         ["combobox-root-c"] = new(typeof(ComboboxRootCL4Fixture)),
@@ -432,5 +440,24 @@ public static class FixtureCatalog
         ["toast-anchored"] = new(typeof(ToastAnchoredFixture)),
         ["toast-dialog"] = new(typeof(ToastDialogFixture)),
         ["toast-portal"] = new(typeof(ToastPortalFixture)),
+        // Release readiness 1.0.0: pages composed as a consumer composes them (tests/browser/accessibility*.spec.ts).
+        ["accessibility-controls"] = new(typeof(AccessibilityControlsFixture)),
+        ["accessibility-fields"] = new(typeof(AccessibilityFieldsFixture)),
+        ["accessibility-edit-form"] = new(typeof(AccessibilityEditFormFixture)),
+        ["accessibility-disclosure"] = new(typeof(AccessibilityDisclosureFixture)),
+        ["accessibility-lists"] = new(typeof(AccessibilityListsFixture)),
+        ["accessibility-menus"] = new(typeof(AccessibilityMenusFixture)),
+        ["accessibility-overlays"] = new(typeof(AccessibilityOverlaysFixture)),
+        ["accessibility-toasts"] = new(typeof(AccessibilityToastsFixture)),
+        // Application scenarios (tests/browser/scenarios.*.spec.ts): whole screens written as a consumer would.
+        ["scenario-settings"] = new(typeof(SettingsFixture)),
+        ["scenario-settings-edit-form"] = new(typeof(SettingsEditFormFixture)),
+        ["scenario-data"] = new(typeof(DataFixture)),
+        ["scenario-overlays"] = new(typeof(OverlaysFixture)),
+        ["scenario-live"] = new(typeof(LiveFixture)),
+        ["scenario-order"] = new(typeof(OrderFixture)),
+        ["scenario-churn"] = new(typeof(ChurnFixture)),
+        ["scenario-pace"] = new(typeof(PaceFixture)),
+        ["scenario-keys"] = new(typeof(KeysFixture)),
     };
 }

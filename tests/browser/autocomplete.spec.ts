@@ -1,5 +1,5 @@
 import { type Locator, type Route } from '@playwright/test';
-import { delayCircuit, expect, fixtureUrl, gotoFixture, holdCircuit, test, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, fixtureUrl, gotoFixture, holdCircuit, markOf, test, type Page, type RenderMode } from './helpers';
 import { center, gotoCombobox, recorded } from './combobox.helpers';
 import { openChangeCompletes, openChanges, pressControl, settle } from './suites/popupFixture';
 
@@ -137,6 +137,218 @@ test.describe('<Autocomplete.Root />', () => {
     await expect(input(page)).toHaveAttribute('aria-activedescendant', (await options(page).first().getAttribute('id'))!);
     await expect(options(page).first()).toHaveAttribute('data-highlighted', '');
   });
+
+  // The review of the release-readiness work, 2026-12-17: on Server the close that the Backspace asked for took the keys typed for
+  // the next letter's popup with it, and a kept-mounted list got its highlight a round trip after it opened. Each Enter chose nothing.
+  for (const { what, keys, gap, query } of [
+    { what: 'a, after a wrong letter and a Backspace', keys: ['b', 'Backspace', 'a'], gap: 60, query: {} },
+    { what: 'a that opened a kept-mounted popup', keys: ['a'], gap: 130, query: { keepMounted: true } },
+  ]) {
+    test(`port: Enter ${gap} ms after ${what} chooses the first match, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      await goto(page, mode, { autoHighlight: 'true', items: 'al', animations: '1', ...query });
+      await input(page).focus();
+      for (const key of keys) {
+        await page.keyboard.press(key);
+        // The network's time, not the page's.
+        await page.waitForTimeout(gap);
+      }
+      await page.keyboard.press('Enter');
+
+      await expect(page.getByRole('listbox')).toBeHidden();
+      await expect(input(page)).toHaveValue('alpha');
+    });
+  }
+
+  // Base UI 1.9.0 in Chromium, 2026-12-21, these items in a form, 4 to 8 runs a cell. In list mode the Backspace that empties the
+  // text closes the list (openOnInputClick is off), and the arrow opens it again on its first item, which Enter chooses: Bern in
+  // 92 of 92 runs at 15, 40, 75, 130, 200 and 250 ms a key, with and without a 120 ms exit animation. An arrow during the exit
+  // meets the index the letter highlighted, which the close keeps (AriaCombobox.tsx:800-808 forgets the query only for a single
+  // selection); after it the unmount's cleanup forgets the query (:952-992), and the arrow's open highlights the first item
+  // (:1425). With mode="both" the letter completes "Bern", the Backspace leaves "Ber", the arrow moves on to Bergen and Enter
+  // chooses it: 16 of 16 runs at 15, 40, 75 and 130 ms. On Server the list opened on no item and Enter submitted the form, or
+  // the Enter was lost, or (mode="both", 130 ms) the Backspace emptied the letter and Enter chose Bern.
+  for (const { listMode, paces, chosen } of [
+    { listMode: 'list', paces: [15, 40, 75, 130, 250], chosen: 'Bern' },
+    { listMode: 'both', paces: [15, 40, 75, 130], chosen: 'Bergen' },
+  ]) {
+    for (const pace of paces) {
+      const title = `port: mode="${listMode}" with autoHighlight: b, Backspace, ArrowDown and Enter ${pace} ms apart choose ${chosen} and submit nothing, 50 ms each way`;
+      test(title, { tag: markOf(title, '@coverage-wasm') }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        const fixture = await goto(page, mode, { autoHighlight: 'true', items: 'cities', mode: listMode, animations: '1' });
+        await watchSubmits(page);
+        await input(page).focus();
+        for (const [index, key] of ['b', 'Backspace', 'ArrowDown', 'Enter'].entries()) {
+          await page.keyboard.press(key);
+          if (index < 3) {
+            await page.waitForTimeout(pace);
+          }
+        }
+
+        await expect.poll(async () => (await recorded(fixture, 'data-value-changes')).at(-1)).toBe(`${chosen}:item-press`);
+        await expect(page.getByRole('listbox')).toBeHidden();
+        await expect(input(page)).toHaveValue(chosen);
+        expect(await submitted(page)).toEqual([]);
+      });
+    }
+  }
+
+  // The same review: the keys typed behind a letter that completes wait for the completion on Server, an Escape among them
+  // included. Without an exit animation Base UI unmounts the popup within a frame of the Escape and gives the typed text back
+  // (AriaCombobox.tsx:952-992, AutocompleteRoot.tsx:90-105), so the next letter types "ll" and Enter chooses Lille, as on
+  // WebAssembly. Run behind the completion, the Escape's letter typed onto it: "Oslol", and Enter submitted the form. At 130 ms
+  // the completion is on the page before the Escape, nothing waits behind the letter, and the letter typed right after the
+  // Escape still types at once (ADR 04 Amendments 2026-12-20, issue 540): a gap that predates this fix, not a title here.
+  for (const pace of [35, 75]) {
+    const title = `port: mode="both" with autoHighlight: l, Escape, l and Enter ${pace} ms apart choose Lille and submit nothing, 50 ms each way`;
+    test(title, { tag: markOf(title, '@coverage-wasm') }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const fixture = await goto(page, mode, { autoHighlight: 'true', items: 'cities', mode: 'both' });
+      await watchSubmits(page);
+      await input(page).focus();
+      for (const [index, key] of ['l', 'Escape', 'l', 'Enter'].entries()) {
+        await page.keyboard.press(key);
+        if (index < 3) {
+          await page.waitForTimeout(pace);
+        }
+      }
+
+      await expect.poll(async () => (await recorded(fixture, 'data-value-changes')).at(-1)).toBe('Lille:item-press');
+      await expect(page.getByRole('listbox')).toBeHidden();
+      await expect(input(page)).toHaveValue('Lille');
+      expect(await submitted(page)).toEqual([]);
+    });
+  }
+
+  // The review of the issue 541, 544 and 545 fixes (2026-12-21): with mode="both" an arrow writes its item's label into the
+  // input in its own commit, so the keys after it edit that label, as on WebAssembly: ArrowDown opens the list on Bern and
+  // writes "Bern", the Backspace leaves "Ber", `l` empties the list, the next Backspace brings Bern and Bergen back, and the
+  // last arrow moves on to Bergen. On Server the label came a round trip or two after the arrow, and the keys typed meanwhile
+  // edited the text before it: Enter chose Bern or Lima, or (l, the arrows and a Backspace) Oslo, where WebAssembly chooses
+  // Lisbon, or the form submitted.
+  for (const pace of [35, 75, 130]) {
+    test(`port: mode="both" with autoHighlight: ArrowDown, Backspace, l, ArrowDown, Backspace, ArrowDown and Enter ${pace} ms apart choose Bergen and submit nothing, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const fixture = await goto(page, mode, { autoHighlight: 'true', items: 'cities', mode: 'both' });
+      await watchSubmits(page);
+      await input(page).focus();
+      const keys = ['ArrowDown', 'Backspace', 'l', 'ArrowDown', 'Backspace', 'ArrowDown', 'Enter'];
+      for (const [index, key] of keys.entries()) {
+        await page.keyboard.press(key);
+        if (index < keys.length - 1) {
+          await page.waitForTimeout(pace);
+        }
+      }
+
+      await expect.poll(async () => (await recorded(fixture, 'data-value-changes')).at(-1)).toBe('Bergen:item-press');
+      await expect(page.getByRole('listbox')).toBeHidden();
+      await expect(input(page)).toHaveValue('Bergen');
+      expect(await submitted(page)).toEqual([]);
+    });
+
+    test(`port: mode="both" with autoHighlight: l, ArrowDown, ArrowDown, Backspace, Enter and Enter ${pace} ms apart choose Lisbon, which the second Enter submits, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const fixture = await goto(page, mode, { autoHighlight: 'true', items: 'cities', mode: 'both' });
+      await watchSubmits(page);
+      await input(page).focus();
+      const keys = ['l', 'ArrowDown', 'ArrowDown', 'Backspace', 'Enter', 'Enter'];
+      for (const [index, key] of keys.entries()) {
+        await page.keyboard.press(key);
+        if (index < keys.length - 1) {
+          await page.waitForTimeout(pace);
+        }
+      }
+
+      await expect.poll(() => submitted(page)).toEqual(['Lisbon']);
+      expect((await recorded(fixture, 'data-value-changes')).at(-1)).toBe('Lisbon:item-press');
+      await expect(page.getByRole('listbox')).toBeHidden();
+      await expect(input(page)).toHaveValue('Lisbon');
+    });
+  }
+
+  // ADR 04 Amendments 2026-12-25, "an arrow's label before the page's first list": the same keys on WebAssembly while the page's first popup
+  // loads its scripts, which the label waits for. They edited the text without it, and Enter chose Bern or Oslo.
+  for (const pace of [35, 75, 130]) {
+    for (const [keys, change, value, submits] of [
+      ['ArrowDown n Enter', 'Bernn:input-change', 'Bernn', ['Bernn']],
+      ['ArrowDown Backspace l ArrowDown Backspace ArrowDown Enter', 'Bergen:item-press', 'Bergen', []],
+      ['l ArrowDown ArrowDown Backspace Enter Enter', 'Lisbon:item-press', 'Lisbon', ['Lisbon']],
+    ] as const) {
+      test(`port: mode="both" with autoHighlight: ${keys} ${pace} ms apart end in ${value}, the portal script late`, async ({ page, mode }) => {
+        await page.route(/\/js\/portal[.][^/]*js$/, async (route) => {
+          await new Promise((done) => setTimeout(done, 600));
+          await route.continue();
+        });
+        const fixture = await goto(page, mode, { autoHighlight: 'true', items: 'cities', mode: 'both' });
+        await watchSubmits(page);
+        await input(page).focus();
+        for (const [index, key] of keys.split(' ').entries()) {
+          if (index > 0) {
+            await page.waitForTimeout(pace);
+          }
+          await page.keyboard.press(key);
+        }
+
+        await expect.poll(async () => (await recorded(fixture, 'data-value-changes')).at(-1)).toBe(change);
+        await expect(page.getByRole('listbox')).toBeHidden();
+        await expect(input(page)).toHaveValue(value);
+        await expect.poll(() => submitted(page)).toEqual(submits);
+      });
+    }
+  }
+
+  // Issue 543: Base UI gives the typed text back as the list closes, which without an exit animation is the Escape's commit.
+  // On Server it came a round trip later, and a Backspace right after the Escape shortened the completion.
+  test('port: mode="both": a Backspace right after the Escape shortens the typed text, not the completion, 100 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    if (mode === 'server') {
+      await delayCircuit(page, 100);
+    }
+    const fixture = await goto(page, mode, { mode: 'both' });
+    await typeText(page, 'b');
+    await input(page).press('ArrowDown');
+    await expect(input(page)).toHaveValue('banana');
+
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Backspace');
+
+    await expect(page.getByRole('listbox')).toBeHidden();
+    await settle(fixture);
+    await expect(input(page)).toHaveValue('');
+  });
+
+  // The review's finding 2 (ADR 04 Amendments 2026-12-21): a letter right after the Escape typed at once, onto the completion
+  // the input still showed, and the completion became typed text ("bananax"). Base UI gives the typed text back as the list
+  // closes, and the letter follows it.
+  for (const delay of [100, 300]) {
+    test(`port: mode="both": a letter right after the Escape types onto the typed text, not the completion, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await goto(page, mode, { mode: 'both' });
+      await typeText(page, 'b');
+      await input(page).press('ArrowDown');
+      await expect(input(page)).toHaveValue('banana');
+
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('x');
+
+      await expect.poll(() => recorded(fixture, 'data-value-changes')).toEqual(['b:input-change', 'bx:input-change']);
+      await settle(fixture);
+      await expect(input(page)).toHaveValue('bx');
+      expect(await recorded(fixture, 'data-value-changes')).toEqual(['b:input-change', 'bx:input-change']);
+    });
+  }
 
   // The Autocomplete audit's F4 (2026-12-01; AUT-STA-05, AUT-STA-12): a typed query that keeps banana first emits no
   // highlight (AriaCombobox.tsx:1213-1227), so the completion the Backspace cleared stays cleared.
@@ -281,6 +493,9 @@ test.describe('<Autocomplete.Root />', () => {
     await expect(input(page)).toHaveValue('');
     await expect.poll(() => recorded(fixture, 'data-value-changes')).toContain(':escape-key');
     expect(await page.evaluate(() => (window as unknown as { escapes: number }).escapes)).toBe(0);
+    // On Server the input hears that nothing is left to clear in a message after the render that shows it; until then each
+    // closed Escape stays the input's (CMB-KEY-05, §9).
+    await settle(fixture);
 
     await input(page).press('Escape');
     await expect.poll(() => page.evaluate(() => (window as unknown as { escapes: number }).escapes)).toBe(1);
@@ -681,6 +896,8 @@ test.describe('<Autocomplete.Root /> attach order', () => {
 
       await release();
       await expect(fixture).toHaveAttribute('data-attached', 'true');
+      // The first letter comes once the input has its handle: typed before it, both letters are one edit.
+      await expect.poll(() => input(page).evaluate((element) => Object.getOwnPropertySymbols(element).some((symbol) => symbol.description === 'iodine.combobox.handle'))).toBe(true);
 
       await typeText(page, 'ch');
       await expect(options(page)).toHaveCount(1);
@@ -695,8 +912,7 @@ test.describe('<Autocomplete.Root /> attach order', () => {
 // Combobox ports at L4 (combobox.root-a.spec.ts), each the same engine path under the Autocomplete parts. The other five of
 // Base UI's twelve are L2 titles (AutocompleteLifecycleTests).
 test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
-  // ADR 01 relaxation (CMB-STA-29, Server, adopted): a popup held mounted by `preventUnmountOnClose` carries the convergent
-  // `hidden`, so Base UI's `queryByRole('listbox')` is a presence check that includes hidden elements.
+  // A popup that has gone is looked for among the hidden elements too: one that is only hidden is still mounted.
   const mountedListbox = (target: Page) => target.getByRole('listbox', { includeHidden: true });
   const completedClosings = async (fixture: Locator) => (await openChangeCompletes(fixture)).filter((open) => open === 'false');
   const unmountFixture = (page: Page, mode: RenderMode, options: Record<string, string | boolean> = {}) =>
@@ -728,7 +944,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
 
     await pressOption(page.getByRole('option'));
     await settle(fixture);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
     expect(await openChangeCompletes(fixture)).not.toContain('false');
     await pressControl(fixture.locator('[data-unmount]'));
     await expect(mountedListbox(page)).toHaveCount(0);
@@ -748,7 +964,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
 
     await pressOption(page.getByRole('option'));
     await settle(fixture);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
     expect(await openChangeCompletes(fixture)).not.toContain('false');
     await pressControl(fixture.locator('[data-set-open="true"]'));
     await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'true');
@@ -764,7 +980,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
     await pressOption(page.getByRole('option'));
     await settle(fixture);
     await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'true');
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
 
     await pressControl(fixture.locator('[data-set-cancel="false"]'));
     await pressOption(page.getByRole('option'));
@@ -779,7 +995,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
     await pressOption(page.getByRole('option'));
     await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
     await settle(fixture);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
     expect(await openChangeCompletes(fixture)).not.toContain('false');
 
     await pressControl(fixture.locator('[data-unmount]'));
@@ -796,7 +1012,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
     await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
     await settle(fixture);
     expect(await openChanges(fixture)).toEqual(['false:imperative-action']);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
 
     await pressControl(fixture.locator('[data-unmount]'));
     await expect(mountedListbox(page)).toHaveCount(0);
@@ -807,7 +1023,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
 
     await pressOption(page.getByRole('option'));
     await settle(fixture);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
 
     await pressControl(fixture.locator('[data-unmount-twice]'));
     await expect(mountedListbox(page)).toHaveCount(0);
@@ -815,6 +1031,30 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
     expect(await completedClosings(fixture)).toHaveLength(1);
   });
 });
+
+// An application that searches in OnValueChange, beside `@bind-Value` (ADR 05 Amendments 2026-12-29): its page renders at the search's first
+// await, and the text the binding gave back was the one from before the key.
+for (const delay of [0, 100]) {
+  test(`port: a text bound with @bind-Value stays while the page's OnValueChange still runs, ${delay} ms each way`, async ({ page, mode }) => {
+    test.skip(mode === 'wasm' && delay > 0, 'WebAssembly has no circuit to delay.');
+    if (delay > 0) {
+      await delayCircuit(page, delay);
+    }
+    const fixture = await goto(page, mode, { items: 'cities', search: 'pending' });
+    await input(page).focus();
+    for (const key of ['l', 'i', 's']) {
+      await page.keyboard.press(key);
+      // The person's time, not the page's.
+      await page.waitForTimeout(130);
+    }
+
+    const state = async (): Promise<unknown> => [await input(page).inputValue(), await fixture.getAttribute('data-text'), await options(page).allTextContents()];
+    await expect.poll(state).toEqual(['lis', 'lis', ['Lisbon', 'Elis']]);
+    // Nothing late undoes it.
+    await page.waitForTimeout(300 + 4 * delay);
+    expect(await state()).toEqual(['lis', 'lis', ['Lisbon', 'Elis']]);
+  });
+}
 
 // AutocompleteItem.test.tsx at L4 (M6 track 11, issue 248; AUT-KEY-04), on the `autocomplete-root` fixture: the Items' consumer
 // onclick is recorded as `item-clicks`.

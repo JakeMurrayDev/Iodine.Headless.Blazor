@@ -1,0 +1,12 @@
+<CheckboxGroup @bind-Value="chosen" AllValues="@(["a", "b"])" Disabled="false" OnValueChange="@(args => count = args.Value.Count)">
+    <CheckboxRoot Parent="true" aria-label="All" />
+    <CheckboxRoot Value="a"><CheckboxIndicator /></CheckboxRoot>
+    <CheckboxRoot Value="b"><CheckboxIndicator /></CheckboxRoot>
+</CheckboxGroup>
+<CheckboxGroup DefaultValue="@(["a"])" />
+<CheckboxGroup Value="chosen" ValueChanged="@(value => chosen = value)" ValueExpression="@(() => chosen)" />
+
+@code {
+    private IReadOnlyList<string>? chosen = ["a"];
+    private int count;
+}

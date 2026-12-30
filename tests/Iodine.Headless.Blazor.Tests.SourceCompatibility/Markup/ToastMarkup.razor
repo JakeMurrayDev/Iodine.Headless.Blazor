@@ -1,0 +1,25 @@
+<ToastProvider Manager="manager" Timeout="0">
+    <ToastPortal>
+        <ToastViewport TData="string">
+            <ToastsContent Context="toasts">
+                @foreach (ToastObject<string> toast in toasts)
+                {
+                    <ToastRoot Toast="toast"><ToastContent><ToastTitle /><ToastDescription /><ToastAction>Undo</ToastAction><ToastClose>Close</ToastClose></ToastContent></ToastRoot>
+                    <ToastPositioner Toast="toast"><ToastRoot Toast="toast"><ToastArrow />Anchored</ToastRoot></ToastPositioner>
+                }
+            </ToastsContent>
+        </ToastViewport>
+    </ToastPortal>
+</ToastProvider>
+
+@code {
+    private readonly ToastManager<string> manager = new();
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+        {
+            manager.Add(new ToastObject<string> { Id = "a", Title = "Saved", Description = "Text", Type = "success" });
+        }
+    }
+}

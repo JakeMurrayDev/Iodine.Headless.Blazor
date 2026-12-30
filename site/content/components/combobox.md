@@ -11,7 +11,7 @@ description: An unstyled, accessible Blazor combobox component for filtering a l
 - **Combobox is a filterable Select**: use Combobox when the input is restricted to a set of predefined selectable items, like [Select](/components/select), but the items can be filtered by typing in an input. Prefer Combobox over Select when the number of items is large enough to warrant filtering.
 - **Avoid for simple search widgets**: Combobox does not allow free-form text input. For search widgets, consider [Autocomplete](/components/autocomplete) instead.
 - **Avoid when not rendering an input**: use [Select](/components/select) instead of Combobox if no input is rendered; it carries the accessibility features specific to a listbox without an input.
-- **Form controls must have an accessible name**: if `ComboboxInput` is the form control, label it with a native `<label>` or a [`FieldLabel`](/components/field), or give it an `aria-label` when no visible label is rendered. `ComboboxLabel` labels `ComboboxTrigger` and is meant for the [input-inside-popup](#input-inside-popup) pattern, where the trigger is the form control. The forms handbook covers labeling in more detail.
+- **Form controls must have an accessible name**: if `ComboboxInput` is the form control, label it with a [`FieldLabel`](/components/field), or give a visible `<label>` an `id` and point the input's `aria-labelledby` at it. A separate `<label for>` alone is not enough: while the list is open, the rest of the page is hidden from screen readers, and Chromium then drops the label from the input's name. Give it an `aria-label` when no visible label is rendered. `ComboboxLabel` labels `ComboboxTrigger` and is meant for the [input-inside-popup](#input-inside-popup) pattern, where the trigger is the form control. The forms handbook covers labeling in more detail.
 - **Closing animations**: the popup stays rendered until its closing animation finishes.
 
 ## Anatomy
@@ -58,7 +58,11 @@ Assemble the parts:
                         <ComboboxGroupLabel />
                     </ComboboxGroup>
 
-                    <ComboboxCollection />
+                    <ComboboxCollection>
+                        <ItemContent Context="item">
+                            <ComboboxItem Value="item" />
+                        </ItemContent>
+                    </ComboboxCollection>
                 </ComboboxList>
             </ComboboxPopup>
         </ComboboxPositioner>
@@ -73,13 +77,16 @@ Assemble the parts:
 Each `ComboboxItem` takes a `Value` parameter identifying it. Pass the item being rendered:
 
 ```razor title="Using item records as values"
-<ComboboxList>
-    <ItemContent Context="item">
-        <ComboboxItem @key="item.Value.Id" Value="@item.Value">
-            @item.Value.Label
-        </ComboboxItem>
-    </ItemContent>
-</ComboboxList>
+<ComboboxRoot Items="@tags">
+    ...
+    <ComboboxList>
+        <ItemContent Context="item">
+            <ComboboxItem @key="item.Value.Id" Value="@item.Value">
+                @item.Value.Label
+            </ComboboxItem>
+        </ItemContent>
+    </ComboboxList>
+</ComboboxRoot>
 ```
 
 That item is what `Value`, `DefaultValue` and `OnValueChange` receive. Records compare by reference unless you pass `IsItemEqualToValue`. To store IDs instead, see [Value selection with IDs](#value-selection-with-ids).
@@ -156,7 +163,7 @@ The combobox allows multiple selections when `ComboboxRoot` has `Multiple="true"
 
 <demo name="combobox/multiple"></demo>
 
-For screen readers to announce how to reach and remove the chips, add `aria-description` to `ComboboxChip` and `ComboboxInput`, alongside the `aria-label` on `ComboboxChips` and `ComboboxChipRemove`. The library does not ship these strings; translate them together with the rest of your interface.
+A `ComboboxChip` takes the focus but has no role, so give it `role="group"` and an `aria-label`. For screen readers to announce how to reach and remove the chips, add `aria-description` to `ComboboxChip` and `ComboboxInput`, alongside the `aria-label` on `ComboboxChips` and `ComboboxChipRemove`. The library does not ship these strings; translate them together with the rest of your interface.
 
 The visible chips can be limited by taking the first few of the selected values rendered in `ComboboxValue`:
 
@@ -165,7 +172,7 @@ The visible chips can be limited by taking the first few of the selected values 
     <ValuesContent Context="values">
         @foreach (string value in values.Take(ChipLimit))
         {
-            <ComboboxChip @key="value" aria-description="Press Backspace or Delete to remove">
+            <ComboboxChip @key="value" role="group" aria-label="@value" aria-description="Press Backspace or Delete to remove">
                 @value
                 <ComboboxChipRemove aria-label="@($"Remove {value}")" />
             </ComboboxChip>
@@ -294,7 +301,7 @@ Create a new item when the filter matches no items, opening a creation [Dialog](
 
 ### Virtualized
 
-Handle large lists efficiently with Blazor's `Virtualize` component. Set `Virtualized="true"` on the root, render the filtered values with `Virtualize` inside `ComboboxList`, and pass the same list as `FilteredItems`. `OnItemHighlighted` reports the highlighted index, so the keyboard highlight can be scrolled into view with `ScrollToItemAsync`.
+Handle large lists efficiently with Blazor's `Virtualize` component. Set `Virtualized="true"` on the root, render the filtered values with `Virtualize` inside `ComboboxList`, and pass the same list as `FilteredItems`. `OnItemHighlighted` reports the highlighted index, so the keyboard highlight can be scrolled into view with `ScrollToItemAsync`. Only a window of the items is in the page, so give each one `aria-setsize` (the number of filtered items) and `aria-posinset` (its position, from 1), or a screen reader counts only the rendered ones.
 
 <demo name="combobox/virtualized"></demo>
 

@@ -24,15 +24,15 @@
 //   triggers once the positioner's animations finish (POP-ANI-07; C# writes `trigger-change`).
 // - The Popup (POP-KEY-12, DLG-KEY-09): the composite keys' `keydown` is marked at the popup for the composite handlers
 //   around it when the option says so (2026-12-01: a mark, not a native stop; dom's stopCompositeKeyAt).
-import { cutoutPolygon, getCssDimensions, isShadowRoot, observeBackdropInsertions, ownerDocument, ownerWindow, stopCompositeKeyAt, styleWriter, type Dimensions, type StyleLayer, isPartOpen, OVERRIDDEN_MARKER } from './dom';
+import { activeElement, cutoutPolygon, getCssDimensions, isShadowRoot, observeBackdropInsertions, ownerDocument, ownerWindow, stopCompositeKeyAt, styleWriter, type Dimensions, type StyleLayer, isPartOpen, OVERRIDDEN_MARKER } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
-import { getTabbableNearElement, isOutsideEvent } from './focus-manager';
-import { acquireSession, claimSessionClose, getSession, nameRelayTrigger, releaseSession, type InteractionSession } from './interactions';
+import { getTabbableNearElement, guardFocusOrigin, hearTriggerGuard, isOutsideEvent, noteGuardFocus } from './focus-manager';
+import { acquireSession, awaitSessionAnswer, claimSessionClose, getSession, holdTabBackBehindLeave, nameRelayTrigger, onSessionOpened, releaseSession, type InteractionSession } from './interactions';
 import { platform } from './platform';
 import { readPlacement } from './positioning';
 import { acquireScrollLock } from './scroll-lock';
 import { createAnimationsWatcher, createFrameSlot, type AnimationsWatcher } from './transitions';
-import { createTwinChannel, disposeOnLost, parseOptions, resolveElement, type DotNetTwin, type TwinCaptures, type TwinChannel, type TwinHandle, type TwinOptions, type TwinReferences } from './twin';
+import { createTwinChannel, disposeOnLost, parseOptions, resolveElement, type DotNetTwin, type TwinCaptures, type TwinChannel, type TwinHandle, type TwinOptions, type TwinReferences, keyedAttach } from './twin';
 
 /** The report of the Viewport's direction and transitioning flag. */
 export const VIEWPORT_REPORT = 'OnViewportChange';
@@ -86,6 +86,8 @@ export interface PopupElementOptions {
 export interface PopupTriggerOptions {
   /** Whether the trigger's focus guards render beside it (it owns the open popup outside focus-manager-modal mode). */
   guards?: boolean;
+  /** How often C# rendered the guards: the options of a popup that closed and opened again within a round trip differ in it alone. */
+  guardRenders?: number;
   /** The popup's id; its parent is the positioner the guards' destinations skip. */
   popupId?: string | null;
   /** How many guard closes C# has answered, canceled or not; the role releases the session close it claimed when it moves. */
@@ -246,7 +248,7 @@ interface AttachedElement extends HTMLElement {
  * @param captures The capture ids C# sends: the element's first, then the references'.
  * @returns The handle with `update(optionsJson, references, captures)` and `dispose()`; the live handle when already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -260,6 +262,7 @@ export function attach(
     return existing;
   }
 
+  stopAttachingAtOpens();
   const channel = createTwinChannel(twinReference);
   const options = parseOptions<PopupOptions>(optionsJson);
   const releaseBackdropObserver = observeBackdropInsertions(ownerDocument(element));
@@ -361,8 +364,11 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
   const currentWatcher = createAnimationsWatcher(() => currentContainer, true);
   const popupWatcher: AnimationsWatcher = createAnimationsWatcher(popup, true);
 
-  // Until C#'s attach adopts the role, the open state is the popup's rendered one, C# renders `data-open` in the batch.
-  const isOpen = (): boolean => (channel === null ? popup !== null && isPartOpen(popup) : options.open === true);
+  // The open state is the popup's rendered one, which C# renders in the batch that opens or closes it. ADR 04 Amendments 2026-12-24, "a kept
+  // popup that opens again": on Server the update that carries it comes a round trip later, and the next trigger can be active by then.
+  const isOpen = (): boolean => (popup === null ? channel !== null && options.open === true : isPartOpen(popup));
+  // The open state the last batch or update was handled with.
+  let handledOpen = isOpen();
 
   // Nothing is reported before the adoption; the adopting update reports the state then.
   const report = () => {
@@ -594,6 +600,7 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
   const process = (removed: HTMLElement | null, remounted: boolean) => {
     currentContainer = findCurrent(viewport);
     const open = isOpen();
+    handledOpen = open;
     if (!open) {
       lastHandledTrigger = null;
     }
@@ -634,7 +641,8 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
       keptContent = null;
       keptSize = null;
     }
-    previousTrigger = open ? trigger : null;
+    // The popup has just opened: the session's reference can already be the trigger after the one the shown content belongs to.
+    previousTrigger = open ? (previousTrigger === null ? findRenderedTrigger() : trigger) : null;
     if (remounted) {
       measure();
     }
@@ -664,6 +672,15 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
   };
   const observer = new MutationObserver(onMutations);
   observer.observe(viewport, { childList: true });
+  const openObserver = new MutationObserver(() => {
+    if (!disposed && attached && isOpen() !== handledOpen) {
+      process(null, false);
+      measure();
+    }
+  });
+  if (popup !== null) {
+    openObserver.observe(popup, { attributes: true });
+  }
 
   // Issue 176: the session's reference moving after the remount (ADR 04 Amendments 2026-10-28's design point 13.13 kept,
   // 2026-11-19): the morph starts once, from the previous trigger, with the kept content. A move with nothing kept (a
@@ -713,12 +730,12 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
       if (pending.length > 0) {
         onMutations(pending);
       }
-      const previousOptions = options;
       options = next.viewport ?? {};
       const version = options.contentVersion ?? 0;
       if (!attached) {
         attached = true;
-        previousTrigger = isOpen() ? findRenderedTrigger() : null;
+        handledOpen = isOpen();
+        previousTrigger = handledOpen ? findRenderedTrigger() : null;
         measure();
         report();
         return;
@@ -735,10 +752,11 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
         report();
         return;
       }
-      if (version !== contentVersion || previousOptions.open !== options.open) {
+      const openChanged = isOpen() !== handledOpen;
+      if (version !== contentVersion || openChanged) {
         contentVersion = version;
         process(null, false);
-        if (previousContainer !== null && morphMeasured && previousOptions.open === options.open) {
+        if (previousContainer !== null && morphMeasured && !openChanged) {
           // Issue 142: a content version that lands while a morph runs that was already measured (a lagging payload's
           // remount measured in its own task; on Server C#'s update can follow the frame that started the remounted
           // container's transition) is measured at the morph's cleanup, as gap 19's side change: the measurement's
@@ -760,6 +778,7 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
     dispose() {
       disposed = true;
       observer.disconnect();
+      openObserver.disconnect();
       sideObserver.disconnect();
       revealObserver?.disconnect();
       revealObserver = null;
@@ -1073,18 +1092,47 @@ function attachTrigger(trigger: HTMLElement, initial: PopupOptions, channel: Twi
       releaseClaim = claimSessionClose(session);
     }
     sent += 1;
-    channel.report(GUARD_REPORT, { guard: name, event: eventInfo(event) } satisfies PopupGuardFocus);
+    const delivery = channel.report(GUARD_REPORT, { guard: name, event: eventInfo(event) } satisfies PopupGuardFocus);
+    if (session) {
+      awaitSessionAnswer(session, channel, delivery);
+      holdTabBackBehindLeave(session, activeElement(ownerDocument(trigger)), direction === 1);
+    }
   };
 
-  const onBefore = (event: FocusEvent): void => closeAndFocus(event, event.currentTarget as HTMLElement, 'before', -1);
+  const runBefore = (event: FocusEvent, guard: HTMLElement): void => closeAndFocus(event, guard, 'before', -1);
 
-  const onAfter = (event: FocusEvent): void => {
+  const runAfter = (event: FocusEvent, guard: HTMLElement): void => {
     const container = positioner();
     if (container !== null && isOutsideEvent(event, container)) {
-      container.querySelector<HTMLElement>(`[${FOCUS_GUARD}]`)?.focus();
+      const inside = container.querySelector<HTMLElement>(`[${FOCUS_GUARD}]`);
+      const popup = options.popupId ? findById(trigger, options.popupId) : null;
+      // Issue 552 (ADR 04 Amendments 2026-12-20): the popup's focus manager may attach after this focus.
+      if (inside !== null && popup !== null) {
+        noteGuardFocus(popup, inside, guard);
+      }
+      inside?.focus();
       return;
     }
-    closeAndFocus(event, event.currentTarget as HTMLElement, 'after', 1);
+    closeAndFocus(event, guard, 'after', 1);
+  };
+
+  const onBefore = (event: FocusEvent): void => runBefore(event, event.currentTarget as HTMLElement);
+  const onAfter = (event: FocusEvent): void => runAfter(event, event.currentTarget as HTMLElement);
+
+  // Issue 552 (ADR 04 Amendments 2026-12-23): Base UI's guards render with their handlers. Here C# renders them before this
+  // module has loaded on a page's first popup, so a Tab out of the trigger, or out of the popup, can stand on one no
+  // listener has heard. It runs once C#'s call that brought the listeners is over.
+  const runMissed = (): void => {
+    const focused = activeElement(trigger.ownerDocument);
+    const missed = guards.find((element) => element !== null && element === focused);
+    if (!missed) {
+      return;
+    }
+    queueMicrotask(() => {
+      if (guards.includes(missed) && activeElement(trigger.ownerDocument) === missed) {
+        (missed === guards[0] ? runBefore : runAfter)(new FocusEvent('focusin', { relatedTarget: guardFocusOrigin(missed) ?? trigger }), missed);
+      }
+    });
   };
 
   const sync = (): void => {
@@ -1098,6 +1146,9 @@ function attachTrigger(trigger: HTMLElement, initial: PopupOptions, channel: Twi
     guards[0]?.addEventListener('focusin', onBefore);
     guards[1]?.addEventListener('focusin', onAfter);
     for (const element of guards) {
+      if (element !== null) {
+        hearTriggerGuard(element);
+      }
       // FocusGuard.tsx:16-24: VoiceOver's virtual cursor fires focus only on a WebKit `role="button"` element.
       if (element !== null && !swapped.has(element) && platform.screenReader.voiceOver && platform.engine.webkit) {
         swapped.add(element);
@@ -1105,6 +1156,7 @@ function attachTrigger(trigger: HTMLElement, initial: PopupOptions, channel: Twi
         element.removeAttribute('aria-hidden');
       }
     }
+    runMissed();
   };
 
   const release = (): void => {
@@ -1119,9 +1171,11 @@ function attachTrigger(trigger: HTMLElement, initial: PopupOptions, channel: Twi
       if ((options.answered ?? 0) !== answered) {
         answered = options.answered ?? 0;
         // A committed close keeps the claim until the session's relay brings the closed state, which clears it (the answer
-        // can reach the page before the closing render); the last canceled one releases it.
-        if (options.answeredClose !== true && answered >= sent) {
-          releaseClaim?.(false);
+        // can reach the page before the closing render); the last canceled one releases it. So does one that found the popup
+        // closed already, as nothing is relayed then (ADR 04 Amendments 2026-12-29, "the keys behind a press that shows no popup yet").
+        const closed = options.answeredClose === true;
+        if (answered >= sent && !(closed && sessionToken !== null && getSession(sessionToken)?.open === true)) {
+          releaseClaim?.(closed);
           releaseClaim = null;
         }
       }
@@ -1202,9 +1256,58 @@ function attachLoadedViewport(element: AttachedElement): void {
   role.update(options, undefined);
 }
 
-// One query when the module loads; nothing after.
-if (typeof document !== 'undefined') {
-  for (const element of document.querySelectorAll<HTMLElement>(`[${VIEWPORT_MARKER}]`)) {
-    attachLoadedViewport(element);
+/** @returns The tokens of the sessions whose Viewport is in the page. */
+function attachLoadedViewports(): Set<string | null> {
+  const viewports = [...document.querySelectorAll<HTMLElement>(`[${VIEWPORT_MARKER}]`)];
+  viewports.forEach(attachLoadedViewport);
+  return new Set(viewports.map((viewport) => viewport.getAttribute(VIEWPORT_MARKER)));
+}
+
+// ADR 04 Amendments 2026-12-25, "a page's first popup finds its scripts loaded": a page that fetched the module before its first popup has no
+// Viewport yet when it loads, and C#'s first import still takes a round trip on Server. Until C# attaches a first time, each open looks for
+// one: C#'s commit of an open can reach the page ahead of its render, so once a frame until the popup is there, for about a second at most.
+const OPENING_FRAMES = 60;
+const opening = new Map<InteractionSession, number>();
+// Its own frame, not the shared scheduler's, where a press that waits for a frame would join one that is already due.
+let openingFrame: number | null = null;
+
+function lookForViewports(): void {
+  cancelLook();
+  const found = attachLoadedViewports();
+  for (const [session, left] of opening) {
+    if (left === 0 || !session.open || session.floatingElement !== null || found.has(session.token)) {
+      opening.delete(session);
+    } else {
+      opening.set(session, left - 1);
+    }
+  }
+  if (opening.size > 0) {
+    openingFrame = requestAnimationFrame(lookForViewports);
   }
 }
+
+function cancelLook(): void {
+  if (openingFrame !== null) {
+    cancelAnimationFrame(openingFrame);
+    openingFrame = null;
+  }
+}
+
+const stopListeningToOpens = onSessionOpened((session) => {
+  opening.set(session, OPENING_FRAMES);
+  lookForViewports();
+});
+
+function stopAttachingAtOpens(): void {
+  stopListeningToOpens();
+  opening.clear();
+  cancelLook();
+}
+
+// One query when the module loads.
+if (typeof document !== 'undefined') {
+  attachLoadedViewports();
+}
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

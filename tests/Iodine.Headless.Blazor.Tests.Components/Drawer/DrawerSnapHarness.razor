@@ -59,6 +59,9 @@
 
     [Parameter] public string Shape { get; set; } = "reset";
 
+    /// <summary>Gets or sets what else OnOpenChange does in the `reset` and `canceled-close` shapes.</summary>
+    [Parameter] public Func<ValueChangeEventArgs<bool>, Task>? OpenChange { get; set; }
+
     [Parameter] public IReadOnlyList<SnapPointValue> SnapPointList { get; set; } = ["100px", "300px", 1];
 
     private IReadOnlyList<SnapPointValue> snapPoints => SnapPointList;
@@ -89,11 +92,13 @@
         }
     }
 
-    private void CancelClose(ValueChangeEventArgs<bool> args)
+    private Task CancelClose(ValueChangeEventArgs<bool> args)
     {
         if (Shape == "canceled-close" && !args.Value)
         {
             args.Details.Cancel();
         }
+
+        return OpenChange?.Invoke(args) ?? Task.CompletedTask;
     }
 }

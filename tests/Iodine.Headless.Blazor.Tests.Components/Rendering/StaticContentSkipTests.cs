@@ -1,3 +1,4 @@
+using System.Globalization;
 using Bunit;
 using Iodine.Headless.Blazor.Rendering;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,9 +45,29 @@ public sealed class StaticContentSkipTests : BunitContext
         Assert.Equal(s_parts.Select(part => $"{part}: one"), texts);
     }
 
+    [Theory(DisplayName = "port: with the static-content skip on, a part and the Dialog, Menu and Select roots render again content that captures nothing when the culture changed")]
+    [Trait("Requirement", "ADR16-11")]
+    [InlineData("de-DE", "en-US")]
+    [InlineData("en-US", "de-DE")]
+    public void With_the_skip_on_parts_render_again_content_after_a_culture_change(string culture, string uiCulture)
+    {
+        (CultureInfo Culture, CultureInfo UICulture) before = (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+            string[] texts = RenderWithSkip(enabled: true, () => (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture) = (CultureInfo.GetCultureInfo(culture), CultureInfo.GetCultureInfo(uiCulture)));
+
+            Assert.Equal(s_parts.Select(part => $"{part}: two"), texts);
+        }
+        finally
+        {
+            (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture) = before;
+        }
+    }
+
     // Renders the host, changes the static text its parts read and renders the host again with the switch as given; the
     // switch goes back on, as every other test has it, before the method returns.
-    private string[] RenderWithSkip(bool enabled)
+    private string[] RenderWithSkip(bool enabled, Action? change = null)
     {
         AppContext.SetSwitch(Switch, enabled);
         PartRenderFragments.ResetSwitch();
@@ -56,6 +77,7 @@ public sealed class StaticContentSkipTests : BunitContext
             Assert.Equal(s_parts.Select(part => $"{part}: one"), Texts(cut));
 
             Consumers.StaticContentConsumer.Label = "two";
+            change?.Invoke();
             cut.Render(p => p.Add(x => x.Revision, 1));
 
             return Texts(cut);

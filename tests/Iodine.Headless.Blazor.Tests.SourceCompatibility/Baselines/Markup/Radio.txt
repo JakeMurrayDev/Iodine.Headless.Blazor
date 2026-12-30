@@ -1,0 +1,9 @@
+RadioGroup: <div role="radiogroup">
+  RadioRoot: <span aria-checked="true" data-checked data-composite-item-active id="id1" role="radio" tabindex="-1">
+    RadioIndicator: <span data-checked>
+  <input aria-hidden="true" checked id="id2" name="plan" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: -1px; position: absolute" tabindex="-1" type="radio" value="1">
+  RadioRoot: <span aria-checked="false" data-unchecked id="id3" role="radio" tabindex="-1">
+    RadioIndicator: <span data-unchecked>
+  <input aria-hidden="true" id="id4" name="plan" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: -1px; position: absolute" tabindex="-1" type="radio" value="2">
+  RadioRoot: <span aria-checked="false" aria-disabled="true" data-disabled data-unchecked id="id5" role="radio" tabindex="-1">
+  <input aria-hidden="true" disabled id="id6" name="plan" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: -1px; position: absolute" tabindex="-1" type="radio" value="3">

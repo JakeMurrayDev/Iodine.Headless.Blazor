@@ -1,5 +1,6 @@
 import { type Locator } from '@playwright/test';
-import { expect, Fixture, test, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, Fixture, test, waitForPositioned, type Page, type RenderMode } from './helpers';
+import { waitForHandle } from './suites/popupFixture';
 
 // MenuFilterSubmenuRoot.test.tsx and the filterable-submenu titles of MenuFilterRoot.test.tsx (M5 track 12, issue 197;
 // docs/components/menu.md), on `menu-filter-submenu` (its parameters are in the fixture's header), titles verbatim unless
@@ -22,6 +23,20 @@ async function render(page: Page, mode: RenderMode, query: Query = {}): Promise<
 }
 
 const plain = { parent: 'plain' } as const;
+
+/**
+ * One move of the mouse in a filterable submenu, as Base UI's `fireEvent.mouseMove`. A person's mouse goes on moving; the single event comes once
+ * the popup listens for it, and behind a hover once the parent's items are locked, which the move ends (FLT-DOM-19).
+ * @param input The submenu's input.
+ * @param hovered The trigger whose hover opened the submenu.
+ */
+async function moveInside(input: Locator, hovered?: Locator): Promise<void> {
+  await waitForHandle(input.locator('xpath=ancestor::*[@role="dialog"][1]'), 'iodine.menu-filter.handle');
+  if (hovered !== undefined) {
+    await expect.poll(() => hovered.evaluate((element) => element.style.pointerEvents)).toBe('auto');
+  }
+  await input.evaluate((element) => element.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true })));
+}
 
 function trigger(page: Page): Locator {
   return page.getByTestId('submenu-trigger');
@@ -78,6 +93,36 @@ test.describe('<Menu.FilterProvider><Menu.SubmenuRoot/></Menu.FilterProvider>', 
 
       await expect(page.getByTestId('submenu-list')).toHaveCount(0);
       await expect(trigger(page)).toBeFocused();
+    });
+
+    // MNU-I18N-01. Base UI's submenu reads its own direction (MenuFilterSubmenuRoot.tsx:157).
+    test('port: right to left, ArrowRight does not open it, ArrowLeft opens it and ArrowRight closes it', async ({ page, mode }) => {
+      await render(page, mode, { ...plain, dir: 'rtl' });
+      await trigger(page).focus();
+      await page.keyboard.press('ArrowRight');
+      // An opening would have come by now.
+      await page.waitForTimeout(500);
+      await expect(page.getByTestId('submenu-list')).toHaveCount(0);
+      await expect(trigger(page)).toBeFocused();
+
+      await page.keyboard.press('ArrowLeft');
+      await expect(submenuInput(page)).toBeFocused();
+
+      await page.keyboard.press('ArrowRight');
+      await expect(page.getByTestId('submenu-list')).toHaveCount(0);
+      await expect(trigger(page)).toBeFocused();
+    });
+
+    // MNU-KEY-29, KEY-33, I18N-01. A hover opens it and leaves the focus on the trigger.
+    test('port: right to left, ArrowLeft on the trigger of an open one goes into it', async ({ page, mode }) => {
+      await render(page, mode, { ...plain, dir: 'rtl', delay: 0 });
+      await trigger(page).hover();
+      await expect(submenuInput(page)).toBeVisible();
+      await expect(trigger(page)).toBeFocused();
+
+      await page.keyboard.press('ArrowLeft');
+
+      await expect(submenuInput(page)).toBeFocused();
     });
 
     // MNU-KEY-15, KEY-29.
@@ -141,7 +186,7 @@ test.describe('<Menu.FilterProvider><Menu.SubmenuRoot/></Menu.FilterProvider>', 
       await expect(submenuInput(page)).toBeVisible();
 
       // The pointer enters the submenu and typing starts.
-      await submenuInput(page).evaluate((element) => element.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true })));
+      await moveInside(submenuInput(page), trigger(page));
       await expect(submenuInput(page)).toBeFocused();
       await page.keyboard.type('ar');
       await expect(submenuInput(page)).toHaveValue('ar');
@@ -154,6 +199,27 @@ test.describe('<Menu.FilterProvider><Menu.SubmenuRoot/></Menu.FilterProvider>', 
       await expect(submenuInput(page)).toHaveValue('arc');
       await expect(item(page, 'Archive')).toBeVisible();
     });
+
+    // MNU-PTR-22: the parent's popup takes the focus as the pointer leaves its item, and is no popup nested in the submenu (useMenuFilterPopup.ts:127-141).
+    for (const list of [false, true]) {
+      test(`port: a mouse that moves from the trigger into the submenu gives its input the focus${list ? ', the parent with a list' : ''}`, async ({ page, mode }) => {
+        await render(page, mode, { ...plain, before: '', label: 'Move to folder', after: '', delay: 0, list });
+        // A page's first mouse move has no movement, which opens nothing.
+        await page.mouse.move(2, 2);
+        const from = (await trigger(page).boundingBox())!;
+        await page.mouse.move(from.x + 10, from.y + from.height / 2, { steps: 2 });
+        await expect.poll(() => trigger(page).evaluate((element) => element.style.pointerEvents)).toBe('auto');
+        await expect(submenuInput(page)).toBeVisible();
+        await waitForPositioned(submenuInput(page).locator('xpath=ancestor::*[@data-side][last()]'));
+
+        const to = (await submenuInput(page).boundingBox())!;
+        await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 4 });
+
+        await expect(submenuInput(page)).toBeFocused();
+        await page.keyboard.type('ar');
+        await expect(submenuInput(page)).toHaveValue('ar');
+      });
+    }
 
     // MNU-KEY-18.
     test('leaves a key that is neither an axis nor an activation key to the parent', async ({ page, mode }) => {
@@ -182,6 +248,87 @@ test.describe('filtered submenu trigger navigation', () => {
   });
 });
 
+// ADR 04 Amendments 2026-12-25, "the key that opens a filterable submenu waits for its script": a page's first filterable submenu loads the
+// `menu-filter` script as the parent menu shows, and the arrow that opens the submenu was lost when it came first.
+test.describe('opening a filtered submenu before its script has loaded', () => {
+  for (const [orientation, along, open] of [['vertical', 'ArrowDown', 'ArrowRight'], ['horizontal', 'ArrowRight', 'ArrowDown']] as const) {
+    test(`port: ${open} opens the submenu of a ${orientation} menu`, async ({ page, mode }) => {
+      let release = () => {};
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(/\/js\/menu-filter(\.[0-9a-z]+)?\.js/, async (route) => {
+        await released;
+        await route.continue();
+      });
+      await render(page, mode, { ...plain, closed: true, orientation, before: 'First', label: 'More', after: 'Last', children: 'Child', hover: false });
+      await page.getByRole('button', { name: 'Actions' }).focus();
+      await page.keyboard.press('Enter');
+      await expect(item(page, 'First')).toBeFocused();
+      await page.keyboard.press(along);
+      await expect(item(page, 'More')).toBeFocused();
+
+      await page.keyboard.press(open);
+      release();
+
+      await expect(submenuInput(page)).toBeFocused();
+      await expect(item(page, 'Child')).toBeVisible();
+    });
+  }
+});
+
+// ADR 04 Amendments 2026-12-25, "the keys behind the one that opens a filterable submenu": Base UI's submenu takes the focus into its input
+// in the commit that opens it. On Server the next letter met the parent, which filtered by it, and an Enter closed the submenu again.
+test.describe('keys right behind the one that opens a filtered submenu', () => {
+  async function openAtMore(page: Page, mode: RenderMode, parent: 'plain' | 'filter', oneWayMs: number): Promise<void> {
+    await delayCircuit(page, oneWayMs);
+    await render(page, mode, { parent, closed: true, before: 'First', label: 'More', after: 'Last', children: 'Child,Other', hover: false });
+    await page.getByRole('button', { name: 'Actions' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(parent === 'filter' ? page.getByRole('searchbox', { name: 'Filter actions' }) : item(page, 'First')).toBeFocused();
+    await expect(item(page, 'First')).toHaveAttribute('data-highlighted', '');
+    await page.keyboard.press('ArrowDown');
+    await expect(item(page, 'More')).toHaveAttribute('data-highlighted', '');
+  }
+
+  async function pressEach(page: Page, ...keys: string[]): Promise<void> {
+    for (const key of keys) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(40);
+    }
+  }
+
+  for (const oneWayMs of [25, 100]) {
+    for (const [parent, opener] of [['plain', 'ArrowRight'], ['plain', 'Enter'], ['plain', 'Space'], ['filter', 'ArrowRight'], ['filter', 'Enter']] as const) {
+      test(`port: a letter and an arrow behind ${opener} in a ${parent} menu types into the submenu's filter: ${oneWayMs} ms one way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        await openAtMore(page, mode, parent, oneWayMs);
+
+        await pressEach(page, opener, 'o', 'ArrowDown');
+
+        await expect(item(page, 'Other')).toHaveAttribute('data-highlighted', '');
+        await expect(submenuInput(page)).toHaveValue('o');
+        await expect(submenuInput(page)).toBeFocused();
+        await expect(item(page, 'Child')).toHaveCount(0);
+        await expect(item(page, 'First')).toBeVisible();
+        await expect(page.locator(Fixture.interactive('menu-filter-submenu'))).toHaveAttribute('data-submenu-changes', /^open:[a-z-]+$/);
+      });
+    }
+
+    for (const parent of ['plain', 'filter'] as const) {
+      test(`port: an Escape behind the ArrowRight in a ${parent} menu closes only the submenu: ${oneWayMs} ms one way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        await openAtMore(page, mode, parent, oneWayMs);
+
+        await pressEach(page, 'ArrowRight', 'Escape');
+
+        await expect(page.locator(Fixture.interactive('menu-filter-submenu'))).toHaveAttribute('data-submenu-changes', 'open:list-navigation|close:escape-key');
+        await expect(submenuInput(page)).toHaveCount(0);
+        await expect(item(page, 'More')).toHaveAttribute('data-highlighted', '');
+        await expect(parent === 'filter' ? page.getByRole('searchbox', { name: 'Filter actions' }) : item(page, 'More')).toBeFocused();
+      });
+    }
+  }
+});
+
 test.describe('closing a filtered submenu from the keyboard', () => {
   // MNU-KEY-31.
   test('ignores a close key that composes text in the submenu input', async ({ page, mode }) => {
@@ -196,6 +343,102 @@ test.describe('closing a filtered submenu from the keyboard', () => {
     await expect(item(page, 'More')).toHaveAttribute('data-popup-open', '');
     await expect(submenuInput(page)).toBeFocused();
   });
+
+  // ADR 04 Amendments 2026-12-25, "an arrow behind the key that closes a filterable submenu": on Server the submenu was still open for its
+  // trigger, which took the arrow for the submenu's list.
+  for (const oneWayMs of [25, 100]) {
+    for (const [arrow, expected] of [['ArrowDown', 'Last'], ['ArrowUp', 'First']] as const) {
+      test(`port: ${arrow} right behind the ArrowLeft that closes the submenu moves on in the parent menu: ${oneWayMs} ms one way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        await delayCircuit(page, oneWayMs);
+        await render(page, mode, { ...plain, before: 'First', label: 'More', after: 'Last', children: 'Child', hover: false });
+        await item(page, 'More').focus();
+        await page.keyboard.press('ArrowRight');
+        await expect(submenuInput(page)).toBeFocused();
+        await expect(page.locator(Fixture.interactive('menu-filter-submenu'))).toHaveAttribute('data-child-attached', 'true');
+
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press(arrow);
+
+        await expect(item(page, expected)).toBeFocused();
+        await expect(item(page, expected)).toHaveAttribute('data-highlighted', '');
+        await expect(submenuInput(page)).toHaveCount(0);
+        await expect(item(page, expected)).toBeFocused();
+      });
+    }
+  }
+
+  // MNU-KEY-29's note of 2026-12-29: Base UI's trigger reads whether its submenu is open with each key. The page took a submenu for a closing one
+  // until C# told it something new, which it does not where the submenu stays open.
+  for (const parent of ['plain', 'filter'] as const) {
+    test(`port: ArrowRight enters a filtered submenu again whose close the application canceled, in a ${parent} menu`, async ({ page, mode }) => {
+      const fixture = await render(page, mode, { parent, before: '', label: 'More', after: '', children: 'Child', hover: false, childStays: true });
+      const parentFocus = parent === 'filter' ? page.getByRole('searchbox', { name: 'Filter actions' }) : item(page, 'More');
+      await parentFocus.focus();
+      if (parent === 'filter') {
+        await page.keyboard.press('ArrowDown');
+        await expect(item(page, 'More')).toHaveAttribute('data-highlighted', '');
+      }
+      await page.keyboard.press('ArrowRight');
+      await expect(submenuInput(page)).toBeFocused();
+      await expect(fixture).toHaveAttribute('data-child-attached', 'true');
+      await page.keyboard.press('ArrowLeft');
+      await expect(fixture).toHaveAttribute('data-submenu-changes', 'open:list-navigation|close:list-navigation');
+      await expect(parentFocus).toBeFocused();
+
+      await page.keyboard.press('ArrowRight');
+
+      await expect(submenuInput(page)).toBeFocused();
+      await expect(fixture).toHaveAttribute('data-submenu-changes', 'open:list-navigation|close:list-navigation');
+    });
+  }
+
+  // The options C# has for the trigger are the same before the close and after the open, so it sends none.
+  test('port: ArrowRight enters a filtered submenu again that an ArrowLeft and an ArrowRight closed and opened within a round trip, 75 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    await delayCircuit(page, 75);
+    const fixture = await render(page, mode, { ...plain, before: '', label: 'More', after: '', children: 'Child', hover: false });
+    await item(page, 'More').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(submenuInput(page)).toBeFocused();
+    await expect(fixture).toHaveAttribute('data-child-attached', 'true');
+    await page.waitForTimeout(400);
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowRight');
+    await expect(fixture).toHaveAttribute('data-submenu-changes', 'open:list-navigation|close:list-navigation|open:list-navigation');
+    await expect(submenuInput(page)).toBeFocused();
+    await page.waitForTimeout(400);
+    await item(page, 'More').focus();
+
+    await page.keyboard.press('ArrowRight');
+
+    await expect(submenuInput(page)).toBeFocused();
+    await expect(fixture).toHaveAttribute('data-submenu-changes', 'open:list-navigation|close:list-navigation|open:list-navigation');
+  });
+
+  // ADR 04 Amendments 2026-12-25, "a highlight newer than the clear of a trigger's blur": the parent's highlight was cleared once more
+  // behind the arrow, so the next one started from an end of the menu.
+  for (const child of ['plain', 'filter'] as const) {
+    test(`port: arrows typed behind the one that opens a ${child} submenu, which close it and move on, leave the item they end on highlighted`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      await delayCircuit(page, 50);
+      await render(page, mode, { ...plain, child, closed: true, before: 'First', label: 'More', after: 'Last', children: 'Child', hover: false });
+      await page.getByRole('button', { name: 'Actions' }).focus();
+      await page.keyboard.press('Enter');
+      await expect(item(page, 'First')).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await expect(item(page, 'More')).toHaveAttribute('data-highlighted', '');
+
+      for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowDown']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(40);
+      }
+      await expect(page.locator(Fixture.interactive('menu-filter-submenu'))).toHaveAttribute('data-submenu-changes', 'open:list-navigation|close:list-navigation');
+      await expect(page.getByTestId('submenu')).toHaveCount(0);
+
+      await expect(item(page, 'Last')).toBeFocused();
+      await expect(item(page, 'Last')).toHaveAttribute('data-highlighted', '');
+      await page.keyboard.press('ArrowUp');
+      await expect(item(page, 'More')).toBeFocused();
+    });
+  }
 
   const cases = [
     { parentFilterable: false, submenuFilterable: true },
@@ -279,10 +522,6 @@ test.describe('closing a filtered submenu from the keyboard', () => {
 test.describe('<Menu.FilterProvider><Menu.Root/></Menu.FilterProvider> with a filterable submenu', () => {
   const parentInput = (page: Page): Locator => page.getByRole('searchbox', { name: 'Filter actions' });
 
-  function mouseMove(locator: Locator): Promise<boolean> {
-    return locator.evaluate((element) => element.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true })));
-  }
-
   async function idOf(locator: Locator): Promise<string> {
     return (await locator.getAttribute('id')) ?? 'missing';
   }
@@ -296,7 +535,7 @@ test.describe('<Menu.FilterProvider><Menu.Root/></Menu.FilterProvider> with a fi
     await page.keyboard.press('ArrowLeft');
 
     await expect(submenuInput(page)).toBeVisible();
-    await mouseMove(submenuInput(page));
+    await moveInside(submenuInput(page));
     await expect(submenuInput(page)).toBeFocused();
 
     await page.keyboard.press('ArrowRight');
@@ -314,7 +553,7 @@ test.describe('<Menu.FilterProvider><Menu.Root/></Menu.FilterProvider> with a fi
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowRight');
     await expect(submenuInput(page)).toBeVisible();
-    await mouseMove(submenuInput(page));
+    await moveInside(submenuInput(page));
     await expect(submenuInput(page)).toBeFocused();
 
     await page.keyboard.press('Escape');
@@ -338,7 +577,7 @@ test.describe('<Menu.FilterProvider><Menu.Root/></Menu.FilterProvider> with a fi
     await page.keyboard.press('ArrowRight');
     const submenuTrigger = item(page, 'Move to folder');
     await expect(submenuInput(page)).toBeVisible();
-    await mouseMove(submenuInput(page));
+    await moveInside(submenuInput(page));
     await expect(submenuInput(page)).toBeFocused();
     const nestedTrigger = item(page, 'More folders');
     await expect(submenuInput(page)).toHaveAttribute('aria-activedescendant', await idOf(nestedTrigger));
@@ -429,7 +668,7 @@ test.describe('<Menu.FilterProvider><Menu.Root/></Menu.FilterProvider> with a fi
     // Hovering only opens the submenu; the parent input keeps focus until the pointer enters.
     await expect(submenuInput(page)).toBeVisible();
     await expect(parentInput(page)).toBeFocused();
-    await mouseMove(submenuInput(page));
+    await moveInside(submenuInput(page), submenuTrigger);
     await expect(submenuInput(page)).toBeFocused();
     await expect(submenuInput(page)).toHaveAttribute('data-highlighted', '');
     await expect(submenuInput(page)).not.toHaveAttribute('aria-activedescendant', /.+/);
@@ -580,7 +819,7 @@ test.describe('filterable submenu navigation, focus and pointer', () => {
     const submenuTrigger = item(page, 'Move to folder');
     await submenuTrigger.hover();
     await expect(submenuInput(page)).toBeVisible();
-    await mouseMove(submenuInput(page));
+    await moveInside(submenuInput(page), submenuTrigger);
     await expect(submenuInput(page)).toBeFocused();
     await expect(parentInput(page)).toHaveAttribute('aria-activedescendant', await idOf(submenuTrigger));
 
@@ -762,7 +1001,7 @@ test.describe('filterable submenu navigation, focus and pointer', () => {
     await render(page, mode, { label: 'Move to folder', after: '', children: 'Documents', delay: 0, closeDelay: 0 });
     await item(page, 'Move to folder').hover();
     await expect(submenuInput(page)).toBeVisible();
-    await mouseMove(submenuInput(page));
+    await moveInside(submenuInput(page), item(page, 'Move to folder'));
     await expect(submenuInput(page)).toBeFocused();
 
     await item(page, 'Rename').hover();
@@ -779,7 +1018,7 @@ test.describe('filterable submenu navigation, focus and pointer', () => {
     await item(page, 'Move to folder').hover();
     const firstInput = submenuInput(page);
     await expect(firstInput).toBeVisible();
-    await mouseMove(firstInput);
+    await moveInside(firstInput, item(page, 'Move to folder'));
     await expect(firstInput).toBeFocused();
 
     await item(page, 'Share').hover();
@@ -790,7 +1029,7 @@ test.describe('filterable submenu navigation, focus and pointer', () => {
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await expect(parentInput(page)).toBeFocused();
 
-    await mouseMove(secondInput);
+    await moveInside(secondInput, item(page, 'Share'));
 
     await expect(secondInput).toBeFocused();
   });
@@ -1141,7 +1380,7 @@ test.describe('hover-opened submenu ownership', () => {
     await item(page, 'Share').hover();
     const input = submenuInput(page);
     await expect(input).toBeVisible();
-    await input.evaluate((element) => element.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true })));
+    await moveInside(input, item(page, 'Share'));
     return input;
   }
 

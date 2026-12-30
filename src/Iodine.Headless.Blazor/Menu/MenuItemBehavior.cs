@@ -240,6 +240,17 @@ internal sealed class MenuItemBehavior : IDisposable
         Register();
     }
 
+    /// <summary>Follows a disabled state that reached the item without a parameter set, such as its group's.</summary>
+    /// <param name="disabled">The item's own disabled state, or its group's.</param>
+    public void FollowDisabled(bool disabled)
+    {
+        if (parameters.Disabled != disabled)
+        {
+            parameters = parameters with { Disabled = disabled };
+            Register();
+        }
+    }
+
     /// <summary>Adds the item's attributes.</summary>
     /// <param name="attributes">The part's attributes.</param>
     /// <param name="id">The item's id.</param>
@@ -337,7 +348,9 @@ internal sealed class MenuItemBehavior : IDisposable
         }
         else if (!consumer.IsCompleted)
         {
-            _ = ObserveConsumerAsync(consumer);
+            // Nothing here waits for the rest; its failure is the click's, as a plain element's handler's is (ADR 05 Amendments
+            // 2026-12-30: the item has left the page with the menu by then).
+            ConsumerTasks.Defer(consumer, dispatchException);
         }
 
         if (args.PartHandlerPrevented())
@@ -355,20 +368,6 @@ internal sealed class MenuItemBehavior : IDisposable
         if (parameters.CloseOnClick)
         {
             await root!.CloseTreeAsync(EventReason.ItemPress, snapshot);
-        }
-    }
-
-    // The asynchronous part of the consumer's `onclick`, which nothing waits for: its fault goes to the part, as the renderer
-    // would report it.
-    private async Task ObserveConsumerAsync(Task consumer)
-    {
-        try
-        {
-            await consumer;
-        }
-        catch (Exception exception) when (!consumer.IsCanceled)
-        {
-            await dispatchException(exception);
         }
     }
 
@@ -390,7 +389,7 @@ internal sealed class MenuItemBehavior : IDisposable
             button = new ButtonBehavior(jsRuntime, logger, developmentLog, idGenerator, requestRender, dispatchException, onKeyDown, onKeyUp);
         }
 
-        item!.SetRegistration(id, attributes, disabled, focusableWhenDisabled: true, label: parameters.Label, delegateButton: button is null, buttonNative: native);
+        item!.SetRegistration(id, attributes, disabled, focusableWhenDisabled: true, label: parameters.Label, delegateButton: button is null, buttonNative: native, closesOnClick: parameters.CloseOnClick, ownButton: button is not null);
         item.SetConsumerAttributes(attributes);
         if (id is not null)
         {

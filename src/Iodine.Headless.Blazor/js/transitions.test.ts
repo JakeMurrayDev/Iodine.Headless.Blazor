@@ -22,6 +22,7 @@ import {
   type TransitionStatusLiteral,
   type TransitionsOptions,
   type TransitionsTwinHandle,
+  holdExit,
   retainExit,
 } from './transitions';
 import { styleWriter } from './dom';
@@ -955,6 +956,37 @@ describe('attach', () => {
     ]);
   });
 
+  // ADR 04 Amendments 2026-12-24, "a popup's exit waits for the text typed in it".
+  it.each([true, false])('port: an exit does not end while a field in the element has a text C# has yet to answer (it opens the popup again: %s)', async (reopens) => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    const field = element.appendChild(document.createElement('input'));
+    let waits = true;
+    const release = holdExit(field, () => waits);
+    // Another popup's field holds nothing here.
+    const releaseOther = holdExit(document.createElement('input'), () => true);
+    const kept = { keepMounted: true, hiddenWhenUnmounted: true };
+    const handle = attachTo(element, fake, { open: true, mounted: true, ...kept });
+    update(handle, { open: false, ...kept });
+    for (let i = 0; i < 6; i += 1) {
+      runFrame();
+      await flushTasks();
+    }
+    expect([element.hasAttribute(ENDING_STYLE), element.hasAttribute('hidden'), fake.reported('OnTransitionComplete')]).toEqual([true, false, []]);
+
+    if (reopens) {
+      update(handle, { open: true, ...kept });
+    }
+    waits = false;
+    for (let i = 0; i < 3; i += 1) {
+      runFrame();
+      await flushTasks();
+    }
+    expect([element.hasAttribute('hidden'), fake.reported('OnTransitionComplete').length]).toEqual(reopens ? [false, 0] : [true, 1]);
+    release();
+    releaseOther();
+  });
+
   // Issue 147 (ADR 04 Amendments 2026-10-29, settled by the orchestrator 2026-10-29, option (B)): a popup part announces
   // a retained close before its batch; that close keeps its ending phase, not hidden, until C# requests the unmount
   // (TRN-ANI-23), and an ordinary close still completes at its exit end.
@@ -1441,6 +1473,276 @@ describe('the completion revision of an options input', () => {
       { open: false, revision: 2 },
       { open: false, revision: 4 },
     ]);
+  });
+});
+
+// ADR 04 Amendments 2026-12-29, "a reopen and a close the page never saw apart": both reached the page in one task, behind an exit it had ended. C#
+// dropped that exit's completion at the reopen, and its `resync` named the open state, which the page never showed. Nothing asked for the
+// completion of the last close, and the closed popup stayed mounted.
+describe('a reopen and a close in one task behind a dropped exit completion', () => {
+  const popup: Partial<TransitionsOptions> = { openSelector: '[data-open]' };
+  const render = (element: HTMLElement, open: boolean): void => {
+    element.toggleAttribute('data-open', open);
+    element.toggleAttribute('data-closed', !open);
+  };
+  type Page = { element: HTMLElement; handle: TransitionsTwinHandle; close(): void };
+  const both = ({ element }: Page): void => [true, false].forEach((open) => render(element, open));
+
+  it.each<[string, (page: Page) => Promise<void> | void]>([
+    ['the update that follows brings the count', async (page) => { page.handle.resync(3); both(page); await flushTasks(); page.close(); }],
+    ['the update is in the same task', (page) => { page.handle.resync(3); both(page); page.close(); }],
+    ['no update follows, and the resync comes first', (page) => { page.handle.resync(3); both(page); }],
+    ['no update follows, and the resync comes last', (page) => { both(page); page.handle.resync(3); }],
+    ['no update follows, and the resync comes a task ahead', async (page) => { page.handle.resync(3); await flushTasks(); both(page); }],
+  ])('port: the last close is reported completed, once: %s', async (_, act) => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    render(element, true);
+    const handle = attachTo(element, fake, { ...popup, open: true, mounted: true, openRevision: 1 }) as TransitionsTwinHandle;
+    render(element, false);
+    await flushTasks();
+    await act({ element, handle, close: () => update(handle, { ...popup, open: false, openRevision: 4 }) });
+    await flushTasks();
+    await flushTasks();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([
+      { open: false, revision: 2 },
+      { open: false, revision: 4 },
+    ]);
+  });
+
+  it('port: the last close of an options input is reported completed, once', async () => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    const handle = attachTo(element, fake, { open: true, mounted: true, openRevision: 1 }) as TransitionsTwinHandle;
+    update(handle, { open: false, openRevision: 2 });
+    await flushTasks();
+    handle.resync(3);
+    await flushTasks();
+    update(handle, { open: false, openRevision: 4 });
+    await flushTasks();
+    update(handle, { open: false, openRevision: 4 });
+    await flushTasks();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([
+      { open: false, revision: 2 },
+      { open: false, revision: 4 },
+    ]);
+  });
+
+  it('port: a change there and back says nothing of a resync that comes in a later task', { tags: ['coverage'] }, async () => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    render(element, true);
+    const handle = attachTo(element, fake, { ...popup, open: true, mounted: true, reportOpenComplete: true, openRevision: 1 }) as TransitionsTwinHandle;
+    await flushTasks();
+    [false, true].forEach((open) => render(element, open));
+    await flushTasks();
+    // The resync of the next close, ahead of its batch.
+    handle.resync(4);
+    await flushTasks();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: true, revision: 1 }]);
+  });
+
+  it('port: an attribute the open state does not read says nothing of a reopen', { tags: ['coverage'] }, async () => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    render(element, true);
+    const handle = attachTo(element, fake, { ...popup, open: true, mounted: true, openRevision: 1 }) as TransitionsTwinHandle;
+    render(element, false);
+    await flushTasks();
+    handle.resync(3);
+    ['a', 'b'].forEach((value) => element.setAttribute('data-side', value));
+    await flushTasks();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: false, revision: 2 }]);
+  });
+});
+
+// ADR 04 Amendments 2026-12-30: C# closed and reopened a part in two batches of one task, and holds the ending status of that close.
+describe('a close and a reopen the page never saw apart', () => {
+  const close = (element: HTMLElement): void => element.removeAttribute('data-open');
+  const open = (element: HTMLElement): void => element.setAttribute('data-open', '');
+
+  it.each([
+    ['settled', false, { status: null, mounted: true }],
+    ['settled, with the idle status', true, { status: 'idle', mounted: true }],
+  ] as const)('port: an open part says its status again: %s', async (_, enableIdleState, status) => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    open(element);
+    attachTo(element, fake, { open: true, mounted: true, openSelector: '[data-open]', enableIdleState, status: enableIdleState ? 'idle' : null });
+    await flushTasks();
+    const before = fake.reported('OnStatusChange').length;
+
+    close(element);
+    open(element);
+    await flushTasks();
+
+    expect(fake.reported('OnStatusChange').slice(before)).toEqual([status]);
+    expect(element.hasAttribute('data-ending-style')).toBe(false);
+  });
+
+  it('port: a part closed and reopened in two tasks reports each status once', { tags: ['coverage'] }, async () => {
+    globalThis.BASE_UI_ANIMATIONS_DISABLED = false;
+    const fake = createFakeTwin();
+    const element = createElement(() => [createAnimation().animation]);
+    open(element);
+    attachTo(element, fake, { open: true, mounted: true, openSelector: '[data-open]' });
+    await flushTasks();
+
+    close(element);
+    await flushTasks();
+    open(element);
+    await flushTasks();
+    runFrame();
+    await flushTasks();
+
+    expect(fake.reported('OnStatusChange')).toEqual([{ status: 'ending', mounted: true }, { status: null, mounted: true }]);
+  });
+});
+
+// ADR 04 Amendments 2026-12-29, "an open and a close the page never showed" (the second review's L1): a kept popup whose last exit C# had accepted
+// opened and closed in one handler, or in two batches of one task. C# waited for the exit of a popup the page had never opened.
+describe('an open and a close the page never showed', () => {
+  // C#: closed and not mounted at count 2, an earlier exit it accepted.
+  const dialog: Partial<TransitionsOptions> = { openSelector: '[data-open]', keepMounted: true, hiddenWhenUnmounted: true, openRevision: 2 };
+  const popover: Partial<TransitionsOptions> = { openSelector: '[data-open]', openRevision: 2 };
+  const render = (element: HTMLElement, open: boolean): void => {
+    element.toggleAttribute('data-open', open);
+    element.toggleAttribute('data-closed', !open);
+  };
+  const setup = (options: Partial<TransitionsOptions>) => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    element.toggleAttribute('hidden', options.hiddenWhenUnmounted === true);
+    render(element, options.open === true);
+    return { fake, element, handle: attachTo(element, fake, options) as TransitionsTwinHandle };
+  };
+  const settle = async (): Promise<void> => {
+    await flushTasks();
+    await flushTasks();
+  };
+
+  it.each([
+    ['one batch', 1, false],
+    ['two batches in one task', 2, false],
+    ['one batch, and an update', 1, true],
+    ['two batches in one task, and an update', 2, true],
+  ] as const)('port: a kept popup that carries hidden is hidden at once, and its close is reported completed, once: %s', async (_, batches, follows) => {
+    const { fake, element, handle } = setup(dialog);
+    await settle();
+    element.removeAttribute('hidden');
+    if (batches === 2) {
+      render(element, true);
+      render(element, false);
+    }
+    await Promise.resolve();
+    expect(element.hasAttribute('hidden')).toBe(true);
+    if (follows) {
+      update(handle, { ...dialog, mounted: true, openRevision: 4 });
+    }
+    await settle();
+
+    expect(element.hasAttribute('hidden')).toBe(true);
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: false, revision: 4 }]);
+
+    // C#'s render of the end, and the next opening.
+    element.setAttribute('hidden', '');
+    await settle();
+    element.removeAttribute('hidden');
+    render(element, true);
+    await settle();
+    expect(element.hasAttribute('hidden')).toBe(false);
+    expect(fake.reported('OnTransitionComplete')).toHaveLength(1);
+  });
+
+  it.each([
+    ['one batch', 1],
+    ['two batches in one task', 2],
+  ] as const)('port: the close of a popup whose positioner is hidden is reported completed, once: %s', async (_, batches) => {
+    const { fake, element, handle } = setup(popover);
+    await settle();
+    if (batches === 2) {
+      render(element, true);
+      render(element, false);
+    }
+    await settle();
+    update(handle, { ...popover, mounted: true, openRevision: 4 });
+    await settle();
+    // What the application changes next sends the same count.
+    update(handle, { ...popover, mounted: true, openRevision: 4 });
+    await settle();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: false, revision: 4 }]);
+  });
+
+  it('port: two openings and closings in one task end with the count C# answers', async () => {
+    const { fake, element, handle } = setup(dialog);
+    await settle();
+    element.removeAttribute('hidden');
+    [true, false, true, false].forEach((open) => render(element, open));
+    await settle();
+    handle.resync(6);
+    await settle();
+
+    expect(element.hasAttribute('hidden')).toBe(true);
+    expect(fake.reported('OnTransitionComplete')).toEqual([
+      { open: false, revision: 4 },
+      { open: false, revision: 6 },
+    ]);
+  });
+
+  it('port: a popup that was unmounted on request ends an unseen close later', async () => {
+    const { fake, element, handle } = setup({ ...popover, open: true, mounted: true, openRevision: 1 });
+    await settle();
+    // `unmount()` ended the exit: no completion was reported.
+    update(handle, { ...popover, retainExit: true, mounted: true, openRevision: 1 });
+    render(element, false);
+    await settle();
+    update(handle, { ...popover, unmountRequests: 1, openRevision: 2 });
+    await settle();
+    expect(fake.reported('OnTransitionComplete')).toEqual([]);
+
+    update(handle, { ...popover, unmountRequests: 1, mounted: true, openRevision: 4 });
+    await settle();
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: false, revision: 4 }]);
+  });
+
+  it('port: a backdrop is hidden at once and reports nothing', async () => {
+    const { fake, element } = setup({ ...dialog, externalExit: true });
+    await settle();
+    element.removeAttribute('hidden');
+    await settle();
+
+    expect(element.hasAttribute('hidden')).toBe(true);
+    expect(fake.reports).toEqual([]);
+  });
+
+  it('port: a close the application keeps mounted is not ended', { tags: ['coverage'] }, async () => {
+    const { fake, element, handle } = setup(dialog);
+    await settle();
+    retainExit(element, true);
+    element.removeAttribute('hidden');
+    render(element, true);
+    render(element, false);
+    update(handle, { ...dialog, mounted: true, retainExit: true, openRevision: 4 });
+    await settle();
+
+    expect(element.hasAttribute('hidden')).toBe(false);
+    expect(fake.reported('OnTransitionComplete')).toEqual([]);
+  });
+
+  it('port: an update that crosses the exit report ends the close once', { tags: ['coverage'] }, async () => {
+    const { fake, element, handle } = setup({ ...popover, open: true, mounted: true, openRevision: 1 });
+    await settle();
+    render(element, false);
+    await settle();
+    update(handle, { ...popover, mounted: true, openRevision: 2 });
+    await settle();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: false, revision: 2 }]);
   });
 });
 

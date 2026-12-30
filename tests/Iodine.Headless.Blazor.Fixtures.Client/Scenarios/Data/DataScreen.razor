@@ -1,0 +1,231 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+
+@* Scenario B: a people directory with a filter, row menus, and a confirmation that deletes the row its menu belongs to. *@
+@{
+    // One read per render: the filter and the sort run over every person.
+    matches = [.. Matches];
+    page = Math.Clamp(page, 0, Pages - 1);
+}
+<h1>People</h1>
+
+<ReviewerPicker Api="api" @bind-Selected="reviewers" />
+<output aria-label="Reviewers chosen">@string.Join(", ", reviewers.Select(person => person.Name))</output>
+<output aria-label="Searches">@api.Searches sent, @api.Canceled canceled</output>
+
+<FieldRoot class="sc-field">
+    <FieldLabel>Filter</FieldLabel>
+    <Input id="people-filter" @bind-Value="filter" />
+</FieldRoot>
+
+<ComboboxRoot TValue="Person" Items="people" @bind-Value="jumpTo" ItemToStringLabel="@(static person => person.Name)">
+    <label for="jump">Go to person</label>
+    <ComboboxInput id="jump" />
+    <ComboboxPortal>
+        <ComboboxPositioner SideOffset="4">
+            <ComboboxPopup class="sc sc-popup">
+                <ComboboxEmpty>No one by that name.</ComboboxEmpty>
+                <ComboboxList class="sc-list">
+                    <ItemContent Context="item">
+                        <ComboboxItem @key="item.Value.Id" Value="item.Value" class="sc-item">@item.Value.Name</ComboboxItem>
+                    </ItemContent>
+                </ComboboxList>
+            </ComboboxPopup>
+        </ComboboxPositioner>
+    </ComboboxPortal>
+</ComboboxRoot>
+<output aria-label="Going to">@jumpTo?.Name</output>
+
+<div class="sc-row">
+    <SelectRoot TValue="string" Items="s_sorts" @bind-Value="sort">
+        <SelectLabel>Sort by</SelectLabel>
+        <SelectTrigger><SelectValue /></SelectTrigger>
+        <SelectPortal>
+            <SelectPositioner AlignItemWithTrigger="false">
+                <SelectPopup class="sc sc-popup">
+                    @foreach (LabeledValue<string> option in s_sorts)
+                    {
+                        <SelectItem @key="option.Value" Value="option.Value" class="sc-item"><SelectItemText>@option.Label</SelectItemText></SelectItem>
+                    }
+                </SelectPopup>
+            </SelectPositioner>
+        </SelectPortal>
+    </SelectRoot>
+    <Button @onclick="Sync">Sync</Button>
+    <output aria-label="Count">@matches.Count of @people.Count</output>
+</div>
+
+<div class="sc-rows">
+    <table class="sc-table" aria-label="People">
+        <thead><tr><th>Name</th><th>Team</th><th>Actions</th></tr></thead>
+        <tbody>
+            @if (Virtual)
+            {
+                <Virtualize Items="matches" ItemSize="41" OverscanCount="3" SpacerElement="tr" Context="person">
+                    <PersonRow @key="person.Id" Person="person" Menu="rowMenu" OnRename="Rename" OnDelete="AskToDelete" />
+                </Virtualize>
+            }
+            else
+            {
+                @foreach (Person person in matches.Skip(page * Rows).Take(Rows))
+                {
+                    <PersonRow @key="person.Id" Person="person" Menu="rowMenu" OnRename="Rename" OnDelete="AskToDelete" />
+                }
+            }
+        </tbody>
+    </table>
+</div>
+@if (!Virtual)
+{
+    <div class="sc-row" role="group" aria-label="Pages">
+        <Button Disabled="page == 0" FocusableWhenDisabled="true" @onclick="() => page--">Previous</Button>
+        <output aria-label="Page">@(page + 1) of @Pages</output>
+        <Button Disabled="page + 1 >= Pages" FocusableWhenDisabled="true" @onclick="() => page++">Next</Button>
+    </div>
+}
+
+<MenuRoot Handle="rowMenu">
+    <PayloadContent Context="person">
+        <MenuPortal>
+            <MenuPositioner SideOffset="4">
+                <MenuPopup class="sc sc-popup">
+                    @if (person is not null)
+                    {
+                        <MenuItem class="sc-item" @onclick="() => Rename(person)">Add a title</MenuItem>
+                        <MenuSubmenuRoot>
+                            <MenuSubmenuTrigger class="sc-item">Move to team</MenuSubmenuTrigger>
+                            <MenuPortal>
+                                <MenuPositioner>
+                                    <MenuPopup class="sc sc-popup">
+                                        @foreach (string team in PeopleApi.Teams)
+                                        {
+                                            <MenuSubmenuRoot @key="team">
+                                                <MenuSubmenuTrigger class="sc-item">@team</MenuSubmenuTrigger>
+                                                <MenuPortal>
+                                                    <MenuPositioner>
+                                                        <MenuPopup class="sc sc-popup">
+                                                            <MenuItem class="sc-item" @onclick="() => Move(person, team)">As member</MenuItem>
+                                                            <MenuItem class="sc-item" @onclick="@(() => Move(person, $"{team} (lead)"))">As lead</MenuItem>
+                                                        </MenuPopup>
+                                                    </MenuPositioner>
+                                                </MenuPortal>
+                                            </MenuSubmenuRoot>
+                                        }
+                                    </MenuPopup>
+                                </MenuPositioner>
+                            </MenuPortal>
+                        </MenuSubmenuRoot>
+                        <MenuItem class="sc-item" @onclick="() => AskToDelete(person)">Delete…</MenuItem>
+                    }
+                </MenuPopup>
+            </MenuPositioner>
+        </MenuPortal>
+    </PayloadContent>
+</MenuRoot>
+
+<AlertDialogRoot TPayload="NoPayload" @bind-Open="confirming">
+    <AlertDialogPortal>
+        <AlertDialogBackdrop class="sc-backdrop" />
+        <AlertDialogPopup class="sc sc-dialog" FinalFocusResolver="@(_ => people.Contains(doomed!) ? true : "people-filter")">
+            <AlertDialogTitle>Delete @doomed?.Name?</AlertDialogTitle>
+            <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
+            <AlertDialogClose>Keep</AlertDialogClose>
+            <AlertDialogClose @onclick="Delete">Delete</AlertDialogClose>
+        </AlertDialogPopup>
+    </AlertDialogPortal>
+</AlertDialogRoot>
+
+@code {
+    private static readonly LabeledValue<string>[] s_sorts = [new("id", "Newest"), new("name", "Name"), new("team", "Team")];
+
+    private readonly MenuHandle<Person> rowMenu = new();
+    private PeopleApi api = null!;
+    private List<Person> people = PeopleApi.All();
+    private IReadOnlyList<Person> reviewers = [];
+    private Person? jumpTo;
+    private string? filter;
+    private string sort = "id";
+    private Person? doomed;
+    private bool confirming;
+    private int lastId = 1000;
+    private List<Person> matches = [];
+    private int page;
+
+    /// <summary>Gets or sets how long the API takes to answer, in milliseconds.</summary>
+    [Parameter]
+    public int Latency { get; set; }
+
+    /// <summary>Gets or sets how many matches a page of the table shows.</summary>
+    [Parameter]
+    public int Rows { get; set; } = 30;
+
+    /// <summary>Gets or sets a value indicating whether the table renders only the rows in view, instead of pages.</summary>
+    [Parameter]
+    public bool Virtual { get; set; }
+
+    [CascadingParameter]
+    private ToastManager<NoPayload> Toasts { get; set; } = null!;
+
+    private int Pages => Math.Max(1, (matches.Count + Rows - 1) / Rows);
+
+    private IEnumerable<Person> Matches
+    {
+        get
+        {
+            IEnumerable<Person> matches = string.IsNullOrWhiteSpace(filter)
+                ? people
+                : people.Where(person => person.Name.Contains(filter, StringComparison.OrdinalIgnoreCase));
+            return sort switch
+            {
+                "name" => matches.OrderBy(person => person.Name, StringComparer.Ordinal),
+                "team" => matches.OrderBy(person => person.Team, StringComparer.Ordinal),
+                _ => matches,
+            };
+        }
+    }
+
+    /// <inheritdoc />
+    protected override void OnInitialized() => api = new PeopleApi(Latency);
+
+    private void Rename(Person person) => Replace(person with { Name = $"Dr. {person.Name}" });
+
+    private void Move(Person person, string team) => Replace(person with { Team = team });
+
+    private void Replace(Person person) => people = [.. people.Select(other => other.Id == person.Id ? person : other)];
+
+    private void AskToDelete(Person person)
+    {
+        doomed = person;
+        confirming = true;
+    }
+
+    private void Delete()
+    {
+        int index = people.FindIndex(person => person.Id == doomed?.Id);
+        if (index < 0)
+        {
+            return;
+        }
+
+        Person gone = people[index];
+        people = [.. people.Where(person => person.Id != gone.Id)];
+        string id = string.Empty;
+        id = Toasts.Add(new ToastObject
+        {
+            Title = $"{gone.Name} deleted",
+            ActionContent = static builder => builder.AddContent(0, "Undo"),
+            ActionAttributes = new Dictionary<string, object>
+            {
+                ["onclick"] = EventCallback.Factory.Create<MouseEventArgs>(this, () =>
+                {
+                    Toasts.Close(id);
+                    people = [.. people.Take(index), gone, .. people.Skip(index)];
+                }),
+            },
+        });
+    }
+
+    // What a colleague did meanwhile: the first person left, the second was renamed, a new one joined at the top.
+    private void Sync() =>
+        people = [new Person(++lastId, "Newcomer", "Networks"), people[1] with { Name = $"{people[1].Name} (renamed)" }, .. people.Skip(2)];
+}

@@ -1,0 +1,50 @@
+@* Base UI's form, with external errors and a validator of the consumer's own. *@
+<Form Errors="errors" ValidationMode="ValidationMode.OnBlur" NoValidate="true" OnFormSubmit="HandleSubmitAsync" @ref="form">
+    <FieldRoot Name="url"><FieldControl /><FieldError /></FieldRoot>
+    <UrlValidator />
+    <FormErrorSummary class="summary" />
+</Form>
+<Form OnSubmit="@(args => args.PreventNativeSubmit())" action="/save" method="post" />
+
+@* Inside Blazor's EditForm: the bound member identifies the field. *@
+<EditForm Model="model" OnValidSubmit="@(() => submitted = true)" FormName="order">
+    <DataAnnotationsValidator />
+    <FieldRoot>
+        <FieldLabel>Name</FieldLabel>
+        <Input @bind-Value="model.Name" />
+        <FieldError />
+        <ValidationMessage For="@(() => model.Name)" />
+    </FieldRoot>
+    <FieldRoot><SwitchRoot @bind-Checked="model.Express"><SwitchThumb /></SwitchRoot></FieldRoot>
+    <FieldRoot><NumberFieldRoot @bind-Value="model.Amount"><NumberFieldInput /></NumberFieldRoot></FieldRoot>
+</EditForm>
+
+@code {
+    private readonly Order model = new();
+    private readonly FormErrors errors = new() { ["url"] = "Already taken" };
+    private Form? form;
+    private bool submitted;
+
+    private async Task HandleSubmitAsync(FormSubmitEventArgs args)
+    {
+        await Task.Yield();
+        submitted = args.Values["url"] is string && args.Details.Reason == EventReason.None && !args.NativeSubmitPrevented;
+    }
+
+    private async Task ValidateAsync()
+    {
+        await form!.ValidateAsync();
+        await form.ValidateAsync("url");
+        form.ClearErrors("url");
+    }
+
+    private sealed class Order
+    {
+        [System.ComponentModel.DataAnnotations.Required]
+        public string? Name { get; set; }
+
+        public bool Express { get; set; }
+
+        public double? Amount { get; set; }
+    }
+}

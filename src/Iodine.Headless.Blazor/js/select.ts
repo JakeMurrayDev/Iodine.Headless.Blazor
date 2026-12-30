@@ -13,11 +13,13 @@
 // Transcribed from Base UI v1.9.0: select/popup/SelectPopup.tsx:85-176, 195-419, 535-592; select/item/SelectItem.tsx:
 // 153-236; select/scroll-arrow/SelectScrollArrow.tsx:86-235; select/trigger/SelectTrigger.tsx:104-207; select/root/
 // SelectRoot.tsx:342-350. It composes `dom` (the aligned band, the scroll offsets, the pseudo-element bounds), `positioning`
-// (setAligned, readPlacement), `interactions` (isVirtualClick), `button` (isElementDisabled), `composite`
-// (clearListHighlight, the scroll arrows' clear of the popup list's highlight) and `platform`.
+// (setAligned, readPlacement), `interactions` (isVirtualClick, isOpenAt), `held-press` (the press behind a choice, issue 547), `button`
+// (isElementDisabled), `composite` (clearListHighlight, the scroll arrows' clear of the popup list's highlight; listHoldsChoice)
+// and `platform`.
 import { isElementDisabled } from './button';
-import { clearListHighlight } from './composite';
+import { clearListHighlight, endListPlacement, hearListMatch, listHoldsBehindChoice, listHoldsChoice, listHoldsKeys, listShownHighlight, setListPlacement, type ListPlacement } from './composite';
 import {
+  activeElement,
   contains,
   getCssDimensions,
   getMaxScrollOffset,
@@ -27,27 +29,33 @@ import {
   normalizeScrollOffset,
   ownerDocument,
   ownerWindow,
+  PART_OPEN_SELECTOR,
   SCROLL_EDGE_TOLERANCE_PX,
   styleWriter,
   type StyleLayer,
 } from './dom';
 import { decide } from './decide';
 import { eventInfo } from './event-info';
-import { isVirtualClick } from './interactions';
+import { addPressOwner, dropPressHolds, isBehindBackdropOf, PRESSED_CONTROLS, type PressOwner } from './held-press';
+import { holdSubmits } from './held-submit';
+import { closeBehindKeysAt, holdKeysBehindChoice, isMadeAgain, isOpenAt, isVirtualClick, onFocusLeftBehindClose, sessionAt, type ChoiceHold } from './interactions';
 import { platform } from './platform';
 import { setAligned } from './positioning';
+import { observeOpenInput } from './transitions';
 import {
   createTwinChannel,
   disposeOnLost,
   parseOptions,
   resolveElement,
   resolveReference,
+  type Delivery,
   type DotNetTwin,
   type TwinCaptures,
   type TwinChannel,
   type TwinHandle,
   type TwinOptions,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -98,6 +106,8 @@ const TRANSFORM_STYLE_RESETS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 const OPTION_SELECTOR = '[role="option"]';
+// The trigger's state attribute while no value is selected (SelectTrigger's `data-placeholder`, SEL-DOM-04).
+const PLACEHOLDER_ATTRIBUTE = 'data-placeholder';
 
 /** The options of a `select` handle; mirrors `SelectOptions` in C#. */
 export interface SelectOptions extends TwinOptions {
@@ -117,9 +127,15 @@ export interface SelectOptions extends TwinOptions {
   trigger?: number | null;
   popup?: number | null;
   list?: number | null;
+  /** The trigger's names the hidden input, where the root names a form. */
   value?: number | null;
   positioner?: number | null;
   direction?: 'up' | 'down' | null;
+  /**
+   * Issue 547: the number of the last item activation C# ran, sent in an update that follows the renders it made. The trigger's is the number
+   * of the last `OnValueAwait` it answered, behind the value the hidden input takes.
+   */
+  activationAck?: number;
 }
 
 interface Scale {
@@ -145,6 +161,9 @@ const positioners = new Set<PositionerState>();
 const listHandle = Symbol('iodine.select.list');
 const arrowHandle = Symbol('iodine.select.arrow');
 const triggerHandle = Symbol('iodine.select.trigger');
+const valueChosen = Symbol('iodine.select.value-chosen');
+// The pointer type of the last press on a trigger while its popup was closed, `''` for a key: how the next open is made.
+const lastPress = new WeakMap<Element, string>();
 
 interface SelectElement extends HTMLElement {
   [positionerHandle]?: PositionerState;
@@ -152,10 +171,12 @@ interface SelectElement extends HTMLElement {
   [listHandle]?: TwinHandle;
   [arrowHandle]?: TwinHandle;
   [triggerHandle]?: TwinHandle;
+  /** The trigger's: an item chooses a value that C# has yet to make, so the form's submission waits. */
+  [valueChosen]?: () => void;
 }
 
 /** The Positioner handle's state, which the arrows and the trigger of the same select read. */
-interface PositionerState {
+interface PositionerState extends PressOwner {
   readonly element: HTMLElement;
   readonly handle: TwinHandle;
   trigger(): HTMLElement | null;
@@ -319,10 +340,37 @@ function writeLayer(layer: StyleLayer, declarations: ReadonlyArray<readonly [str
 
 function attachPositioner(element: SelectElement, initial: SelectOptions, twinReference: DotNetTwin, initialReferences: TwinReferences, initialCaptures: TwinCaptures): TwinHandle {
   const twin: TwinChannel = createTwinChannel(twinReference);
-  let options = initial;
   let references = initialReferences;
   let captures = initialCaptures;
   let disposed = false;
+
+  // SEL-POS-07's port note of 2026-12-17: the popup stays mounted after its first open, and on Server C#'s options of the
+  // next open arrive a round trip after the render that shows it. The open, the mount and the exit's start are read from
+  // that render, as the `positioning` module reads them, so the popup is placed before it is painted.
+  let received = initial;
+  // Whether a render has shown the popup open: C#'s options alone tell the state before the first.
+  let everShown = false;
+  const asShown = (): SelectOptions => {
+    const open = element.matches(PART_OPEN_SELECTOR);
+    everShown ||= open;
+    if (!everShown) {
+      return received;
+    }
+    // Until C# says how this open was made, its trigger's last press does.
+    const trigger = open && !received.open ? resolveReference<Element>(references, received.trigger, captures) : null;
+    const press = trigger ? lastPress.get(trigger) : undefined;
+    return {
+      ...received,
+      open,
+      mounted: !element.hidden,
+      ending: Boolean(received.ending) && !open,
+      touchOpened: press === undefined ? Boolean(received.touchOpened) : press === 'touch',
+    };
+  };
+  let options = asShown();
+  // The texts of a placement made before C#'s options of its open: other texts in those place the popup again.
+  const textsOf = (from: SelectOptions) => JSON.stringify([from.selectedTextId ?? null, from.firstTextId ?? null, Boolean(from.hasSelectedValue)]);
+  let textsAhead: string | null = null;
 
   const resolve = (index: number | null | undefined): HTMLElement | null => {
     const found = resolveReference<Element>(references, index, captures);
@@ -361,6 +409,15 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   let wasOpen = false;
   const pointerTypes = new WeakMap<Element, string>();
   const pressedItems = new WeakSet<Element>();
+  // Issue 547: the number of the activation a key made here (an Enter's click on an item) that a press waits behind, until
+  // C# has acknowledged it (`activationAck`) and the page shows the close it made; 0 when there is none. The review of the
+  // fix (2026-12-21, F2): one the connection lost is no longer waited for (`stopLostWatch`). Its report's delivery tells
+  // whether C#'s answer to it came.
+  let choice = 0;
+  let choiceDelivery: Delivery = { received: true };
+  let stopLostWatch = (): void => {};
+  // The keys behind a choice wait for the close it makes (ADR 04 Amendments 2026-12-24, "the keys behind a choice").
+  let choiceKeys: ChoiceHold | null = null;
 
   const popupElement = (): HTMLElement | null => resolve(options.popup);
   const listElement = (): HTMLElement | null => resolve(options.list);
@@ -371,6 +428,16 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   };
 
   const candidate = (): boolean => Boolean(options.mounted && options.alignItemWithTrigger && !options.touchOpened && !fellBack);
+
+  // SEL-POS-10 (ADR 04 Amendments 2026-12-24, "a Select's first highlight comes with its placement"): the page highlights the first item
+  // itself, and the list's keys wait for the placement that decides it. The open's render can have come since the last sync.
+  const placement: ListPlacement = {
+    awaited: () => {
+      const now = asShown();
+      return Boolean(now.open && now.alignItemWithTrigger && now.highlightItemOnHover && !now.touchOpened) && !fellBack && !(options.open && initialPlaced);
+    },
+    highlightsFirst: false,
+  };
 
   // SEL-STA-29: the arrows' visibility, reported once per change and written on the attached arrows. While unmounted the
   // flags stay reset (the unmount clears them, `clearArrows`), as Base UI's store keeps them until the next placement.
@@ -439,6 +506,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     reachedMaxHeight = false;
     placementKey = null;
     placedItems = [];
+    placement.highlightsFirst = false;
   };
 
   // SEL-POS-07's port note of 2026-12-12: C# resolves the texts the placement measures against the order report it last
@@ -454,6 +522,22 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     }
     const first = options.firstItemId;
     return !first || !rendered.some((item) => item.id === first);
+  };
+
+  // Issue 548 (SEL-POS-07's port note of 2026-12-20): the texts C# sent before the render that shows the popup are of the
+  // selection it had then. A value changed in that same render shows another selected option, or another emptiness on the
+  // trigger, and the old texts would place the popup over the old item's text until C#'s options of the open come.
+  const awaitingTexts = (): boolean => {
+    if (received.open || expiredSession === openSession) {
+      return false;
+    }
+    const selected = items().find((item) => item.getAttribute('aria-selected') === 'true') ?? null;
+    const text = received.selectedTextId ? ownerDocument(element).getElementById(received.selectedTextId) : null;
+    if (text?.isConnected) {
+      return text.closest(OPTION_SELECTOR) !== selected;
+    }
+    const trigger = resolve(options.trigger);
+    return trigger !== null && Boolean(received.hasSelectedValue) === trigger.hasAttribute(PLACEHOLDER_ATTRIBUTE);
   };
 
   // Keeps the Positioner hidden, as the positioning module does until its pass lands (`opacity: 0`, and `pointer-events:
@@ -504,7 +588,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
 
     // SEL-POS-07's port note of 2026-12-12: only an open's first placement waits; a later one moves a popup already shown.
     if (!initialPlaced) {
-      if (awaitingItems()) {
+      if (awaitingItems() || awaitingTexts()) {
         holdPlacement();
         return;
       }
@@ -527,6 +611,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       popupLayer?.remove('height');
     }
     placementKey = key;
+    textsAhead = received.open ? null : textsOf(options);
     initialPlaced = true;
     placedItems = items();
     popupLayer?.remove('--transform-origin');
@@ -597,6 +682,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       if (fallback || isPinchZoomed) {
         fellBack = true;
         stopAligned();
+        endListPlacement(popup);
         twin.report('OnAlignedChange', { aligned: false });
         return;
       }
@@ -629,8 +715,9 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
 
       updateArrowVisibility();
 
-      // SEL-POS-10: C# asks list navigation for the first item when nothing is selected or highlighted.
-      twin.report('OnPlaced', {});
+      // SEL-POS-10: the list highlights its first item when nothing is selected or highlighted.
+      placement.highlightsFirst = options.highlightItemOnHover === true;
+      endListPlacement(popup);
     } finally {
       restoreTransformStyles();
     }
@@ -647,6 +734,11 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
 
   const stopAligned = () => {
     if (!alignedSent) {
+      // The `positioning` handle may keep the Positioner hidden for the placement C# expected when it rendered it. Options of
+      // a closed popup tell nothing of it: they can come after the render that opened it.
+      if (options.mounted) {
+        setAligned(element, false);
+      }
       writeLayout(false);
       return;
     }
@@ -775,6 +867,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       return;
     }
     wasOpen = open;
+    textsAhead = null;
     if (gateTimer !== null) {
       clearTimeout(gateTimer);
       gateTimer = null;
@@ -802,7 +895,9 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   // SEL-PTR-08, SEL-PTR-11, SEL-PTR-12: `activate` on WebAssembly runs the item's consumer onclick and the commit inside
   // the click; on Server the activation is reported. A click the item ignores (`ignored`) runs the consumer's onclick
   // alone, as Base UI's mergeProps runs it ahead of the item's own handler (SelectItem.tsx:170-193; the Select audit's F8).
-  const activate = (item: HTMLElement, event: MouseEvent, ignored: boolean) => {
+  // Issue 547: on Server each reported activation is numbered, and one a key made holds the presses on this Select behind it. So does one
+  // the mouse made (2026-12-24), but not in a list of several values, which stays open for the next press.
+  const activate = (item: HTMLElement, event: MouseEvent, ignored: boolean, byKey: boolean) => {
     const activation = ignored ? { itemId: item.id, ignored: true } : { itemId: item.id };
     if (twin.synchronous) {
       twinReference.invokeMethod<void>('OnActivating', JSON.stringify(activation));
@@ -810,7 +905,80 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       return;
     }
     decide(twin, ACTIVATE_POINT, event, 'run');
-    twin.report('OnActivate', { ...activation, event: eventInfo(event) });
+    activations += 1;
+    const number = activations;
+    const delivery = twin.report('OnActivate', { ...activation, number, event: eventInfo(event) });
+    if (!ignored) {
+      (resolve(options.trigger) as SelectElement | null)?.[valueChosen]?.();
+    }
+    const closes = !ignored && item.closest('[aria-multiselectable="true"]') === null;
+    if (byKey || closes) {
+      choice = number;
+      choiceDelivery = delivery;
+      stopLostWatch();
+      // An activation the connection took is acknowledged never: the press waiting behind it goes with it, and the next one
+      // goes on at once.
+      stopLostWatch = twin.whenLost(delivery, () => {
+        if (choice === number) {
+          choice = 0;
+          dropPressHolds(element, resolve(options.trigger));
+          choiceKeys?.drop();
+        }
+      });
+      const session = sessionAt(resolve(options.trigger) ?? element);
+      choiceKeys = closes && session !== null ? holdKeysBehindChoice(session, ownChoicePending) : null;
+    }
+  };
+
+  // Whether the choice made here is still under way, and forgets it once it is over: C# has acknowledged it, and the
+  // page and the popup's session show the close it made, or C# kept the list open. The review of the fix (2026-12-21, F4):
+  // only such a choice holds a press, not the render of every open, which shows the list open a round trip before its update
+  // says so. The complete run of 2026-12-23: an update an earlier render sends late acknowledges the choice too, ahead of the
+  // batch that shows the close or of the update that tells the session, which the trigger reads: a press made again in between
+  // asked for a close, and the letters behind it chose on the closed trigger.
+  const ownChoicePending = (): boolean => {
+    if (choice === 0) {
+      return false;
+    }
+    if ((options.activationAck ?? 0) < choice) {
+      return true;
+    }
+    if (!choiceDelivery.received) {
+      judgeAnswer();
+      return true;
+    }
+    if (!received.open) {
+      const trigger = resolve(options.trigger);
+      if (element.matches(PART_OPEN_SELECTOR) || (trigger !== null && isOpenAt(trigger))) {
+        return true;
+      }
+    }
+    forgetChoice();
+    return false;
+  };
+
+  // A flake of 2026-12-21: C# answers the activation's report before it acknowledges it. An acknowledgement without that
+  // answer comes after a reconnect that gave back neither the answer nor the updates the connection lost, seconds after the
+  // press: the press and the keys behind it are dropped, as at the bound. The answer and the acknowledgement can come in one
+  // packet, whose messages the page handles in one task, and the module knows of the answer in a microtask after them; so
+  // whether it came is judged a task later (the complete run of 2026-12-23).
+  let answerJudge: ReturnType<typeof setTimeout> | null = null;
+  const judgeAnswer = (): void => {
+    const judged = choiceDelivery;
+    answerJudge ??= setTimeout(() => {
+      answerJudge = null;
+      if (choice !== 0 && choiceDelivery === judged && !judged.received) {
+        forgetChoice();
+        dropPressHolds(element, resolve(options.trigger));
+        choiceKeys?.drop();
+      }
+    }, 0);
+  };
+
+  const forgetChoice = (): void => {
+    choice = 0;
+    stopLostWatch();
+    stopLostWatch = () => {};
   };
 
   const onPointerOver = (event: PointerEvent) => {
@@ -881,12 +1049,14 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     const clickPointerType = (event as PointerEvent).pointerType;
     const isVirtualMouseClick = isMouseClick && isVirtualClick(event) && (clickPointerType !== undefined || wasHighlighted);
     const isInvalidMouseClick = isMouseClick && !isVirtualMouseClick && !pressedItems.has(item);
+    // A click no press on the item made: the list's Enter, or an assistive technology's.
+    const byKey = isVirtualClick(event) && !pressedItems.has(item);
     pressedItems.delete(item);
     // A disabled item's click is prevented with its handlers (UBT-PTR-01, SEL-PTR-10): its consumer's onclick never runs.
     if (isElementDisabled(item)) {
       return;
     }
-    activate(item, event, isInvalidMouseClick);
+    activate(item, event, isInvalidMouseClick, byKey);
   };
 
   element.addEventListener('pointerover', onPointerOver);
@@ -935,7 +1105,28 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     }
     syncScrollListener();
     syncResize();
+    // An open that takes no placement of its own any more, such as one during the exit.
+    if (options.open && !placement.awaited()) {
+      endListPlacement(popupElement());
+    }
   };
+
+  // A popup whose exit ended just before the reopen is still `hidden`: its `transitions` handle shows it in an observer of its
+  // own, which can run after this one. The placement measures it, so it waits for the observers of the same render.
+  const stopObserving = observeOpenInput(element, PART_OPEN_SELECTOR, () => {
+    // Issue 547: the close a choice made shows; the next open is not that choice's.
+    ownChoicePending();
+    queueMicrotask(() => {
+      const next = asShown();
+      if (!disposed && (next.open !== options.open || next.mounted !== options.mounted)) {
+        options = next;
+        state.options = next;
+        sync();
+      }
+    });
+  });
+
+  setListPlacement(element, placement);
 
   let previousItemsRevision = options.itemsRevision ?? 0;
   const handle: TwinHandle = {
@@ -943,10 +1134,17 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       if (disposed) {
         return;
       }
-      options = parseOptions<SelectOptions>(nextJson);
+      received = parseOptions<SelectOptions>(nextJson);
       references = nextReferences;
       captures = nextCaptures;
+      options = asShown();
       state.options = options;
+      if (received.open && textsAhead !== null) {
+        if (textsOf(received) !== textsAhead) {
+          placementKey = null;
+        }
+        textsAhead = null;
+      }
       // SEL-POS-13: the item map changed while open and aligned: cleared heights before the next placement.
       const itemsRevision = options.itemsRevision ?? 0;
       if (itemsRevision !== previousItemsRevision) {
@@ -967,6 +1165,8 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
         }
       }
       sync();
+      // Issue 547: the acknowledgement of a choice a press waits behind, which the hold sees at its next frame.
+      ownChoicePending();
     },
     dispose() {
       if (disposed) {
@@ -980,6 +1180,8 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
         cancelAnimationFrame(arrowFrame);
       }
       clearHoldTimer();
+      stopObserving();
+      setListPlacement(element, null);
       element.removeEventListener('pointerover', onPointerOver);
       element.removeEventListener('pointerdown', onPointerDown);
       element.removeEventListener('pointermove', onPointerMove);
@@ -996,6 +1198,12 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       listLayer?.clear();
       positioners.delete(state);
       delete element[positionerHandle];
+      // A press that waits behind this Select's choice is dropped with it. The keys go on: the popup they waited for has left.
+      forgetChoice();
+      if (answerJudge !== null) {
+        clearTimeout(answerJudge);
+      }
+      removePressOwner();
     },
   };
 
@@ -1011,9 +1219,43 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     items,
     updateArrowVisibility,
     scheduleArrowVisibility,
+    choicePending() {
+      // WebAssembly runs the choice inside the key's dispatch.
+      if (twin.synchronous) {
+        return false;
+      }
+      if (ownChoicePending()) {
+        return true;
+      }
+      const trigger = resolve(options.trigger);
+      return trigger !== null && listHoldsChoice(trigger);
+    },
+    keysBehind() {
+      const trigger = resolve(options.trigger);
+      return trigger !== null && listHoldsBehindChoice(trigger);
+    },
+    answered: () => choice === 0 || (options.activationAck ?? 0) >= choice,
+    opening() {
+      const trigger = resolve(options.trigger);
+      return trigger !== null && listShownHighlight(trigger) === 'opening';
+    },
+    owns(target) {
+      if (contains(element, target) || contains(resolve(options.trigger), target)) {
+        return true;
+      }
+      // The internal backdrop is the Positioner's previous sibling (SEL-STR-07; `popup`'s cut-out finds it so too).
+      return target === element.previousElementSibling && target.getAttribute('role') === 'presentation';
+    },
+    awaits(target) {
+      const trigger = resolve(options.trigger);
+      return trigger !== null && listHoldsChoice(trigger) && target.closest(PRESSED_CONTROLS) !== null;
+    },
+    pressed: () => (resolve(options.trigger) as SelectElement | null)?.[valueChosen]?.(),
+    whenAnswering: (callback) => twin.whenAnswering(callback),
   };
   element[positionerHandle] = state;
   positioners.add(state);
+  const removePressOwner = addPressOwner(state);
   const waiting = element[waitingArrows];
   if (waiting) {
     delete element[waitingArrows];
@@ -1026,6 +1268,9 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   sync();
   return disposeOnLost(twin, handle);
 }
+
+/** The number of the last activation the module reported, across its handles: C# acknowledges each by its number. */
+let activations = 0;
 
 // ---------------------------------------------------------------------------------------------------------------
 // The List's handle (SEL-DOM-32): the consumer's style under the aligned layout the Positioner's handle writes.
@@ -1196,15 +1441,20 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
     if (isMouseWithinBounds(event, element)) {
       return;
     }
-    twin.report('OnCancelOpen', eventInfo(event));
+    const canceled = eventInfo(event);
+    closeBehindKeysAt(element, () => twin.report('OnCancelOpen', canceled));
   };
 
   // A press on the closed trigger: after a 0 ms macrotask (a Firefox mouseup during the mousedown), the next mouseup.
-  const onMouseDown = () => {
+  const onMouseDown = (event: MouseEvent) => {
     if (options.open) {
       return;
     }
     stop();
+    // The release of a press made again comes in the same task, ahead of the timer.
+    if (isMadeAgain(event)) {
+      return;
+    }
     const doc = ownerDocument(element);
     timer = setTimeout(() => {
       timer = null;
@@ -1221,8 +1471,81 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
     twin.report('OnTriggerBlur', { intoPopup: contains(positionerElement(), related) });
   };
 
+  // SEL-POS-03: the presses C# reads an open's method from (PSH-ALG-19), for the Positioner's handle. A press that closes
+  // the popup is none.
+  const onPress = (event: PointerEvent | KeyboardEvent) => {
+    const type = 'key' in event ? (event.key === 'Enter' || event.key === ' ' ? 'keyboard' : null) : event.pointerType || (platform.os.ios ? 'touch' : '');
+    if (type !== null && element.getAttribute('aria-expanded') !== 'true') {
+      lastPress.set(element, type);
+    }
+  };
+
+  // Issue 547: a press on the trigger waits behind a choice its list holds, before the Positioner has attached as after.
+  const pressOwner: PressOwner = {
+    element,
+    choicePending() {
+      for (const positioner of positioners) {
+        if (positioner.trigger() === element && positioner.choicePending()) {
+          return true;
+        }
+      }
+      return listHoldsChoice(element) && !twin.synchronous;
+    },
+    // The review of the fix (2026-12-21, F3): on the list's first open the backdrop and the Positioner show before the
+    // Positioner's handle attaches, so the trigger owns them too: the backdrop cut out for it, and the Positioner after it.
+    // The trigger leaves with the whole Select.
+    keysBehind: () => listHoldsBehindChoice(element),
+    answered: () => false,
+    opening: () => listShownHighlight(element) === 'opening',
+    owns: (target) => contains(element, target) || isBehindBackdropOf(element, target),
+    // ADR 04 Amendments 2026-12-25, "the application's button behind a choice the list still holds": the button can set the value the choice sets.
+    awaits: (target) => listHoldsChoice(element) && target.closest(PRESSED_CONTROLS) !== null,
+    // What the button did is C#'s to say, and a form's submission behind it waits for that.
+    pressed: () => element[valueChosen]?.(),
+    whenAnswering: (callback) => twin.whenAnswering(callback),
+  };
+  const removePressOwner = addPressOwner(pressOwner);
+
+  // SEL-FRM-01 (ADR 04 Amendments 2026-12-24, "a submission waits for the value a Select posts"): in Base UI the hidden input has the
+  // value once the choice is made. On Server C# makes it a round trip later, so the page asks behind each choice, and the form's
+  // submission waits for the answer, which follows the hidden input's value. It waits for the keys the list holds too.
+  let asked = 0;
+  let forgotten = 0;
+  let stopBound = (): void => {};
+  const answered = () => asked <= Math.max(options.activationAck ?? 0, forgotten);
+  const submits = twin.synchronous
+    ? null
+    : holdSubmits(element, {
+        form: () => resolveReference<HTMLInputElement>(references, options.value, captures)?.form ?? element.closest('form'),
+        behind: () => !answered() || listHoldsKeys(element),
+      });
+  if (submits !== null) {
+    const awaitValue = () => {
+      activations += 1;
+      const number = (asked = activations);
+      twin.report('OnValueAwait', { number });
+      stopBound();
+      // The connection can have taken the choice or its answer.
+      stopBound = twin.whenAnswering(() => {
+        forgotten = number;
+        submits.settle();
+      });
+    };
+    element[valueChosen] = awaitValue;
+    hearListMatch(element, awaitValue);
+  }
+
+  element.addEventListener('pointerdown', onPress);
+  element.addEventListener('keydown', onPress);
   element.addEventListener('mousedown', onMouseDown);
   element.addEventListener('blur', onBlur);
+  // SEL-FRM-03: the field hears of a focus that went from the popup to the page behind a close, unless it came back since.
+  const stopHearingFocusLeft = onFocusLeftBehindClose(element, () => {
+    const focused = activeElement(ownerDocument(element));
+    if (!contains(element, focused) && !contains(positionerElement(), focused)) {
+      twin.report('OnTriggerBlur', { intoPopup: false });
+    }
+  });
 
   let wasOpen = Boolean(options.open);
   const handle: TwinHandle = {
@@ -1236,6 +1559,10 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
         stop();
       }
       wasOpen = open;
+      if (answered()) {
+        stopBound();
+      }
+      submits?.settle();
     },
     dispose() {
       if (disposed) {
@@ -1243,8 +1570,18 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
       }
       disposed = true;
       stop();
+      element.removeEventListener('pointerdown', onPress);
+      element.removeEventListener('keydown', onPress);
       element.removeEventListener('mousedown', onMouseDown);
       element.removeEventListener('blur', onBlur);
+      stopHearingFocusLeft();
+      removePressOwner();
+      stopBound();
+      if (submits !== null) {
+        delete element[valueChosen];
+        hearListMatch(element, null);
+        submits.dispose();
+      }
       delete element[triggerHandle];
     },
   };
@@ -1265,7 +1602,7 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
  * @param captures The capture ids of the references.
  * @returns The handle; the live handle when the element is already attached in the same part.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1285,3 +1622,6 @@ export function attach(
       return element[positionerHandle]?.handle ?? attachPositioner(element, options, twinReference, references, captures);
   }
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

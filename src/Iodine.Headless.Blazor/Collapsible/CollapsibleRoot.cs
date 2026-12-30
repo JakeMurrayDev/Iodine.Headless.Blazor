@@ -47,7 +47,7 @@ public static class CollapsibleRootDataAttributes
 /// Represents the root of a collapsible, Base UI's <c>Collapsible.Root</c>, rendered as a <c>div</c>: it owns the open
 /// state that its <see cref="CollapsibleTrigger"/> toggles and its <see cref="CollapsiblePanel"/> shows.
 /// </summary>
-public sealed partial class CollapsibleRoot : PartBase<CollapsibleRootState>
+public sealed partial class CollapsibleRoot : PartBase<CollapsibleRootState>, IControlledValueOwner
 {
     private const string DefaultTag = "div";
     private const string OpenAttributeSelector = TransitionsOpenMarker.DataOpenSelector;
@@ -60,6 +60,8 @@ public sealed partial class CollapsibleRoot : PartBase<CollapsibleRootState>
     private readonly RenderFragment renderPart;
     private readonly TaskCompletionSource attachedSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private CollapsibleRootContext? context;
+    private RenderTurn? turn;
+    private bool disposed;
     private StoreSelection<CollapsibleRootStoreState, bool>? open;
     private StoreSelection<CollapsibleRootStoreState, bool>? disabled;
     private StoreSelection<CollapsibleRootStoreState, TransitionStatus?>? status;
@@ -182,6 +184,8 @@ public sealed partial class CollapsibleRoot : PartBase<CollapsibleRootState>
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
+        turn?.Rendered();
+
         // Base UI's provider wraps the root's element; the cascade is fixed and parts subscribe (ADR 16 rule 9).
         builder.OpenComponent<CascadingValue<CollapsibleRootContext>>(0);
         builder.AddComponentParameter(1, nameof(CascadingValue<CollapsibleRootContext>.Value), context);
@@ -241,12 +245,17 @@ public sealed partial class CollapsibleRoot : PartBase<CollapsibleRootState>
     /// <inheritdoc />
     protected override void Dispose(bool disposing)
     {
-        if (disposing && twin is not null)
+        if (disposing)
         {
-            twin.StatusChanged -= MirrorStatus;
-            _ = twin.DisposeAsync().AsTask();
-            twin = null;
-            handle = null;
+            disposed = true;
+            turn?.Rendered();
+            if (twin is not null)
+            {
+                twin.StatusChanged -= MirrorStatus;
+                _ = twin.DisposeAsync().AsTask();
+                twin = null;
+                handle = null;
+            }
         }
 
         base.Dispose(disposing);
@@ -270,6 +279,9 @@ public sealed partial class CollapsibleRoot : PartBase<CollapsibleRootState>
             attributes.Set("id", lateId);
         }
     }
+
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => disposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
 
     private TransitionsTwin CreateTwin()
     {

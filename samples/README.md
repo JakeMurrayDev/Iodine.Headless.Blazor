@@ -10,17 +10,9 @@ You need the .NET 11 SDK and Node, as for the rest of the repository (see the ro
 dotnet run --project samples/Iodine.Headless.Blazor.Demo
 ```
 
-Open <http://localhost:5290>. The home page lists every family with both links.
+Open <http://localhost:5290>. The home page lists every family with both links. The address of a page is the render mode and the family, for example <http://localhost:5290/server/accordion> for Blazor Server and <http://localhost:5290/wasm/accordion> for Blazor WebAssembly.
 
-| Family | Blazor Server | Blazor WebAssembly |
-|---|---|---|
-| Separator | <http://localhost:5290/server/separator> | <http://localhost:5290/wasm/separator> |
-| Meter | <http://localhost:5290/server/meter> | <http://localhost:5290/wasm/meter> |
-| Progress | <http://localhost:5290/server/progress> | <http://localhost:5290/wasm/progress> |
-| Button | <http://localhost:5290/server/button> | <http://localhost:5290/wasm/button> |
-| Avatar | <http://localhost:5290/server/avatar> | <http://localhost:5290/wasm/avatar> |
-| Collapsible | <http://localhost:5290/server/collapsible> | <http://localhost:5290/wasm/collapsible> |
-| Accordion | <http://localhost:5290/server/accordion> | <http://localhost:5290/wasm/accordion> |
+Both projects call `AddIodineHeadlessBlazor()`: the host prerenders every page, the WebAssembly ones included. An app of your own with the same two projects needs both calls too.
 
 ## What a page shows
 

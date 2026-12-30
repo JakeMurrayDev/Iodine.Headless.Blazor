@@ -28,6 +28,12 @@ const SETUPS = [
 /** Opens the fixture outside the setups (the contained bar, or a `case`). */
 const render = renderFixture;
 
+// The fixtures turn the wait for a popup's animations off, so on WebAssembly a menu that a hover switches away from is gone
+// within the trigger's `mouseenter`, and its focus goes back to the old trigger before the `mousemove` of the same movement
+// moves it to the new one. On WebKit that focus opens the old menu again (cross-browser.ts has why), so seven titles failed
+// there. With the wait, which every application has, the old menu leaves a frame later. One title runs without it as well.
+const ANIMATIONS = { animations: 1 } as const;
+
 // Base UI's `pressWithTouch` fires `pointerdown` (touch) and `mousedown`. Here a touch is a real tap, as in
 // select-lifecycle.spec.ts: CDP touch emulation and `Input.dispatchTouchEvent` at the element's center once its popup has
 // its position, which the browser turns into a touch `pointerdown`, the `touchend` and the compatibility mouse events.
@@ -388,7 +394,7 @@ test.describe('<Menubar />', () => {
       // roving tabindex the highlight leaves. On Server the bar's hover highlight is the composite's option, sent after the
       // flag's render, and File's popup takes its initial focus a round trip after its open: a hover right after File is
       // visible met neither (MBR-PTR-06's Server row, ADR 01's popup-element row), so the title waits for the focus inside.
-      const fixture = await render(page, mode);
+      const fixture = await render(page, mode, ANIMATIONS);
       await moveTo(page, page.getByTestId('edit-trigger'));
       await settle(fixture);
       await expect(page.getByTestId('edit-trigger')).toHaveAttribute('tabindex', '-1');
@@ -639,23 +645,28 @@ test.describe('<Menubar />', () => {
       await expect(page.getByRole('menubar')).toHaveAttribute('data-has-submenu-open', '');
     });
 
-    test('port: a hover switch between bar menus closes the outgoing menu with sibling-open', { tag: '@coverage' }, async ({ page, mode }) => {
-      const fixture = await render(page, mode);
-      await page.getByTestId('file-trigger').click();
-      await expect(page.getByTestId('file-menu')).toBeVisible();
+    for (const { title, options } of [
+      { title: 'port: a hover switch between bar menus closes the outgoing menu with sibling-open', options: ANIMATIONS },
+      { title: 'port: a hover switch between bar menus closes the outgoing menu with sibling-open, with no wait for animations', options: {} },
+    ]) {
+      test(title, { tag: '@coverage' }, async ({ page, mode }) => {
+        const fixture = await render(page, mode, options);
+        await page.getByTestId('file-trigger').click();
+        await expect(page.getByTestId('file-menu')).toBeVisible();
 
-      await moveTo(page, page.getByTestId('edit-trigger'));
+        await moveTo(page, page.getByTestId('edit-trigger'));
 
-      await expect(page.getByTestId('edit-menu')).toBeVisible();
-      await expect(page.getByTestId('file-menu')).toHaveCount(0);
-      await expect(fixture).toHaveAttribute('data-file-changes', 'true:trigger-press false:sibling-open');
-      await expect(fixture).toHaveAttribute('data-edit-changes', 'true:trigger-hover');
-      await expect(page.getByRole('menubar')).toHaveAttribute('data-has-submenu-open', '');
-    });
+        await expect(page.getByTestId('edit-menu')).toBeVisible();
+        await expect(page.getByTestId('file-menu')).toHaveCount(0);
+        await expect(fixture).toHaveAttribute('data-file-changes', 'true:trigger-press false:sibling-open');
+        await expect(fixture).toHaveAttribute('data-edit-changes', 'true:trigger-hover');
+        await expect(page.getByRole('menubar')).toHaveAttribute('data-has-submenu-open', '');
+      });
+    }
 
     test('port: a switch between bar menus is instant as a group, and a submenu in a bar menu never is', async ({ page, mode }) => {
       // MBR-ANI-01.
-      await render(page, mode);
+      await render(page, mode, ANIMATIONS);
       await page.getByTestId('file-trigger').click();
       await expect(page.getByTestId('file-menu')).toBeVisible();
       await moveTo(page, page.getByTestId('share-trigger'));
@@ -758,6 +769,25 @@ test.describe('<Menubar />', () => {
         await fileTrigger.click({ delay: 30 });
         await expect(page.getByTestId('file-menu')).toHaveCount(0);
       });
+
+      // MBR-PTR-01 (MenuTrigger.tsx:209-213): in the last two setups the triggers share one menu, which the press moves. That
+      // closed it on WebAssembly (the fix of 2026-12-16).
+      test('port: a press on another trigger of a bar that does not open on hover leaves its menu open', { tag: setup === 'contained' ? '@coverage' : '@coverage-server' }, async ({ page, mode }) => {
+        const fixture = await render(page, mode, { hover: false });
+        await page.getByTestId('file-trigger').click({ delay: 30 });
+        await expect(page.getByTestId('file-menu')).toBeVisible();
+        await settle(fixture);
+
+        const editTrigger = page.getByTestId('edit-trigger');
+        await editTrigger.click({ delay: 30 });
+        await expect(page.getByTestId('edit-menu')).toBeVisible();
+        await settle(fixture);
+        await expect(editTrigger).toHaveAttribute('aria-expanded', 'true');
+        await expect(page.getByTestId('file-menu')).toHaveCount(0);
+
+        await editTrigger.click({ delay: 30 });
+        await expect(page.getByTestId('edit-menu')).toHaveCount(0);
+      });
     });
 
     test.describe('hover behavior', () => {
@@ -772,7 +802,7 @@ test.describe('<Menubar />', () => {
       });
 
       test('should open submenus on hover when another submenu is already open', async ({ page, mode }) => {
-        await render(page, mode);
+        await render(page, mode, ANIMATIONS);
         await page.getByTestId('file-trigger').click();
         await expect(page.getByTestId('file-menu')).toBeVisible();
         await expect(page.getByRole('menubar')).toHaveAttribute('data-has-submenu-open', '');
@@ -831,7 +861,7 @@ test.describe('<Menubar />', () => {
         // stable element as Base UI's `user.hover` acts on it where it is (Playwright's actionability). On Server the
         // payload switch's Layout trigger was hovered before its handle attached; the `interactions` record of the last
         // entry replays it at the attach (design point 5 of track 8, settled 2026-11-11).
-        await render(page, mode);
+        await render(page, mode, ANIMATIONS);
         await page.getByTestId('file-trigger').click({ delay: 30 });
         await expect(page.getByTestId('file-menu')).toBeVisible();
         await page.getByTestId('view-trigger').hover();
@@ -845,7 +875,7 @@ test.describe('<Menubar />', () => {
     });
 
     test('correctly opens new menu on hover after clicking on its trigger and entering from hover (#2222)', async ({ page, mode }) => {
-      await render(page, mode);
+      await render(page, mode, ANIMATIONS);
       const fileTrigger = page.getByTestId('file-trigger');
       const editTrigger = page.getByTestId('edit-trigger');
       const bar = page.getByRole('menubar');
@@ -1075,6 +1105,24 @@ test.describe('<Menubar />', () => {
         await settle(fixture);
 
         expect(await isScrollLocked(page)).toBe(false);
+      });
+
+      // MBR-PTR-02, MNU-STA-05 (the release-readiness work of 2026-12-15): a tap's compatibility `mousemove` focuses the
+      // trigger of an open bar, and after a key that focus is visible and opens its menu. On Server the press that follows in
+      // the same task met the press option of the closed menu and closed it with the `mousedown`, which the touch guard passes.
+      test('port: a tap on another trigger after a key opened a menu leaves the tapped menu open', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        const fixture = await renderFixture(page, mode, { animations: 1 });
+        const cdp = await touchSession(page);
+        await page.getByTestId('file-trigger').focus();
+        await page.keyboard.press('Enter');
+        await expect(page.getByTestId('file-item-1')).toBeFocused();
+
+        await tap(cdp, page.getByTestId('edit-trigger'));
+        await expect(page.getByTestId('file-menu')).toHaveCount(0);
+        await settle(fixture);
+
+        await expect(page.getByTestId('edit-menu')).toBeVisible();
+        await expect(page.getByTestId('edit-trigger')).toHaveAttribute('aria-expanded', 'true');
       });
 
       test('updates scroll lock when handing off between top-level touch-opened menus', async ({ page, mode }) => {
@@ -1357,8 +1405,8 @@ test.describe('port: the bar\'s Server timings (ADR 01)', () => {
 // issue 197) on `menubar-filter`, titles verbatim unless marked "port:", both render modes: a filterable bar menu keeps
 // the bar's trigger navigation, and its open key focuses the input and highlights the first item.
 test.describe('filterable menubar menus', () => {
-  async function renderFilterBar(page: Page, mode: RenderMode, orientation: 'horizontal' | 'vertical' = 'horizontal'): Promise<void> {
-    await page.goto(`/${mode}/menubar-filter?orientation=${orientation}`, { waitUntil: 'commit' });
+  async function renderFilterBar(page: Page, mode: RenderMode, orientation: 'horizontal' | 'vertical' = 'horizontal', animations?: 1): Promise<void> {
+    await page.goto(`/${mode}/menubar-filter?orientation=${orientation}${animations ? '&animations=1' : ''}`, { waitUntil: 'commit' });
     await page.locator(Fixture.started).waitFor({ state: 'attached' });
     await expect(page.locator(Fixture.interactive('menubar-filter'))).toHaveAttribute('data-attached', 'true');
   }
@@ -1420,7 +1468,7 @@ test.describe('filterable menubar menus', () => {
   // FOC-04's filter clause (MenuFilterPopup.tsx:27-48): while a bar menu is open, a hover opens a filterable bar menu and
   // leaves focus on its trigger, not its input. Base UI has no title for this clause.
   test('port: a hover open of a filterable bar menu keeps focus on its trigger', async ({ page, mode }) => {
-    await renderFilterBar(page, mode);
+    await renderFilterBar(page, mode, 'horizontal', ANIMATIONS.animations);
     await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
     await expect(page.getByRole('menuitem', { name: 'Copy' })).toBeVisible();
     // The bar switches menus on hover only while it records an open menu (MBR-PTR-04).

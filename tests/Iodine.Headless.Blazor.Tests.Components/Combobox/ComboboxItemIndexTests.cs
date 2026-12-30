@@ -87,6 +87,41 @@ public sealed partial class ComboboxItemIndexTests : IDisposable
         Assert.Equal([2, 3], RegisteredIndexes());
     }
 
+    [Fact(DisplayName = "port: the items of a list that becomes virtualized follow the filtered indexes")]
+    [Trait("Requirement", "CMB-API-22")]
+    [Trait("Requirement", "CMB-STA-33")]
+    public void Follows_the_filtered_indexes_after_the_list_becomes_virtualized()
+    {
+        IReadOnlyList<string> values = ["one", "two", "three", "four", "five"];
+        Action<ComponentParameterCollectionBuilder<ComboboxRoot<string>>> Given(bool virtualized, string query) => p => p
+            .Add(x => x.DefaultOpen, true)
+            .Add(x => x.Virtualized, virtualized)
+            .Add(x => x.Items, values)
+            .Add(x => x.InputValue, query)
+            .Add(x => x.ChildContent, static root =>
+            {
+                root.OpenComponent<ComboboxList<string>>(0);
+                root.AddComponentParameter(1, "ChildContent", (RenderFragment)(static list =>
+                {
+                    foreach (string item in new[] { "three", "four" })
+                    {
+                        list.OpenComponent<ComboboxItem<string>>(0);
+                        list.SetKey(item);
+                        list.AddComponentParameter(1, nameof(ComboboxItem<string>.Value), item);
+                        list.CloseComponent();
+                    }
+                }));
+                root.CloseComponent();
+            });
+        IRenderedComponent<ComboboxRoot<string>> cut = test.Context.Render(Given(virtualized: false, string.Empty));
+
+        cut.Render(Given(virtualized: true, string.Empty));
+        Assert.Equal([2, 3], RegisteredIndexes());
+
+        cut.Render(Given(virtualized: true, "o"));
+        Assert.Equal([-1, 2], RegisteredIndexes());
+    }
+
     private static RenderFragment Text(string text) => builder => builder.AddContent(0, text);
 
     private static RenderFragment Root(Action<RenderTreeBuilder> rootParameters, Action<RenderTreeBuilder> listContent) => builder =>

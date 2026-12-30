@@ -333,11 +333,8 @@ public sealed partial class OtpFieldInput : PartBase<OtpFieldInputState>
         handler.Decided = true;
         try
         {
-            Task task = handler.Consumer.InvokeAsync(args);
-            if (task.IsFaulted)
-            {
-                _ = DispatchExceptionAsync(task.Exception!.GetBaseException());
-            }
+            // The browser has its answer at the handler's first await; a failure behind it has no dispatch of Blazor's to go to.
+            ConsumerTasks.Observe(handler.Consumer.InvokeAsync(args), this);
         }
         catch (Exception exception)
         {

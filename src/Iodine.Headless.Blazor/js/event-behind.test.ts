@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { attach as attachNumberField, resetInputRevisionsForTest } from './number-field';
 import { attach as attachOtpField } from './otp-field';
+import { attach as attachSlider } from './slider';
 import { createFakeTwin } from './test-support/fake-twin';
 import type { TwinHandle } from './twin';
 
@@ -61,8 +62,26 @@ const kinds = {
       answer: () => handle.update(JSON.stringify({ ...options, revision: 99 })),
     };
   },
+  slider(synchronous: boolean): Shown {
+    document.body.innerHTML = '<div><div id="control"><span><input type="range" id="thumb" value="20"></span></div><button id="app"></button></div>';
+    const input = document.querySelector('input')!;
+    const control = document.getElementById('control')!;
+    const fake = createFakeTwin({ synchronous });
+    const options = {
+      values: [20], range: false, min: 0, max: 100, step: 1, largeStep: 10, minStepsBetweenValues: 0, vertical: false, rtl: false, disabled: false, inset: false,
+      collision: 'push', thumbs: [{ inputId: 'thumb', disabled: false }], controlRef: 0, indicators: [], revision: 0, rollback: false, keyHandlers: false, pressHandler: false,
+    };
+    const handle = attachSlider(document.querySelector('div')!, JSON.stringify(options), fake.twin, [control]);
+    handles.push(handle);
+    return {
+      input,
+      sent: () => fake.reports.map(({ method }) => method),
+      edit: () => key(input, 'ArrowRight'),
+      answer: () => handle.update(JSON.stringify({ ...options, revision: 99 }), [control]),
+    };
+  },
 };
-const EDITS = { number: 'OnInputChange', otp: 'OnEdit' };
+const EDITS = { number: 'OnInputChange', otp: 'OnEdit', slider: 'OnValueRequest' };
 
 const key = (target: Element, name: string, init: KeyboardEventInit = {}) => void target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, composed: true, ...init }));
 const press = (id: string) => {
@@ -71,7 +90,7 @@ const press = (id: string) => {
   target.click();
 };
 
-for (const kind of ['number', 'otp'] as const) {
+for (const kind of ['number', 'otp', 'slider'] as const) {
   describe(`held-submit: an event behind the reports of ${kind}`, () => {
     const acts: [string, (shown: Shown) => void][] = [
       ["a press on the application's button", () => press('app')],
@@ -94,7 +113,9 @@ for (const kind of ['number', 'otp'] as const) {
       });
     }
 
-    it("port: C# hears nothing of the field's own acts behind an edit", () => {
+    // The slider's two guards hold on the base too, whose slider tells C# of no event.
+    const guard = { tags: kind === 'slider' ? ['coverage'] : [] };
+    it("port: C# hears nothing of the field's own acts behind an edit", guard, () => {
       const shown = kinds[kind](false);
 
       shown.edit();
@@ -102,14 +123,18 @@ for (const kind of ['number', 'otp'] as const) {
         key(shown.input, name);
       }
       key(shown.input, 'c', { metaKey: true });
-      key(shown.input, '4');
-      key(shown.input, 'Backspace');
-      press(shown.input.id);
+      if (kind === 'slider') {
+        press('control');
+      } else {
+        key(shown.input, '4');
+        key(shown.input, 'Backspace');
+        press(shown.input.id);
+      }
 
       expect(shown.sent()).not.toContain('OnEventBehind');
     });
 
-    it('port: C# hears of no event behind an answered edit, nor on WebAssembly or behind a field that is gone', () => {
+    it('port: C# hears of no event behind an answered edit, nor on WebAssembly or behind a field that is gone', guard, () => {
       const answered = kinds[kind](false);
       answered.edit();
       answered.answer();
@@ -203,5 +228,16 @@ describe('held-submit: an event behind the reports of one kind of field', () => 
     document.getElementById('slot-1')!.focus();
 
     expect(shown.sent()).not.toContain('OnEventBehind');
+  });
+
+  it("port: C# hears of an event behind a slider's gesture that ended", () => {
+    const shown = kinds.slider(false);
+
+    shown.edit();
+    press('app');
+    shown.input.focus();
+    press('app');
+
+    expect(shown.sent()).toEqual(['OnValueRequest', 'OnEventBehind', 'OnFocusChange', 'OnEventBehind']);
   });
 });

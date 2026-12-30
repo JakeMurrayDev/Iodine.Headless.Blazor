@@ -32,7 +32,7 @@ description: An unstyled, accessible Blazor menu bar component that provides com
                     </MenuGroup>
 
                     <MenuRadioGroup TValue="string">
-                        <MenuRadioItem>
+                        <MenuRadioItem Value="@("list")">
                             <MenuRadioItemIndicator />
                         </MenuRadioItem>
                     </MenuRadioGroup>

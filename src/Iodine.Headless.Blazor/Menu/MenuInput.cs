@@ -44,10 +44,13 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     private MenuSubscription? subscription;
     private MenuSelection<bool>? open;
     private MenuSelection<bool>? keyboardOpen;
+    private RenderTurn? turn;
+    private Task filtered = Task.CompletedTask;
     private IDisposable? filterSubscription;
     private IDisposable? inputRegistration;
     private string frozenValue = "";
     private int inputAck;
+    private int requestedEdit;
 
     /// <summary>Initializes a new instance of the <see cref="MenuInput"/> class.</summary>
     public MenuInput()
@@ -84,6 +87,9 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     /// <inheritdoc />
     protected override bool UsesGeneratedId => true;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
     /// <summary>Gets a task that completes when the input's <c>menu-filter</c> handle is attached.</summary>
     internal Task FilterAttached => module?.Attached ?? Task.CompletedTask;
 
@@ -95,21 +101,25 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
         MenuFilterRootContext current = RootContext?.Filter ?? throw MenuParts.MissingFilter("Input");
         filter = current;
         frozenValue = current.Query;
-        subscription = RootContext.Subscribe(RequestRender);
+        subscription = RootContext.Subscribe(OnRootChanged);
         open = subscription.Select(MenuSelectors.Open);
         keyboardOpen = subscription.Select(MenuSelectors.KeyboardOpen);
-        filterSubscription = current.Subscribe(RequestRender);
+        filterSubscription = current.Subscribe(OnFilterChanged);
         inputRegistration = current.RegisterInput();
         module = new MenuFilterModuleAttachment(JSRuntime);
         // The sweep of 2026-12-02 (ADR 05 Amendments 2026-12-02): a report's failure, the consumer's OnValueChange or
         // OnOpenChange among it, reaches the part instead of a discarded task.
         module.Twin.ValueChanged += change => InvokeObserved(() => RequestQueryAsync(current, change));
+
+        // The question comes behind the Clear's click, whose request has run by then, also a canceled one.
+        module.Twin.KeysWait += wait => InvokeObserved(() => AcknowledgeAsync(wait.Seq));
         module.Twin.HighlightedChanged += highlighted => _ = InvokeAsync(() => SetHighlighted(highlighted));
 
         // MenuRoot.tsx:622-638 (M5 track 12, granted by the orchestrator 2026-11-11): under virtual focus the Input holds
         // real focus and carries the list's reference handle (aria-activedescendant, the navigation keys).
         reference = new CompositeRootBehavior(JSRuntime, IdGenerator, StateHasChanged, DispatchExceptionAsync, onKeyDown);
         reference.SetList(RootContext.List, CompositeListRole.Reference);
+        reference.IsFilterField = true;
 
         // Design point 6 (a): the router asks `navigate` before composite's handle; both read one verdict per keydown.
         module.Twin.NavigationDecider = reference.DecideKeyDownOnce;
@@ -120,6 +130,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
 
         // MNU-KEY-26 (useMenuFilterKeyDown.ts:179-192): Shift+Tab in the input closes the menu with focus-out; the focus
         // manager returns focus on the close.
+        module.Twin.KeySettler = ReachRendersAsync;
         module.Twin.FocusedOut += report => InvokeObserved(() => RootContext.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.FocusOut, report.Event)));
         base.OnInitialized();
     }
@@ -136,6 +147,11 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!Enabled)
+        {
+            turn?.Rendered();
+        }
+
         if (Element is not { } element)
         {
             return;
@@ -153,6 +169,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     {
         if (disposing)
         {
+            turn?.End();
             subscription?.Dispose();
             filterSubscription?.Dispose();
             reference?.Dispose();
@@ -180,6 +197,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn?.Rendered();
         attributes.Set("type", "text");
         attributes.Set("role", "searchbox");
         attributes.Set("inputmode", "search");
@@ -206,9 +224,24 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
 
     private void RequestRender() => _ = InvokeAsync(StateHasChanged);
 
-    private Task SendInputAckAsync() => module?.UpdateIfAttachedAsync(Options()) ?? Task.CompletedTask;
+    // The render the input makes for a query, which the filter asks for behind those of the items it shows and hides, and behind
+    // the consumer's: once it has run, theirs have too, also on a circuit that held them back (RenderTurn).
+    private void OnFilterChanged() => _ = InvokeAsync(() => filtered = ReachRendersAsync());
 
-    // The Input's options, after each render and with the acknowledgement of an edit.
+    private Task ReachRendersAsync() => IsDisposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+
+    // MNU-ANI-09's and FOC-14's notes of 2026-12-17: the menu's session sends its open state with the commit, ahead of the
+    // render's batch. The Input sends its own then too; sent after the render, it reached a Server page one round trip after
+    // the popup was drawn, and the keys and the text typed until then met an input that had the old state.
+    private void OnRootChanged()
+    {
+        InvokeObserved(SendOptionsAsync);
+        RequestRender();
+    }
+
+    private Task SendOptionsAsync() => module?.UpdateIfAttachedAsync(Options()) ?? Task.CompletedTask;
+
+    // The Input's options: with a change of the open state, after each render and with the acknowledgement of an edit.
     private MenuFilterOptions Options() => new()
     {
         Part = MenuFilterTwin.InputPart,
@@ -229,28 +262,52 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
         Rtl = DirectionProviderContext.Read(DirectionContext) == TextDirection.Rtl,
     };
 
-    // MNU-STA-18 (FilterDropdownRoot.tsx:98-184): Base UI filters in the input's change event, so a navigation key moves
-    // through the items of the query typed before it. The module runs a key pressed while an edit is on its way again when
-    // that edit's items have removed the item the key highlighted; it learns they have rendered from C# echoing the edit's
-    // number, whether the query changed, stayed or was canceled. The echo is queued behind the request's renders, so it
-    // reaches the browser after their batches, without waiting for the after-render work.
+    // MNU-STA-18 (FilterDropdownRoot.tsx:98-184): Base UI filters in the input's change event, so a key that acts on the list
+    // meets the items of the query typed before it. The module holds such a key until this echo of the edit's number, sent
+    // whether the query changed, stayed or was canceled. The echo is queued behind the request's renders, so it reaches the
+    // browser after their batches, without waiting for the after-render work.
     private async Task RequestQueryAsync(MenuFilterRootContext current, MenuFilterValueChange change)
     {
+        // ADR 21, decision 4: the module sends an edit again whose report, or only the answer to it, the connection took.
+        if (change.Seq != 0 && change.Seq <= requestedEdit)
+        {
+            return;
+        }
+
+        // One sent again behind a press on the Clear has a new number, which is answered in any case.
+        bool made = change.Again != 0 && change.Again <= requestedEdit;
+        requestedEdit = change.Seq;
         try
         {
-            await current.RequestQueryAsync(
-                change.Value,
-                string.Equals(change.Reason, "input-clear", StringComparison.Ordinal) ? EventReason.InputClear : EventReason.InputChange,
-                change.Event);
+            if (!made)
+            {
+                await current.RequestQueryAsync(
+                    change.Value,
+                    string.Equals(change.Reason, "input-clear", StringComparison.Ordinal) ? EventReason.InputClear : EventReason.InputChange,
+                    change.Event);
+            }
         }
         finally
         {
-            if (change.Seq > inputAck)
-            {
-                inputAck = change.Seq;
-                _ = InvokeAsync(SendInputAckAsync);
-            }
+            InvokeObserved(() => AcknowledgeAsync(change.Seq));
         }
+    }
+
+    // The list's own render sends the items that came back only once the page has acknowledged it, a round trip later, and the
+    // keys behind the edit would not find them (the comparison of 2026-12-24).
+    private async Task AcknowledgeAsync(int seq)
+    {
+        await filtered;
+        if (seq <= inputAck)
+        {
+            return;
+        }
+
+        // Not before: a render of the input, an earlier edit's for one, sends the number too.
+        Task items = RootContext!.List.List.FlushAsync();
+        inputAck = seq;
+        await SendOptionsAsync();
+        await items;
     }
 
     private void SetHighlighted(bool highlighted)

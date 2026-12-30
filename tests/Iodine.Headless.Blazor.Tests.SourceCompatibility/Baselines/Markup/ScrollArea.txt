@@ -1,0 +1,10 @@
+<style>
+  ".base-ui-disable-scrollbar{scrollbar-width:none}.base-ui-disable-scrollbar::-webkit-scrollbar{display:none}"
+ScrollAreaRoot: <div role="presentation" style="position: relative; --scroll-area-corner-height: 0px; --scroll-area-corner-width: 0px">
+  ScrollAreaViewport: <div class="base-ui-disable-scrollbar" data-id="id1-viewport" style="overflow: scroll" tabindex="-1">
+    ScrollAreaContent: <div role="presentation" style="min-width: fit-content">
+      "Text"
+  ScrollAreaScrollbar: <div aria-hidden="true" data-id="id1-scrollbar" data-orientation="vertical" style="position: absolute; touch-action: none; -webkit-user-select: none; user-select: none; top: 0; bottom: var(--scroll-area-corner-height); inset-inline-end: 0; --scroll-area-thumb-height: 0px">
+    ScrollAreaThumb: <div data-orientation="vertical" style="visibility: hidden; height: var(--scroll-area-thumb-height)">
+  ScrollAreaScrollbar: <div aria-hidden="true" data-id="id1-scrollbar" data-orientation="horizontal" style="position: absolute; touch-action: none; -webkit-user-select: none; user-select: none; inset-inline-start: 0; inset-inline-end: var(--scroll-area-corner-width); bottom: 0; --scroll-area-thumb-width: 0px">
+    ScrollAreaThumb: <div data-orientation="horizontal" style="visibility: hidden; width: var(--scroll-area-thumb-width)">

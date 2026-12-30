@@ -341,8 +341,11 @@ for (const variant of trio) {
         await trigger(page).hover();
         await page.clock.runFor(100);
         await expect(popup(page)).toHaveText('Content');
+        // The popup's script has attached, and C# has answered the key, before the frame on which the popup leaves.
+        await waitForPositioned(positioner(page), { clockFrozen: true });
 
         await page.keyboard.press('Escape');
+        await settle(fixture);
         await page.clock.runFor(32);
         await expect(popup(page)).toHaveCount(0);
         await settle(fixture);

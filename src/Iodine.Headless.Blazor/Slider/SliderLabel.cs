@@ -147,6 +147,12 @@ public sealed partial class SliderLabel : PartBase<SliderLabelState>
             return;
         }
 
+        if (firstRender)
+        {
+            // From here on: the thumbs of the first batch have joined, and this render reads them.
+            context!.ThumbsChanged += StateHasChanged;
+        }
+
         // SLD-DOM-19 (post-commit): the id is published once the label is in the document, and follows the root's id.
         Publish(Enabled ? LabelId : null);
         if (!Enabled)
@@ -185,6 +191,11 @@ public sealed partial class SliderLabel : PartBase<SliderLabelState>
         if (disposing && !disposed)
         {
             disposed = true;
+            if (context is not null)
+            {
+                context.ThumbsChanged -= StateHasChanged;
+            }
+
             Publish(null);
             if (twin is not null)
             {
@@ -293,7 +304,7 @@ public sealed partial class SliderLabel : PartBase<SliderLabelState>
         {
             try
             {
-                handle = await attachingTwin.AttachAsync(LabelId, options).ConfigureAwait(true);
+                handle = await attachingTwin.AttachOrThrowAsync(LabelId, options).ConfigureAwait(true);
             }
             catch (JSException)
             {

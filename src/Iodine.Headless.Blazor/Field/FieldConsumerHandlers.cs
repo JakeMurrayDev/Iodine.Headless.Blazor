@@ -118,7 +118,7 @@ internal sealed class FieldConsumerHandlers
             }
             else if (!task.IsCompleted)
             {
-                _ = ObserveAsync(task, dispatchException);
+                ConsumerTasks.Observe(task, dispatchException);
             }
         }
         catch (Exception exception)
@@ -132,7 +132,7 @@ internal sealed class FieldConsumerHandlers
     // ADR 05 Amendments 2026-12-01 applied to a report's handler (the second review of Amendments 2026-12-03, item D): the
     // part's work after the handler waits for its synchronous part only, and a throw there, or a task already failed when
     // the handler returns, fails that work, as an awaited handler's did and as Base UI's merged handler stops at the throw.
-    // A rest is observed for the part.
+    // A rest joins the part's own event dispatch, and is observed for the part outside one (ADR 05 Amendments 2026-12-30).
     /// <summary>Runs the consumer's handler for an event up to its synchronous part and reports its veto.</summary>
     /// <param name="eventName">The event's attribute name in lowercase.</param>
     /// <param name="args">The event arguments the handler receives.</param>
@@ -154,7 +154,7 @@ internal sealed class FieldConsumerHandlers
         }
         else
         {
-            _ = ObserveAsync(task, dispatchException);
+            ConsumerTasks.Defer(task, dispatchException);
         }
 
         return args.PartHandlerPrevented();
@@ -175,18 +175,6 @@ internal sealed class FieldConsumerHandlers
         args.MetaKey = snapshot.MetaKey;
         args.ShiftKey = snapshot.ShiftKey;
         return args;
-    }
-
-    private static async Task ObserveAsync(Task task, Func<Exception, Task> dispatchException)
-    {
-        try
-        {
-            await task.ConfigureAwait(true);
-        }
-        catch (Exception exception) when (!task.IsCanceled)
-        {
-            await dispatchException(exception).ConfigureAwait(true);
-        }
     }
 
     private int IndexOf(string name)

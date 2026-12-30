@@ -43,6 +43,9 @@ internal sealed class DialogStore<TPayload> : PopupStore<DialogStoreState<TPaylo
     public DialogMode Mode { get; }
 
     /// <inheritdoc />
+    public CloseParts CloseParts { get; } = new();
+
+    /// <inheritdoc />
     public string InternalBackdropId { get; }
 
     /// <inheritdoc />
@@ -107,6 +110,9 @@ internal sealed class DialogStore<TPayload> : PopupStore<DialogStoreState<TPaylo
 
     /// <inheritdoc />
     public bool PortalKeepMounted { get; private set; }
+
+    /// <inheritdoc />
+    protected override bool RecordsBoundRequests => true;
 
     /// <summary>Gets the family's name in diagnostics for a mode.</summary>
     /// <param name="mode">The mode.</param>
@@ -289,6 +295,13 @@ internal sealed class DialogStore<TPayload> : PopupStore<DialogStoreState<TPaylo
     protected override DialogStoreState<TPayload> ApplyOpenChange(DialogStoreState<TPayload> state, bool open, OpenChangeEventDetails details)
     {
         lastCloseEvent = open ? null : details.Event;
+        return state;
+    }
+
+    /// <inheritdoc />
+    protected override DialogStoreState<TPayload> ForgetClose(DialogStoreState<TPayload> state)
+    {
+        lastCloseEvent = null;
         return state;
     }
 

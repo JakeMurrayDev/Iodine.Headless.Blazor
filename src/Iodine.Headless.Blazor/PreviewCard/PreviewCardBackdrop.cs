@@ -57,6 +57,7 @@ public sealed partial class PreviewCardBackdrop : PartBase<PreviewCardBackdropSt
     private Task? attaching;
     private IDisposable? retainRegistration;
     private bool announcedRetain;
+    private UnseenOpen unseenOpen;
     private bool disposed;
 
     [Inject]
@@ -116,7 +117,8 @@ public sealed partial class PreviewCardBackdrop : PartBase<PreviewCardBackdropSt
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Element is null && Id is null)
+        // Issue 553: a disabled backdrop has no element, and its id names none; the render that brings one back attaches it.
+        if (!Enabled || (Element is null && Id is null))
         {
             return;
         }
@@ -134,6 +136,12 @@ public sealed partial class PreviewCardBackdrop : PartBase<PreviewCardBackdropSt
         transitions ??= new TransitionsTwin(JSRuntime);
         if (transitionsHandle is null)
         {
+            // Issue 553: an attach that ended without a handle (`Enabled` took the element while it waited) is made again.
+            if (attaching is { IsCompleted: true })
+            {
+                attaching = null;
+            }
+
             attaching ??= AttachAsync(transitions, current);
             await attaching;
         }
@@ -177,7 +185,7 @@ public sealed partial class PreviewCardBackdrop : PartBase<PreviewCardBackdropSt
         transitionAttributes.Add(attributes, view!.TransitionStatus);
 
         attributes.Set("role", "presentation");
-        if (!view!.Mounted)
+        if (unseenOpen.Hides(view!.Open, view.Mounted, view.PreventUnmountingOnClose))
         {
             attributes.Set("hidden", true);
         }
@@ -185,10 +193,10 @@ public sealed partial class PreviewCardBackdrop : PartBase<PreviewCardBackdropSt
         attributes.Set(MergeProps.StyleAttribute, InertStyle);
     }
 
-    private static TransitionsOptions TransitionsOptions(PreviewCardStoreView current) => new()
+    private TransitionsOptions TransitionsOptions(PreviewCardStoreView current) => new()
     {
         Open = current.Open,
-        Mounted = current.Mounted,
+        Mounted = current.Mounted && !unseenOpen.IsCurrent,
         Status = current.TransitionStatus,
         UnmountRequests = current.UnmountRequests,
         OpenSelector = OpenSelector,
@@ -212,8 +220,10 @@ public sealed partial class PreviewCardBackdrop : PartBase<PreviewCardBackdropSt
     private async Task AttachAsync(TransitionsTwin twin, PreviewCardStoreView current)
     {
         await twin.PrepareAsync();
-        if (disposed || transitions != twin)
+        if (disposed || transitions != twin || !Enabled || (Element is null && Id is null))
         {
+            // `Enabled` can take the element while the module loads; the render that brings one back attaches it.
+            attaching = null;
             return;
         }
 

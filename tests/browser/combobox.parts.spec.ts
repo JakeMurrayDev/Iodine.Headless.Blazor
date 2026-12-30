@@ -532,6 +532,36 @@ test.describe('<Combobox.Popup />', () => {
 
     await expect(page.getByRole('button', { name: 'final focus' })).toBeFocused();
   });
+
+  // CMB-API-52's note of 2026-12-17: it was called at each render, open or closed, and told how the popup had opened.
+  test('port: asks FinalFocusResolver once for a close, with what closed the popup', async ({ page, mode }) => {
+    const fixture = await gotoParts(page, mode, { case: 'popup-final', resolver: true });
+
+    await expect(page.getByRole('listbox')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await expect(page.getByRole('button', { name: 'final focus' })).toBeFocused();
+    await settle(fixture);
+    await expect(fixture).toHaveAttribute('data-final-focus-calls', 'keyboard');
+  });
+
+  // Base UI closes for these through the root's own setOpen, which records no type (SEL-EVT-17's gap).
+  for (const close of ['Enter without a highlight', 'an item press']) {
+    test(`port: tells FinalFocusResolver no type for ${close}`, async ({ page, mode }) => {
+      const fixture = await gotoParts(page, mode, { case: 'popup-final', resolver: true });
+
+      await expect(page.getByRole('listbox')).toBeVisible();
+      if (close === 'an item press') {
+        await page.getByRole('option').first().click();
+      } else {
+        await page.getByRole('combobox').press('Enter');
+      }
+
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await settle(fixture);
+      await expect(fixture).toHaveAttribute('data-final-focus-calls', 'unknown');
+    });
+  }
 });
 
 test.describe('<Combobox.Positioner />', () => {

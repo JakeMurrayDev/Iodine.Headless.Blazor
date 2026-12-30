@@ -4,6 +4,8 @@ using Iodine.Headless.Blazor.Rendering;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using static Iodine.Headless.Blazor.Tests.Components.TabsTestContext;
 
 // The namespace is the project's root: a namespace named after the family would hide the parts' types.
@@ -292,6 +294,78 @@ public sealed class TabsTabTests : IDisposable
         Assert.Equal("true", Tabs(cut)[1].GetAttribute("aria-selected"));
     }
 
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): the merged handler waits for no promise (mergeProps.ts:218-237).
+    [Fact(DisplayName = "port: a tab is activated by its report while its asynchronous onclick still runs, and a PreventPartHandler() behind the first await does nothing")]
+    [Trait("Requirement", "TAB-PTR-09")]
+    [Trait("Requirement", "RND-EVT-02")]
+    public async Task Port_a_tab_is_activated_while_its_asynchronous_onclick_still_runs()
+    {
+        TaskCompletionSource load = new();
+        List<int> changes = [];
+        IRenderedComponent<TabsRoot<int>> cut = Context.Render<TabsRoot<int>>(p => p
+            .Add(x => x.DefaultValue, 0)
+            .Add(x => x.OnValueChange, args => changes.Add(args.Value))
+            .AddChildContent(List(
+                Tab(0),
+                Tab(1, t => t.AddUnmatched("onclick", EventCallback.Factory.Create<MouseEventArgs>(this, async e =>
+                {
+                    await load.Task;
+                    e.PreventPartHandler();
+                }))),
+                Tab(2))));
+
+        Task slow = test.SelectAsync(cut, Tabs(cut)[1].Id!, "right");
+        // The press isn't awaited, as its callback is still running: on a busy computer it can begin behind a render.
+        cut.WaitForAssertion(() => Assert.Equal("true", Tabs(cut)[1].GetAttribute("aria-selected")));
+        await test.SelectAsync(cut, Tabs(cut)[2].Id!, "right");
+        await cut.InvokeAsync(load.SetResult);
+        await slow;
+
+        Assert.Equal([1, 2], changes);
+        Assert.Equal("true", Tabs(cut)[2].GetAttribute("aria-selected"));
+    }
+
+    // The fourth review of 2026-12-29, E6: the module reports a tab's click on Server and decides it on WebAssembly, so no event
+    // of Blazor's carries the failure of its handler to the boundary once the tab has gone. The root takes it.
+    [Theory(DisplayName = "port: the failure of a tab's asynchronous onclick reaches the error boundary once after the tab left")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "TAB-PTR-09")]
+    [Trait("Requirement", "ADR16-8")]
+    public async Task Port_a_tabs_failure_reaches_the_boundary_after_the_tab_left(bool decided)
+    {
+        RecordingLoggerFactory logs = new();
+        Context.Services.AddSingleton<ILoggerFactory>(logs);
+        IRenderedComponent<TabsLeavingTabHost> cut = Context.Render<TabsLeavingTabHost>();
+
+        await PressAndLeaveAsync(cut, decided, p => p.Add(x => x.Tab, false));
+
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.Instance.Boundary!.Errors), TimeSpan.FromSeconds(5));
+        await cut.InvokeAsync(static () => { });
+        Assert.Equal("The save failed.", Assert.Single(cut.Instance.Boundary!.Errors).Message);
+        Assert.Empty(Failures(logs));
+    }
+
+    [Theory(DisplayName = "port: the failure of a tab's asynchronous onclick is logged once after the whole Tabs left")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "TAB-PTR-09")]
+    [Trait("Requirement", "ADR16-8")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task Port_a_tabs_failure_is_logged_once_after_the_whole_Tabs_left(bool decided)
+    {
+        RecordingLoggerFactory logs = new();
+        Context.Services.AddSingleton<ILoggerFactory>(logs);
+        IRenderedComponent<TabsLeavingTabHost> cut = Context.Render<TabsLeavingTabHost>();
+
+        await PressAndLeaveAsync(cut, decided, p => p.Add(x => x.Root, false));
+
+        cut.WaitForAssertion(() => Assert.NotEmpty(Failures(logs)), TimeSpan.FromSeconds(5));
+        await cut.InvokeAsync(static () => { });
+        Assert.Equal("The save failed.", Assert.Single(Failures(logs)));
+        Assert.Empty(cut.Instance.Boundary!.Errors);
+    }
+
     [Fact(DisplayName = "port: the consumer's onfocus runs for a reported focus that activates nothing")]
     [Trait("Requirement", "TAB-PTR-09")]
     public async Task Port_the_consumers_onfocus_runs_for_a_reported_focus()
@@ -384,5 +458,26 @@ public sealed class TabsTabTests : IDisposable
         await test.SelectAsync(cut, Tabs(cut)[1].Id!);
         await test.SelectAsync(cut, id);
         Assert.Equal("true", Tabs(cut)[0].GetAttribute("aria-selected"));
+    }
+
+    // The application takes the second tab, or the whole Tabs, off the page while the tab's handler still saves; then the save fails.
+    private async Task PressAndLeaveAsync(IRenderedComponent<TabsLeavingTabHost> cut, bool decided, Action<ComponentParameterCollectionBuilder<TabsLeavingTabHost>> leave)
+    {
+        IRenderedComponent<TabsRoot<int>> root = cut.FindComponent<TabsRoot<int>>();
+        string id = Tabs(root)[1].Id!;
+        Task press = decided ? test.DecideSelectAsync(root, id, "right") : test.SelectAsync(root, id, "right");
+        cut.Render(leave);
+        Assert.DoesNotContain(cut.FindAll("[role=tab]"), tab => tab.Id == id);
+
+        await cut.InvokeAsync(cut.Instance.Save.SetResult);
+        await press;
+    }
+
+    private static string[] Failures(RecordingLoggerFactory logs)
+    {
+        lock (logs.Entries)
+        {
+            return [.. logs.Entries.Where(entry => entry.Exception is not null).Select(entry => entry.Exception!.Message)];
+        }
     }
 }

@@ -62,6 +62,7 @@ public sealed partial class PopoverBackdrop : PartBase<PopoverBackdropState>
     private TransitionsOptions? sentTransitions;
     private Task? attaching;
     private bool announcedRetain;
+    private UnseenOpen unseenOpen;
     private bool disposed;
 
     [Inject]
@@ -127,7 +128,8 @@ public sealed partial class PopoverBackdrop : PartBase<PopoverBackdropState>
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Element is null && Id is null)
+        // Issue 553: a disabled backdrop has no element, and its id names none; the render that brings one back attaches it.
+        if (!Enabled || (Element is null && Id is null))
         {
             return;
         }
@@ -143,6 +145,12 @@ public sealed partial class PopoverBackdrop : PartBase<PopoverBackdropState>
         transitions ??= new TransitionsTwin(JSRuntime);
         if (transitionsHandle is null)
         {
+            // Issue 553: an attach that ended without a handle (`Enabled` took the element while it waited) is made again.
+            if (attaching is { IsCompleted: true })
+            {
+                attaching = null;
+            }
+
             attaching ??= AttachAsync(transitions);
             await attaching;
         }
@@ -183,7 +191,7 @@ public sealed partial class PopoverBackdrop : PartBase<PopoverBackdropState>
         transitionAttributes.Add(attributes, status!.Value);
 
         attributes.Set("role", "presentation");
-        if (!mounted!.Value)
+        if (unseenOpen.Hides(open!.Value, mounted!.Value, retainExit!.Value))
         {
             attributes.Set("hidden", true);
         }
@@ -194,7 +202,7 @@ public sealed partial class PopoverBackdrop : PartBase<PopoverBackdropState>
     private TransitionsOptions TransitionsOptions() => new()
     {
         Open = open!.Value,
-        Mounted = mounted!.Value,
+        Mounted = mounted!.Value && !unseenOpen.IsCurrent,
         Status = status!.Value,
         UnmountRequests = unmountRequests!.Value,
         OpenSelector = OpenSelector,
@@ -218,8 +226,10 @@ public sealed partial class PopoverBackdrop : PartBase<PopoverBackdropState>
     private async Task AttachAsync(TransitionsTwin twin)
     {
         await twin.PrepareAsync();
-        if (disposed || transitions != twin)
+        if (disposed || transitions != twin || !Enabled || (Element is null && Id is null))
         {
+            // `Enabled` can take the element while the module loads; the render that brings one back attaches it.
+            attaching = null;
             return;
         }
 

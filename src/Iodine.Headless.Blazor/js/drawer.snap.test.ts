@@ -10,6 +10,7 @@ import {
   resolveActiveSnapPointOffset,
   resolveSnapPoints,
   type DrawerOptions,
+  resetRequestsForTest,
 } from './drawer';
 import type { TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
@@ -19,6 +20,7 @@ const elements: HTMLElement[] = [];
 let pointTarget: Element | null = null;
 
 afterEach(() => {
+  resetRequestsForTest();
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }
@@ -303,6 +305,33 @@ describe('drawer module: the snap point release (DRW-PTR-11, ALG-01)', () => {
     expect(snapOffset(popup)).toBe('100px');
   });
 
+  // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a viewport given another element by `Render` keeps its
+  // C# half, which takes each snap point request once and counts the dismissals it answered, and gets a new handle. Numbered
+  // from one again, its requests passed for ones C# had answered: the drawer showed C#'s snap point, or returned to its place,
+  // before C# had seen them.
+  it("port: a handle attached for a part's new element numbers its snap point requests after the old handle's, and shows each until C# answers it", () => {
+    const old = mount({ ...three, activeSnapPoint: '300px' });
+    slowDrag(old.popup, 80);
+    const last = old.fake.reported<{ request: number }>('OnSnapPointRequest').at(-1)!.request;
+    handles.splice(0).forEach((handle) => handle.dispose());
+
+    const { popup, fake, update } = mount({ ...three, activeSnapPoint: '200px', answeredSnap: last });
+    slowDrag(popup, 100);
+    const [request] = fake.reported<{ request: number; index: number | null }>('OnSnapPointRequest');
+    expect(request).toMatchObject({ index: 0 });
+    expect(request!.request).toBeGreaterThan(last);
+    update({ activeSnapPoint: '200px', answeredSnap: last });
+    expect(snapOffset(popup)).toBe('200px');
+  });
+
+  it("port: a handle attached for a part's new element numbers its dismissals after C#'s count, and keeps each until C# answers it", () => {
+    const { popup, fake, update } = mount({ ...three, activeSnapPoint: '100px', answeredDismiss: 3 });
+    slowDrag(popup, 80);
+    expect(fake.reported('OnDismissRequest')).toMatchObject([{ request: 4 }]);
+    update({ activeSnapPoint: '100px', answeredDismiss: 3 });
+    expect(popup.hasAttribute('data-swipe-dismiss')).toBe(true);
+  });
+
   it('port: a slow drag that ends closer to closed than to the nearest snap point dismisses', () => {
     const { popup, fake } = mount({ ...three, activeSnapPoint: '100px' });
 
@@ -473,5 +502,39 @@ describe('closestSnapPointIndex', () => {
 
   it('returns -1 when there are no values', () => {
     expect(closestSnapPointIndex([], 100)).toBe(-1);
+  });
+});
+
+// Issue 550: a snap point request the connection took, or the answer to its call, is sent again with its number once C#
+// answers a later question; C# makes each request once. A request C# took is not sent again.
+describe('a snap point request the connection took', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('port: is sent again, with its number, once C# answers a later question', async () => {
+    vi.useFakeTimers();
+    const { popup, fake } = mount({ snapPoints: ['100px', '200px', '300px'], activeSnapPoint: '300px' });
+    fake.line.set('down');
+    slowDrag(popup, 80);
+    await vi.advanceTimersByTimeAsync(8_000);
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(2_500);
+
+    expect(fake.reported('OnSnapPointRequest')).toMatchObject([
+      { request: 1, index: 1 },
+      { request: 1, index: 1 },
+    ]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.reported('OnSnapPointRequest')).toHaveLength(2);
+  });
+
+  it('port: is sent once when C# took it', async () => {
+    vi.useFakeTimers();
+    const { popup, fake } = mount({ snapPoints: ['100px', '200px', '300px'], activeSnapPoint: '300px' });
+    slowDrag(popup, 80);
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(fake.reported('OnSnapPointRequest')).toHaveLength(1);
   });
 });

@@ -3,7 +3,7 @@
 // files verbatim (`slider/utils/{roundValueToStep,getSliderValue,getPushedThumbValues,resolveThumbCollision}.test.ts`,
 // 2 + 4 + 6 + 12 titles), then the port titles of SLD-STA-13 and SLD-STA-15, whose Base UI titles drive the algorithms
 // through a rendered slider (`SliderRoot.test.tsx`), and of SLD-STA-17.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   KEY_POINT,
   PRESS_POINT,
@@ -409,6 +409,77 @@ function key(input: HTMLInputElement, keyName: string, init: KeyboardEventInit =
   return event;
 }
 
+// ADR 04 Amendments 2026-12-24, "a submission waits for a slider's change C# has yet to answer".
+describe('slider module: a form submitted behind a change', () => {
+  const mountInForm = (synchronous = false) => {
+    const slider = mount({}, { synchronous });
+    const form = document.createElement('form');
+    const submit = document.createElement('button');
+    submit.type = 'submit';
+    slider.inputs[0]!.name = 'volume';
+    const sent: string[] = [];
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      sent.push([...new FormData(form).entries()].map(([name, value]) => `${name}=${String(value)}`).join('&'));
+    });
+    document.body.append(form);
+    form.append(slider.root, submit);
+    return { ...slider, submit, sent };
+  };
+
+  it.each([
+    ['takes', { values: [26], revision: 1 }, 'volume=26'],
+    ['refuses', { values: [25], revision: 1, rollback: true }, 'volume=25'],
+  ] as const)('port: on Server the submission waits for a change the application %s, and goes once with what it left', async (_, answer, wanted) => {
+    const { inputs, submit, sent, update } = mountInForm();
+
+    key(inputs[0]!, 'ArrowRight');
+    submit.click();
+    await Promise.resolve();
+    expect(sent).toEqual([]);
+
+    update({ ...answer, values: [...answer.values] });
+    await vi.waitFor(() => expect(sent).toEqual([wanted]));
+    submit.click();
+    expect(sent).toEqual([wanted, wanted]);
+  });
+
+  // ADR 04 Amendments 2026-12-25, "what comes behind a submission that waits".
+  it('port: a key behind a submission that waits moves the slider once it has gone', async () => {
+    const { inputs, submit, sent, fake, update } = mountInForm();
+
+    key(inputs[0]!, 'ArrowRight');
+    submit.click();
+    expect(key(inputs[0]!, 'ArrowRight').defaultPrevented).toBe(true);
+    expect(inputs[0]!.value).toBe('26');
+    expect(fake.reported('OnValueRequest')).toHaveLength(1);
+
+    update({ values: [26], revision: 1 });
+    await vi.waitFor(() => expect(sent).toEqual(['volume=26']));
+    expect(inputs[0]!.value).toBe('27');
+    expect(fake.reported('OnValueRequest')).toHaveLength(2);
+  });
+
+  it('port: a slider that goes away holds no submission', { tags: ['coverage'] }, async () => {
+    const { inputs, submit, sent, handle } = mountInForm();
+
+    key(inputs[0]!, 'ArrowRight');
+    submit.click();
+    handle.dispose();
+
+    await vi.waitFor(() => expect(sent).toEqual(['volume=26']));
+  });
+
+  it('port: on WebAssembly a change is answered inside the key, so a submission goes at once', { tags: ['coverage'] }, () => {
+    const { inputs, submit, sent } = mountInForm(true);
+
+    key(inputs[0]!, 'ArrowRight');
+    submit.click();
+
+    expect(sent).toEqual(['volume=26']);
+  });
+});
+
 describe('slider module', () => {
   it('port: a key moves the thumb at once and reports the candidate with a revision', () => {
     const { thumbs, inputs, fake } = mount();
@@ -434,6 +505,24 @@ describe('slider module', () => {
 
     update({ values: [27], revision: 2 });
     expect(thumbs[0]!.style.getPropertyValue('inset-inline-start')).toBe('27%');
+  });
+
+  // The second review of the lost answers, 2026-12-17: a server that is seconds behind answers an early key long after the last
+  // one. No wait, however long, makes that answer newer than the value the person set.
+  it('port: an update older than the last act keeps the moved thumb however late it comes', { tags: ['coverage'] }, () => {
+    vi.useFakeTimers();
+    try {
+      const { inputs, update } = mount();
+      key(inputs[0]!, 'ArrowRight');
+      key(inputs[0]!, 'ArrowRight');
+      vi.advanceTimersByTime(60_000);
+
+      update({ values: [26], revision: 1 });
+
+      expect(inputs[0]!.value).toBe('27');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('port: a rollback is applied though it is older than the last act', () => {
@@ -841,5 +930,42 @@ describe('slider module', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// Issue 550: a step whose request the connection took, or the answer to its call, is sent again once C# answers a later
+// question; C# makes each revision once. A request C# took is not sent again.
+describe('a request the connection took', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('port: is sent again, the last one, once C# answers a later question', async () => {
+    const { inputs, fake } = mount();
+    fake.line.set('down');
+    key(inputs[0]!, 'ArrowRight');
+    key(inputs[0]!, 'ArrowRight');
+    await vi.advanceTimersByTimeAsync(8_000);
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(2_500);
+
+    expect(fake.reported<Request>('OnValueRequest').map(({ values, revision }) => [values[0], revision])).toEqual([
+      [26, 1],
+      [27, 2],
+      [27, 2],
+    ]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.reported('OnValueRequest')).toHaveLength(3);
+  });
+
+  it('port: is sent once when C# took it', { tags: ['coverage'] }, async () => {
+    const { inputs, fake } = mount();
+    key(inputs[0]!, 'ArrowRight');
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect([fake.reported('OnValueRequest').length, fake.questions.length]).toEqual([1, 0]);
   });
 });

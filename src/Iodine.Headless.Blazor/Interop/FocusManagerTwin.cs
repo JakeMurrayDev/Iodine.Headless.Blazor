@@ -15,9 +15,13 @@ namespace Iodine.Headless.Blazor.Interop;
 /// of the page while it is open.
 /// </summary>
 /// <param name="jsRuntime">The runtime of the part's circuit or WebAssembly application.</param>
-internal sealed class FocusManagerTwin(IJSRuntime jsRuntime)
-    : TwinBase<FocusManagerTwin, FocusManagerOptions>(jsRuntime, LibraryModule("focus-manager"), IodineJsonContext.Default.FocusManagerOptions)
+/// <param name="module">The module's name; <see cref="PortalModule"/> for a twin that only returns the focus.</param>
+internal sealed class FocusManagerTwin(IJSRuntime jsRuntime, string module = "focus-manager")
+    : TwinBase<FocusManagerTwin, FocusManagerOptions>(jsRuntime, LibraryModule(module), IodineJsonContext.Default.FocusManagerOptions)
 {
+    /// <summary>Represents the module that exports <see cref="ReturnFocusAsync"/>'s function too, and is there once a portal has moved.</summary>
+    public const string PortalModule = "portal";
+
     /// <summary>Represents the restoration literal that restores no focus.</summary>
     public const string RestoreNone = "none";
 
@@ -28,6 +32,8 @@ internal sealed class FocusManagerTwin(IJSRuntime jsRuntime)
     public const string RestorePopup = "popup";
 
     private const string UpdateByElementExport = "updateByElement";
+
+    private const string ReturnFocusExport = "returnFocus";
 
     // On WebAssembly the attach is an in-process call, so no removal can overtake it; options changed meanwhile keep going
     // to the handle once the attach answered, as before issue 189 (the Select list's open focus relies on that order).
@@ -86,5 +92,19 @@ internal sealed class FocusManagerTwin(IJSRuntime jsRuntime)
         return element is { } reference
             ? InvokeModuleVoidAsync(UpdateByElementExport, reference, json, argument, captures)
             : InvokeModuleVoidAsync(UpdateByElementExport, elementId, json, argument, captures);
+    }
+
+    // Issue 552 (ADR 04 Amendments 2026-12-20): Base UI arms its return focus in the commit that shows the popup; here a popup
+    // closed before its attach arrived has left the document, and no handle returns the focus. On Server a request made as the
+    // part goes is ahead of the render that takes the popup, and the focus in it, away (2026-12-30): the page knows it by its element.
+    /// <summary>Asks the module to return the focus for a popup that was shown and closed again before its attach arrived.</summary>
+    /// <param name="popup">The popup's element, or <see langword="null"/> when C# holds none.</param>
+    /// <param name="options">The options of the close, with the return target.</param>
+    /// <param name="references">The elements and script-held objects the options name by index.</param>
+    /// <returns>A task that completes when the module has run the request, or at once after the twin was disposed.</returns>
+    internal ValueTask ReturnFocusAsync(ElementReference? popup, FocusManagerOptions options, TwinReferences? references)
+    {
+        string json = JsonSerializer.Serialize(options, IodineJsonContext.Default.FocusManagerOptions);
+        return InvokeModuleVoidAsync(ReturnFocusExport, json, references?.ToArgument(), TwinReferences.CaptureIds(popup?.Id, references));
     }
 }

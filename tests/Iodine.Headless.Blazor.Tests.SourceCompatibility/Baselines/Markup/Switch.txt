@@ -1,0 +1,6 @@
+SwitchRoot: <span aria-checked="true" data-checked id="id1" role="switch" tabindex="0">
+  SwitchThumb: <span data-checked>
+<input aria-hidden="true" checked id="id2" name="wifi" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: -1px; position: absolute" tabindex="-1" type="checkbox">
+SwitchRoot: <span aria-checked="false" aria-disabled="true" aria-readonly="true" aria-required="true" data-disabled data-readonly data-required data-unchecked id="id3" role="switch" tabindex="-1">
+  SwitchThumb: <span data-disabled data-readonly data-required data-unchecked>
+<input aria-hidden="true" disabled id="id4" required style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="-1" type="checkbox">

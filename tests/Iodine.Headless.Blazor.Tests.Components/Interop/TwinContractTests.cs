@@ -367,6 +367,36 @@ public sealed class TwinContractTests
         Assert.Single(handle.Invocations["readCount"]);
     }
 
+    // ADR 04 Amendments 2026-12-30, "C# asks the page about a command".
+    [Fact(DisplayName = "port: a question to a handle passes its number, and is answered with no where the page says so or can't answer any more")]
+    [Trait("Requirement", "ADR04-handle-reads")]
+    public async Task A_question_is_answered_with_no_where_the_page_cannot_answer()
+    {
+        using BunitContext context = new();
+        BunitJSModuleInterop module = context.JSInterop.SetupModule(TestTwin.ModulePath);
+        BunitJSModuleInterop handle = SetupHandle(module);
+        handle.Setup<string?>("yes", _ => true).SetResult("yes");
+        handle.Setup<string?>("no", _ => true).SetResult(null);
+        handle.Setup<string?>("gone", _ => true).SetException(new JSDisconnectedException("The circuit has gone."));
+        handle.Setup<string?>("limit", _ => true).SetCanceled();
+        handle.Setup<string?>("fails", _ => true).SetException(new JSException("Iodine: the question failed."));
+        JSRuntimeInvocationHandler<string?> late = handle.Setup<string?>("late", _ => true);
+        await using TestTwin twin = new(context.JSInterop.JSRuntime);
+        TwinHandle<TestTwinOptions> attached = await twin.AttachAsync("base-ui-1", new TestTwinOptions());
+
+        bool[] answers = await Task.WhenAll(attached.AskAsync("yes", 3), attached.AskAsync("no", 3), attached.AskAsync("gone", 3), attached.AskAsync("limit", 3));
+        Assert.Equal([true, false, false, false], answers);
+        Assert.Equal(3, Assert.Single(Assert.Single(handle.Invocations["yes"]).Arguments));
+        await Assert.ThrowsAsync<JSException>(() => attached.AskAsync("fails", 3));
+
+        Task<bool> overtaken = attached.AskAsync("late", 3);
+        await attached.DisposeAsync();
+        late.SetException(new JSException("JS object instance with ID 1 does not exist (has it been disposed?)."));
+        answers = await Task.WhenAll(overtaken, attached.AskAsync("yes", 4));
+        Assert.Equal([false, false], answers);
+        Assert.Single(handle.Invocations["yes"]);
+    }
+
     // PR 380's verifier nit 4: a dispose that overtakes an update or a read in flight can make the call fail, as a
     // `JSException` from the module or an `ObjectDisposedException` from the released reference. Once the handle is
     // disposed that failure is the dispose's, and the call completes with nothing; before it, a failure still surfaces.

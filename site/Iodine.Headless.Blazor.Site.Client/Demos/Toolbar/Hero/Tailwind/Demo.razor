@@ -16,7 +16,7 @@
     <ToolbarSeparator class="@SeparatorClass" />
     <SelectRoot TValue="string" DefaultValue="@("Helvetica")">
         @* The select's trigger is a toolbar button too; the button's content becomes the trigger's. *@
-        <ToolbarButton Render="s_selectTrigger" class="@SelectTriggerClass">
+        <ToolbarButton Render="s_selectTrigger" class="@SelectTriggerClass" aria-label="Font">
             <SelectValue TValue="string" />
             <SelectIcon class="flex text-ink-500 dark:text-ink-400">
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" style="display: block"><path d="M11 10H5l3 3.5zm0-4H5l3-3.5z" /></svg>

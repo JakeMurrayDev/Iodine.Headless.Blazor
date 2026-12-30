@@ -1,0 +1,13 @@
+AccordionRoot: <div data-orientation="vertical">
+  AccordionItem: <div data-index="-1" data-open data-orientation="vertical" id="id1">
+    AccordionHeader: <h3 data-index="-1" data-open data-orientation="vertical">
+      AccordionTrigger: <button aria-controls="id2" aria-expanded="true" data-index="-1" data-orientation="vertical" data-panel-open id="id3" tabindex="0" type="button">
+        "Open"
+    AccordionPanel: <div aria-labelledby="id3" data-index="-1" data-open data-orientation="vertical" id="id2" role="region" style="--accordion-panel-height: auto; --accordion-panel-width: auto; animation-name: none;">
+      "Text"
+  AccordionItem: <div data-closed data-disabled data-hidden data-index="-1" data-orientation="vertical" id="id4">
+    AccordionHeader: <h3 data-closed data-disabled data-hidden data-index="-1" data-orientation="vertical">
+      AccordionTrigger: <button aria-expanded="false" data-disabled data-hidden data-index="-1" data-orientation="vertical" disabled id="id5" tabindex="0" type="button">
+        "Closed, disabled"
+    AccordionPanel: <div aria-labelledby="id5" data-closed data-disabled data-hidden data-index="-1" data-orientation="vertical" hidden id="id6" role="region" style="--accordion-panel-height: auto; --accordion-panel-width: auto">
+      "Text"

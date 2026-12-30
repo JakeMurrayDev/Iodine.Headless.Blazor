@@ -464,6 +464,261 @@ public sealed class FocusManagerBehaviorTests : IDisposable
     }
 #pragma warning restore BL0016
 
+    // The second review of the lost answers, 2026-12-17: the attach imports the module again after its import was lost, with the
+    // options it had. A call of another export gave up at the lost import, so what changed meanwhile never reached the module.
+#pragma warning disable BL0016
+    [Fact(DisplayName = "port: options that changed while the import was lost with the connection reach the module after the attach")]
+    [Trait("Requirement", "ADR04-import-per-runtime")]
+    public async Task Options_changed_during_a_lost_import_reach_the_module()
+    {
+        LostImportRuntime runtime = new();
+        await using FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask);
+        behavior.SetInputs(new FocusManagerInputs { Open = true });
+        Task attach = behavior.AfterRenderAsync(new ElementReference("popup"), null);
+        behavior.SetInputs(new FocusManagerInputs { ReturnFocus = new FocusTargetValue(new ElementReference("final-target")) });
+
+        runtime.LoseImport();
+
+        await attach.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+        await behavior.AfterRenderAsync(new ElementReference("popup"), null);
+        Assert.Equal("attach", runtime.Sent.First().Identifier);
+        Assert.Contains(runtime.Sent, static call => call.Options.Contains("\"returnFocusElement\":0", StringComparison.Ordinal));
+    }
+
+    // The review of the issue 549 fixes, 2026-12-20, finding 6: on Server the watch of decision record 21 proves the import lost and
+    // imports again, and the attach and the options sent by element while it was lost both waited for it. They waited on one task,
+    // whose second continuation runs on another thread when nothing orders it, so the options could reach the page before the
+    // attach, which drops them (issue 189's order).
+    [Fact(DisplayName = "port: options that changed while the watch proved the import lost reach the module after the attach")]
+    [Trait("Requirement", "ADR04-import-per-runtime")]
+    [Trait("Requirement", "ADR21-resend")]
+    public async Task Options_changed_during_an_import_the_watch_proved_lost_reach_the_module_after_the_attach()
+    {
+        ProvenLostImportRuntime runtime = new();
+        InteropWatch.StartForTest(runtime, TimeSpan.FromMilliseconds(40));
+        await using FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask);
+        behavior.SetInputs(new FocusManagerInputs { Open = true });
+        Task attach = behavior.AfterRenderAsync(new ElementReference("popup"), null);
+        behavior.SetInputs(new FocusManagerInputs { ReturnFocus = new FocusTargetValue(new ElementReference("final-target")) });
+
+        await attach.WaitAsync(TimeSpan.FromSeconds(10), Xunit.TestContext.Current.CancellationToken);
+        await runtime.Late.WaitAsync(TimeSpan.FromSeconds(10), Xunit.TestContext.Current.CancellationToken);
+
+        Assert.Equal(["attach", "updateByElement"], runtime.Sent.Select(static call => call.Identifier));
+        Assert.Contains("\"returnFocusElement\":0", runtime.Sent.Last().Options, StringComparison.Ordinal);
+    }
+
+    // ADR 04 Amendments 2026-12-24, "the trigger of a popup closed before its focus manager attached". A Dialog names its trigger only while it is
+    // mounted, and the module answers once it has loaded: the focus went to nothing.
+    [Theory(DisplayName = "port: a popup closed and unmounted before its attach returns the focus to the trigger that opened it")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "FLT-FOC-07")]
+    public async Task An_unattached_close_names_the_trigger_that_opened_the_popup(bool attachFails)
+    {
+        LateModuleRuntime runtime = new();
+        await using FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask);
+        behavior.SetInputs(new FocusManagerInputs { Open = true, DomReferenceId = "trigger" });
+        behavior.Prepare(new ElementReference("popup"), null);
+        Task attach = attachFails ? behavior.AfterRenderAsync(new ElementReference("popup"), null) : Task.CompletedTask;
+        behavior.SetInputs(new FocusManagerInputs { DomReferenceId = "trigger" });
+        behavior.SetInputs(new FocusManagerInputs { Disabled = true });
+        runtime.Load();
+        await attach;
+        await behavior.DisposeAsync();
+
+        string returned = Assert.Single(runtime.Sent, static call => string.Equals(call.Identifier, "returnFocus", StringComparison.Ordinal)).Options;
+        Assert.Contains("\"domReferenceId\":\"trigger\"", returned, StringComparison.Ordinal);
+    }
+
+    // ADR 04 Amendments 2026-12-30, "a Close pressed before the popup's focus manager came". Base UI's effect returns the focus as it is cleaned
+    // up, also where the application takes the popup away while it is open: a dialog under an `@if`, whose Close ends it.
+    [Theory(DisplayName = "port: a shown popup the application removes while it is open, before its focus manager attached, returns the focus, and names its element")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "FLT-FOC-07")]
+    public async Task An_unattached_popup_removed_while_open_returns_the_focus(bool loaded)
+    {
+        LateModuleRuntime runtime = new();
+        PopupPortalContext portal = new();
+        FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask) { Portal = portal };
+        behavior.SetInputs(new FocusManagerInputs { Open = true, DomReferenceId = "trigger" });
+        behavior.Prepare(new ElementReference("popup"), null);
+        Task attach = behavior.AfterRenderAsync(new ElementReference("popup"), null);
+        if (loaded)
+        {
+            runtime.Load();
+        }
+
+        await behavior.DisposeAsync();
+        runtime.Load();
+        portal.CompleteMove();
+        await attach;
+
+        (string identifier, string options) = Assert.Single(runtime.Sent);
+        Assert.Equal("returnFocus", identifier);
+        Assert.Contains("\"domReferenceId\":\"trigger\"", options, StringComparison.Ordinal);
+        Assert.Equal(["popup"], Assert.IsType<string?[]>(runtime.Captured));
+    }
+
+    // ADR 04 Amendments 2026-12-30, "a page that is only prerendered asks for no script". Menu, Popover and Select attach nothing to a popup whose
+    // element a render function gives, but the page shows it.
+    [Theory(DisplayName = "port: a popup without an element reference returns the focus as it closes and goes, once a render has reached the page")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [Trait("Requirement", "FLT-FOC-07")]
+    public async Task A_popup_without_an_element_returns_the_focus_once_a_render_reached_the_page(bool reached, bool closes)
+    {
+        LateModuleRuntime runtime = new();
+        FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask);
+        behavior.SetInputs(new FocusManagerInputs { Open = true, DomReferenceId = "trigger" });
+        if (reached)
+        {
+            behavior.Prepare(null, null);
+        }
+
+        Assert.Empty(runtime.Imports);
+        if (closes)
+        {
+            behavior.SetInputs(new FocusManagerInputs { DomReferenceId = "trigger" });
+        }
+
+        await behavior.DisposeAsync();
+        runtime.Load();
+
+        Assert.Equal(reached ? ["returnFocus"] : [], runtime.Sent.Select(static call => call.Identifier));
+        Assert.Equal(reached ? 1 : 0, runtime.Imports.Count);
+    }
+
+    [Theory(DisplayName = "port: a popup that was never shown, or that the pointer left before its focus manager attached, returns no focus")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "FLT-FOC-07")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task An_unattached_popup_never_shown_or_left_by_the_pointer_returns_no_focus(bool shown)
+    {
+        LateModuleRuntime runtime = new();
+        FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask);
+        behavior.SetInputs(new FocusManagerInputs { Open = shown, DomReferenceId = "trigger" });
+        behavior.SetInputs(new FocusManagerInputs { DomReferenceId = "trigger", CloseEvent = shown ? new EventSnapshot { Type = "mouseleave" } : null });
+        runtime.Load();
+        await behavior.DisposeAsync();
+
+        Assert.Empty(runtime.Sent);
+    }
+
+    // Holds the import until the module has loaded; the popup has left the document by then.
+    private sealed class LateModuleRuntime : IJSRuntime, IJSObjectReference
+    {
+        private readonly TaskCompletionSource loaded = new();
+
+        public List<(string Identifier, string Options)> Sent { get; } = [];
+
+        // The capture ids the last call named, the popup's first.
+        public string?[]? Captured { get; private set; }
+
+        public List<string> Imports { get; } = [];
+
+        public void Load() => loaded.TrySetResult();
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
+
+        public async ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
+        {
+            Imports.Add(identifier);
+            await loaded.Task;
+            return string.Equals(identifier, "import", StringComparison.Ordinal) ? (TValue)(object)this : default!;
+        }
+
+        ValueTask<TValue> IJSObjectReference.InvokeAsync<TValue>(string identifier, object?[]? args) => Module<TValue>(identifier, args);
+
+        ValueTask<TValue> IJSObjectReference.InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => Module<TValue>(identifier, args);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+        private ValueTask<TValue> Module<TValue>(string identifier, object?[]? args)
+        {
+            Sent.Add((identifier, string.Join(' ', args?.OfType<string>() ?? [])));
+            Captured = args?.OfType<string?[]>().LastOrDefault();
+            return string.Equals(identifier, "attach", StringComparison.Ordinal) ? ValueTask.FromException<TValue>(new JSException("The element is gone.")) : ValueTask.FromResult(default(TValue)!);
+        }
+    }
+
+    // Loses the first import with the connection: it is never answered, and the watch's question, which the page answers, proves
+    // it lost (decision record 21).
+    private sealed class ProvenLostImportRuntime : IJSRuntime, IJSObjectReference
+    {
+        private readonly TaskCompletionSource late = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int imports;
+
+        public System.Collections.Concurrent.ConcurrentQueue<(string Identifier, string Options)> Sent { get; } = new();
+
+        public Task Late => late.Task;
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
+        {
+            if (string.Equals(identifier, "import", StringComparison.Ordinal) && Interlocked.Increment(ref imports) == 1)
+            {
+                TaskCompletionSource<TValue> lost = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                cancellationToken.Register(() => lost.TrySetCanceled(cancellationToken));
+                return new ValueTask<TValue>(lost.Task);
+            }
+
+            return string.Equals(identifier, "import", StringComparison.Ordinal) ? ValueTask.FromResult((TValue)(object)this) : ValueTask.FromResult(default(TValue)!);
+        }
+
+        ValueTask<TValue> IJSObjectReference.InvokeAsync<TValue>(string identifier, object?[]? args) => Module<TValue>(identifier, args);
+
+        ValueTask<TValue> IJSObjectReference.InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => Module<TValue>(identifier, args);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+        private ValueTask<TValue> Module<TValue>(string identifier, object?[]? args)
+        {
+            Sent.Enqueue((identifier, string.Join(' ', args?.OfType<string>() ?? [])));
+            if (string.Equals(identifier, "updateByElement", StringComparison.Ordinal))
+            {
+                late.TrySetResult();
+            }
+
+            return string.Equals(identifier, "attach", StringComparison.Ordinal) ? ValueTask.FromResult((TValue)(object)this) : ValueTask.FromResult(default(TValue)!);
+        }
+    }
+
+    // Loses the first import: the interop cancels it once its time limit has passed, as for a circuit whose watch gave up
+    // (decision record 21).
+    private sealed class LostImportRuntime : IJSRuntime, IJSObjectReference
+    {
+        private readonly TaskCompletionSource<IJSObjectReference> lost = new();
+        private int imports;
+
+        public System.Collections.Concurrent.ConcurrentQueue<(string Identifier, string Options)> Sent { get; } = new();
+
+        public void LoseImport() => lost.SetCanceled(CancellationToken.None);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => Answer<TValue>(identifier, args);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => Answer<TValue>(identifier, args);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+        private async ValueTask<TValue> Answer<TValue>(string identifier, object?[]? args)
+        {
+            if (string.Equals(identifier, "import", StringComparison.Ordinal))
+            {
+                return ++imports == 1 ? (TValue)await lost.Task : (TValue)(object)this;
+            }
+
+            Sent.Enqueue((identifier, string.Join(' ', args?.OfType<string>() ?? [])));
+            return string.Equals(identifier, "attach", StringComparison.Ordinal) ? (TValue)(object)this : default!;
+        }
+    }
+#pragma warning restore BL0016
+
     private async Task<IRenderedComponent<TestFocusManaged>> RenderAttachedAsync(Func<EventSnapshot, Task<bool>>? onFocusOutClose = null)
     {
         IRenderedComponent<TestFocusManaged> managed = test.Context.Render<TestFocusManaged>(p => p.Add(x => x.OnFocusOutClose, onFocusOutClose));

@@ -16,9 +16,6 @@ internal sealed class RenderWorkspace
     [ThreadStatic]
     private static int s_poolCount;
 
-    [ThreadStatic]
-    private static RenderWorkspace? s_lastMergedOwner;
-
     private RenderWorkspace? next;
     private AttributeList? hostWrapperAttributes;
     private List<KeyValuePair<string, object?>>? componentParameters;
@@ -36,8 +33,6 @@ internal sealed class RenderWorkspace
 
     public RenderTreeBuilder Scratch => scratch ??= new RenderTreeBuilder();
 
-    public static AttributeList LastMerged => (s_lastMergedOwner ??= new RenderWorkspace()).Merged;
-
     public static RenderWorkspace Rent()
     {
         RenderWorkspace? workspace = s_head;
@@ -52,12 +47,15 @@ internal sealed class RenderWorkspace
         return new RenderWorkspace();
     }
 
+    // A pooled workspace lives as long as its thread. A handler or a fragment left in it would keep the component it belongs
+    // to, and on Server that component's circuit, until another part happens to render on the same thread.
     public static void Return(RenderWorkspace workspace)
     {
-        s_lastMergedOwner = workspace;
         workspace.PartAttributes.Clear();
+        workspace.Merged.Clear();
         workspace.hostWrapperAttributes?.Clear();
         workspace.componentParameters?.Clear();
+        workspace.scratch?.Clear();
         if (s_poolCount < MaxPoolDepth)
         {
             workspace.next = s_head;

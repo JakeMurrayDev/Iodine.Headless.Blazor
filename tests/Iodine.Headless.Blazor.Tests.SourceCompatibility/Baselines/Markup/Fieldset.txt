@@ -1,0 +1,6 @@
+FieldsetRoot: <fieldset aria-labelledby="id1">
+  FieldsetLegend: <div id="id1">
+    "Legend"
+FieldsetRoot: <fieldset aria-labelledby="id2" data-disabled disabled>
+  FieldsetLegend: <div data-disabled id="id2">
+    "Disabled"

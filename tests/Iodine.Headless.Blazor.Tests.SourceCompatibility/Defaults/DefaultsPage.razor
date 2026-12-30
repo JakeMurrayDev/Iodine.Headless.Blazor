@@ -1,0 +1,197 @@
+@* One part per case with nothing set but what it needs to render, and the parameter under test on it. *@
+@switch (Part)
+{
+    case "TooltipProvider" or "TooltipTrigger" or "TooltipPositioner":
+        <TooltipProvider @attributes="@On("TooltipProvider")">
+            <TooltipRoot TPayload="NoPayload" DefaultOpen="true">
+                <TooltipTrigger TPayload="NoPayload" @attributes="@On("TooltipTrigger")">Open</TooltipTrigger>
+                <TooltipPortal><TooltipPositioner @attributes="@On("TooltipPositioner")"><TooltipPopup><TooltipArrow />Text</TooltipPopup></TooltipPositioner></TooltipPortal>
+            </TooltipRoot>
+        </TooltipProvider>
+        break;
+    case "PreviewCardTrigger" or "PreviewCardPositioner":
+        <PreviewCardRoot TPayload="NoPayload" DefaultOpen="true">
+            <PreviewCardTrigger TPayload="NoPayload" @attributes="@On("PreviewCardTrigger")">Open</PreviewCardTrigger>
+            <PreviewCardPortal><PreviewCardPositioner @attributes="@On("PreviewCardPositioner")"><PreviewCardPopup><PreviewCardArrow />Text</PreviewCardPopup></PreviewCardPositioner></PreviewCardPortal>
+        </PreviewCardRoot>
+        break;
+    case "PopoverRoot" or "PopoverTrigger opening on hover" or "PopoverPositioner":
+        <PopoverRoot TPayload="NoPayload" DefaultOpen="true" @attributes="@On("PopoverRoot")">
+            <PopoverTrigger TPayload="NoPayload" OpenOnHover="true" @attributes="@On("PopoverTrigger opening on hover")">Open</PopoverTrigger>
+            <PopoverPortal><PopoverPositioner @attributes="@On("PopoverPositioner")"><PopoverPopup><PopoverArrow />Text</PopoverPopup></PopoverPositioner></PopoverPortal>
+        </PopoverRoot>
+        break;
+    case "MenuRoot" or "MenuTrigger" or "MenuTrigger opening on hover" or "MenuPositioner" or "MenuSubmenuTrigger":
+        <MenuRoot TPayload="NoPayload" DefaultOpen="true" @attributes="@On("MenuRoot")">
+            <MenuTrigger TPayload="NoPayload" OpenOnHover="@(Part == "MenuTrigger opening on hover" ? true : null)" @attributes="@(On("MenuTrigger") ?? On("MenuTrigger opening on hover"))">Open</MenuTrigger>
+            <MenuPortal>
+                <MenuPositioner @attributes="@On("MenuPositioner")">
+                    <MenuPopup><MenuArrow /><MenuSubmenuRoot><MenuSubmenuTrigger @attributes="@On("MenuSubmenuTrigger")">More</MenuSubmenuTrigger></MenuSubmenuRoot></MenuPopup>
+                </MenuPositioner>
+            </MenuPortal>
+        </MenuRoot>
+        break;
+    case "ContextMenuPositioner" or "ContextMenuSubmenuTrigger":
+        <ContextMenuRoot DefaultOpen="true">
+            <ContextMenuTrigger>Area</ContextMenuTrigger>
+            <ContextMenuPortal>
+                <ContextMenuPositioner @attributes="@On("ContextMenuPositioner")">
+                    <ContextMenuPopup><ContextMenuArrow /><ContextMenuSubmenuRoot><ContextMenuSubmenuTrigger @attributes="@On("ContextMenuSubmenuTrigger")">More</ContextMenuSubmenuTrigger></ContextMenuSubmenuRoot></ContextMenuPopup>
+                </ContextMenuPositioner>
+            </ContextMenuPortal>
+        </ContextMenuRoot>
+        break;
+    case "ContextMenuPositioner with its offsets":
+        <ContextMenuRoot DefaultOpen="true">
+            <ContextMenuTrigger>Area</ContextMenuTrigger>
+            <ContextMenuPortal><ContextMenuPositioner SideOffset="-5" AlignOffset="2" @attributes="@On(Part)"><ContextMenuPopup>Text</ContextMenuPopup></ContextMenuPositioner></ContextMenuPortal>
+        </ContextMenuRoot>
+        break;
+    case "ContextMenuPositioner in a submenu":
+        <ContextMenuRoot DefaultOpen="true">
+            <ContextMenuTrigger>Area</ContextMenuTrigger>
+            <ContextMenuPortal>
+                <ContextMenuPositioner>
+                    <ContextMenuPopup>
+                        <ContextMenuSubmenuRoot DefaultOpen="true">
+                            <ContextMenuSubmenuTrigger>More</ContextMenuSubmenuTrigger>
+                            <ContextMenuPortal><ContextMenuPositioner @attributes="@On(Part)"><ContextMenuPopup><ContextMenuArrow /></ContextMenuPopup></ContextMenuPositioner></ContextMenuPortal>
+                        </ContextMenuSubmenuRoot>
+                    </ContextMenuPopup>
+                </ContextMenuPositioner>
+            </ContextMenuPortal>
+        </ContextMenuRoot>
+        break;
+    case "NavigationMenuRoot" or "NavigationMenuPositioner":
+        <NavigationMenuRoot DefaultValue="@(Part == "NavigationMenuPositioner" ? "a" : null)" @attributes="@On("NavigationMenuRoot")">
+            <NavigationMenuList><NavigationMenuItem Value="@("a")"><NavigationMenuTrigger>Open</NavigationMenuTrigger><NavigationMenuContent>Text</NavigationMenuContent></NavigationMenuItem></NavigationMenuList>
+            <NavigationMenuPortal><NavigationMenuPositioner @attributes="@On("NavigationMenuPositioner")"><NavigationMenuPopup><NavigationMenuArrow /><NavigationMenuViewport /></NavigationMenuPopup></NavigationMenuPositioner></NavigationMenuPortal>
+        </NavigationMenuRoot>
+        break;
+    case "SelectPositioner":
+        <SelectRoot TValue="string" DefaultOpen="true">
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectPortal><SelectPositioner AlignItemWithTrigger="false" @attributes="@On("SelectPositioner")"><SelectPopup><SelectArrow /></SelectPopup></SelectPositioner></SelectPortal>
+        </SelectRoot>
+        break;
+    case "ComboboxPositioner":
+        <ComboboxRoot Items="@(["a"])" DefaultOpen="true">
+            <ComboboxInput />
+            <ComboboxPortal><ComboboxPositioner @attributes="@On("ComboboxPositioner")"><ComboboxPopup><ComboboxArrow /></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+        </ComboboxRoot>
+        break;
+    case "AutocompletePositioner":
+        <AutocompleteRoot Items="@(["a"])" DefaultOpen="true">
+            <AutocompleteInput />
+            <AutocompletePortal><AutocompletePositioner @attributes="@On("AutocompletePositioner")"><AutocompletePopup><AutocompleteArrow /></AutocompletePopup></AutocompletePositioner></AutocompletePortal>
+        </AutocompleteRoot>
+        break;
+    case "ToastProvider" or "ToastRoot" or "ToastPositioner":
+        <ToastProvider Manager="manager" @attributes="@On("ToastProvider")">
+            <ToastPortal>
+                <ToastViewport TData="string">
+                    <ToastsContent Context="toasts">
+                        @foreach (ToastObject<string> toast in toasts)
+                        {
+                            <ToastPositioner Toast="toast" @attributes="@On("ToastPositioner")"><ToastRoot Toast="toast" @attributes="@On("ToastRoot")"><ToastArrow /></ToastRoot></ToastPositioner>
+                        }
+                    </ToastsContent>
+                </ToastViewport>
+            </ToastPortal>
+        </ToastProvider>
+        break;
+    case "MenuPositioner in a submenu":
+        <MenuRoot TPayload="NoPayload" DefaultOpen="true">
+            <MenuTrigger TPayload="NoPayload">Open</MenuTrigger>
+            <MenuPortal>
+                <MenuPositioner>
+                    <MenuPopup>
+                        <MenuSubmenuRoot DefaultOpen="true">
+                            <MenuSubmenuTrigger>More</MenuSubmenuTrigger>
+                            <MenuPortal><MenuPositioner @attributes="@On(Part)"><MenuPopup><MenuArrow /></MenuPopup></MenuPositioner></MenuPortal>
+                        </MenuSubmenuRoot>
+                    </MenuPopup>
+                </MenuPositioner>
+            </MenuPortal>
+        </MenuRoot>
+        break;
+    case "MenuPositioner in a menubar" or "MenuPositioner in a vertical menubar":
+        <Menubar Orientation="@(Part.Contains("vertical") ? Orientation.Vertical : Orientation.Horizontal)">
+            <MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                <MenuTrigger TPayload="NoPayload">Open</MenuTrigger>
+                <MenuPortal><MenuPositioner @attributes="@On(Part)"><MenuPopup><MenuArrow /></MenuPopup></MenuPositioner></MenuPortal>
+            </MenuRoot>
+        </Menubar>
+        break;
+    case "DialogRoot":
+        <DialogRoot TPayload="NoPayload" DefaultOpen="true" @attributes="@On("DialogRoot")"><DialogPortal><DialogPopup>Text</DialogPopup></DialogPortal></DialogRoot>
+        break;
+    case "DrawerRoot" or "DrawerSwipeArea":
+        <DrawerRoot TPayload="NoPayload" DefaultOpen="true" @attributes="@On("DrawerRoot")">
+            <DrawerSwipeArea @attributes="@On("DrawerSwipeArea")" />
+            <DrawerPortal><DrawerViewport><DrawerPopup>Text</DrawerPopup></DrawerViewport></DrawerPortal>
+        </DrawerRoot>
+        break;
+    case "FieldError":
+        <FieldRoot><FieldControl /><FieldError @attributes="@On(Part)">Error</FieldError></FieldRoot>
+        break;
+    case "NumberFieldRoot":
+        <NumberFieldRoot DefaultValue="5" @attributes="@On("NumberFieldRoot")"><NumberFieldInput /></NumberFieldRoot>
+        break;
+    case "OtpFieldRoot":
+        <OtpFieldRoot Length="2" DefaultValue="1" @attributes="@On("OtpFieldRoot")"><OtpFieldInput /><OtpFieldInput /></OtpFieldRoot>
+        break;
+    case "ScrollAreaRoot":
+        <ScrollAreaRoot @attributes="@On("ScrollAreaRoot")"><ScrollAreaViewport><ScrollAreaContent>Text</ScrollAreaContent></ScrollAreaViewport></ScrollAreaRoot>
+        break;
+    case "SliderRoot":
+        <SliderRoot @attributes="@On("SliderRoot")"><SliderControl><SliderTrack><SliderThumb /></SliderTrack></SliderControl></SliderRoot>
+        break;
+    case "ToolbarSeparator":
+        <ToolbarRoot><ToolbarButton>One</ToolbarButton><ToolbarSeparator @attributes="@On("ToolbarSeparator")" /></ToolbarRoot>
+        break;
+    case "AccordionPanel":
+        <AccordionRoot TValue="string"><AccordionItem Value="@("a")"><AccordionHeader><AccordionTrigger>Closed</AccordionTrigger></AccordionHeader><AccordionPanel @attributes="@On("AccordionPanel")">Text</AccordionPanel></AccordionItem></AccordionRoot>
+        break;
+    case "CollapsibleTrigger":
+        <CollapsibleRoot><CollapsibleTrigger @attributes="@On("CollapsibleTrigger")">Closed</CollapsibleTrigger></CollapsibleRoot>
+        break;
+    case "AutocompleteRoot":
+        <AutocompleteRoot Items="@(["a"])" DefaultValue="a" DefaultOpen="true" Inline="true" @attributes="@On("AutocompleteRoot")">
+            <AutocompleteInput /><AutocompleteList><ItemContent Context="item"><AutocompleteItem Value="item.Value">@item.Value</AutocompleteItem></ItemContent></AutocompleteList>
+        </AutocompleteRoot>
+        break;
+    case "MenuFilterProvider":
+        <MenuFilterProvider DefaultValue="n" @attributes="@On("MenuFilterProvider")">
+            <MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                <MenuTrigger TPayload="NoPayload">Filter</MenuTrigger>
+                <MenuPortal><MenuPositioner><MenuPopup><MenuInput /><MenuList><MenuItem>New</MenuItem></MenuList></MenuPopup></MenuPositioner></MenuPortal>
+            </MenuRoot>
+        </MenuFilterProvider>
+        break;
+    case "AvatarFallback":
+        <AvatarRoot><AvatarFallback @attributes="@On("AvatarFallback")">JM</AvatarFallback></AvatarRoot>
+        break;
+    default:
+        throw new InvalidOperationException($"No case for {Part}.");
+}
+
+@code {
+    private readonly ToastManager<string> manager = new();
+
+    [Parameter, EditorRequired]
+    public string Part { get; set; } = string.Empty;
+
+    [Parameter]
+    public IReadOnlyDictionary<string, object>? Values { get; set; }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && Part.StartsWith("Toast", StringComparison.Ordinal))
+        {
+            manager.Add(new ToastObject<string> { Id = "a", Title = "Saved" });
+        }
+    }
+
+    private IReadOnlyDictionary<string, object>? On(string part) => part == Part ? Values : null;
+}

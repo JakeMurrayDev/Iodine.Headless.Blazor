@@ -1,0 +1,43 @@
+<PopoverTrigger Handle="handle" Payload="@user" Disabled="false" NativeButton="true" OpenOnHover="true" Delay="300" CloseDelay="100" id="profile">Profile</PopoverTrigger>
+<PopoverRoot Handle="handle" DefaultOpen="false" DefaultTriggerId="profile" Modal="@ModalValue.TrapFocus" OnOpenChange="@(args => open = args.Value)" OnOpenChangeComplete="@(_ => { })">
+    <PayloadContent Context="shown">
+        <PopoverPortal Container="@container" KeepMounted="true">
+            <PopoverBackdrop />
+            <PopoverPositioner Side="Side.InlineEnd" Align="Align.Center" SideOffset="8" AlignOffset="@(new Offset(AnchorWidth: 0.5))" Anchor="@container" ArrowPadding="5" Sticky="false"
+                               CollisionAvoidance="@(new CollisionAvoidance(CollisionAvoidanceMode.None))" CollisionPadding="5" CollisionBoundary="@(new[] { container })"
+                               DisableAnchorTracking="false" PositionMethod="PositionMethod.Absolute">
+                <PopoverPopup InitialFocus="@container" FinalFocus="false">
+                    <PopoverArrow />
+                    <PopoverViewport>
+                        <PopoverTitle>@shown.Name</PopoverTitle>
+                        <PopoverDescription>@shown.Age</PopoverDescription>
+                        <PopoverClose Disabled="false" NativeButton="true">Close</PopoverClose>
+                    </PopoverViewport>
+                </PopoverPopup>
+            </PopoverPositioner>
+        </PopoverPortal>
+    </PayloadContent>
+</PopoverRoot>
+<PopoverRoot TPayload="NoPayload" @bind-Open="open" TriggerId="@triggerId" @ref="root">
+    <PopoverTrigger TPayload="NoPayload">Open</PopoverTrigger>
+    <PopoverPortal><PopoverPositioner><PopoverPopup InitialFocusResolver="@(_ => null)" FinalFocusResolver="@(_ => null)" /></PopoverPositioner></PopoverPortal>
+</PopoverRoot>
+<div @ref="container"></div>
+
+@code {
+    private readonly PopoverHandle<User> handle = new();
+    private readonly User user = new("Ana", 30);
+    private PopoverRoot<NoPayload>? root;
+    private ElementReference container;
+    private string? triggerId;
+    private bool open;
+
+    private async Task CloseAsync()
+    {
+        triggerId = null;
+        await root!.CloseAsync();
+        root.Unmount();
+    }
+
+    private readonly record struct User(string Name, int Age);
+}

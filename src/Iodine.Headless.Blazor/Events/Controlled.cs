@@ -43,6 +43,10 @@ public sealed class Controlled<T>
     private bool initialized;
     private bool isControlled;
     private bool controlledSupplied;
+
+    // Whether the parameters were set since the last request began, and the request whose answer waits for a render (HoldUntilAnswered).
+    private bool answered;
+    private HeldRequest? held;
     private T controlledValue = default!;
     private T uncontrolledValue = default!;
     private bool initialDefaultSupplied;
@@ -97,6 +101,17 @@ public sealed class Controlled<T>
     /// </value>
     public T Value => isControlled && controlledSupplied ? controlledValue : uncontrolledValue;
 
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render".
+    /// <summary>Gets a value indicating whether the render that brings the last request's answer is held back.</summary>
+    internal bool AwaitsAnswer => held is not null;
+
+    /// <summary>Gets a value indicating whether the parameters were set since the last request's callbacks began, or it had none to answer it.</summary>
+    internal bool Answered => answered;
+
+    /// <summary>Gets the value the next request starts from.</summary>
+    /// <value>The value of the last request while the render that brings its answer is held back; otherwise, <see cref="Value"/>.</value>
+    internal T Latest => held is { } request ? request.Value : Value;
+
     /// <summary>
     /// Reads the value and default parameters from a parameter set.
     /// </summary>
@@ -127,6 +142,8 @@ public sealed class Controlled<T>
     {
         controlledSupplied = valueSupplied;
         controlledValue = valueSupplied ? value : default!;
+        answered = true;
+        held = null;
         if (!initialized)
         {
             initialized = true;
@@ -202,6 +219,7 @@ public sealed class Controlled<T>
     public Task<bool> NotifyAsync(T value, ChangeEventDetails details, EventCallback<ValueChangeEventArgs<T>> onValueChange)
     {
         ArgumentNullException.ThrowIfNull(details);
+        answered = !onValueChange.HasDelegate;
         if (!onValueChange.HasDelegate)
         {
             return details.IsCanceled ? s_falseTask : s_trueTask;
@@ -226,6 +244,7 @@ public sealed class Controlled<T>
         if (!valueChanged.HasDelegate)
         {
             SetValueIfUncontrolled(value);
+            HoldUntilAnswered(value);
             return Task.CompletedTask;
         }
 
@@ -275,16 +294,105 @@ public sealed class Controlled<T>
         return RequestSlowAsync(value, details, onValueChange, valueChanged, nativeTextEdit);
     }
 
+    /// <summary>Runs <see cref="NotifyAsync"/> for a part that has to know how long the callback runs.</summary>
+    /// <param name="value">The requested value.</param>
+    /// <param name="details">The request's details.</param>
+    /// <param name="onValueChange">The consumer's change callback.</param>
+    /// <param name="callback">The callback's task. Its failure is observed here.</param>
+    /// <returns>The task of <see cref="NotifyAsync"/>.</returns>
+    internal Task<bool> NotifyTrackedAsync(T value, ChangeEventDetails details, EventCallback<ValueChangeEventArgs<T>> onValueChange, out Task callback)
+    {
+        callback = Task.CompletedTask;
+        if (!onValueChange.HasDelegate)
+        {
+            return NotifyAsync(value, details, onValueChange);
+        }
+
+        answered = false;
+        callback = onValueChange.InvokeAsync(new ValueChangeEventArgs<T>(value, details));
+        return NotifySlowAsync(callback, details);
+    }
+
+    /// <summary>Runs <see cref="CommitAsync"/> for a part that has to know how long the callback runs.</summary>
+    /// <param name="value">The value to commit.</param>
+    /// <param name="valueChanged">The binding callback of <c>@bind-Value</c>.</param>
+    /// <param name="callback">The callback's task. Its failure is observed here.</param>
+    /// <returns>The task of <see cref="CommitAsync"/>.</returns>
+    internal Task CommitTrackedAsync(T value, EventCallback<T> valueChanged, out Task callback)
+    {
+        callback = Task.CompletedTask;
+        if (!valueChanged.HasDelegate)
+        {
+            return CommitAsync(value, valueChanged);
+        }
+
+        answered = false;
+        callback = valueChanged.InvokeAsync(value);
+        return CommitSlowAsync(value, callback);
+    }
+
     private async Task<bool> NotifySlowAsync(T value, ChangeEventDetails details, EventCallback<ValueChangeEventArgs<T>> onValueChange)
     {
-        await SynchronousPart(onValueChange.InvokeAsync(new ValueChangeEventArgs<T>(value, details)));
+        await ConsumerTasks.SynchronousPart(onValueChange.InvokeAsync(new ValueChangeEventArgs<T>(value, details)), owner);
+        return !details.IsCanceled;
+    }
+
+    private async Task<bool> NotifySlowAsync(Task callback, ChangeEventDetails details)
+    {
+        await ConsumerTasks.SynchronousPart(callback, owner);
         return !details.IsCanceled;
     }
 
     private async Task CommitSlowAsync(T value, EventCallback<T> valueChanged)
     {
-        await SynchronousPart(valueChanged.InvokeAsync(value));
+        answered = false;
+        await ConsumerTasks.SynchronousPart(valueChanged.InvokeAsync(value), owner);
         SetValueIfUncontrolled(value);
+        HoldUntilAnswered(value);
+    }
+
+    private async Task CommitSlowAsync(T value, Task callback)
+    {
+        await ConsumerTasks.SynchronousPart(callback, owner);
+        SetValueIfUncontrolled(value);
+        HoldUntilAnswered(value);
+    }
+
+    // Blazor Server holds renders back while ten batches wait for the page's acknowledgement, so the consumer has stored the value and its
+    // parameter comes later. A second request in between starts from what the first one asked for, as in Base UI, where the consumer has
+    // rendered by then. What the part shows stays the consumer's value.
+    /// <summary>Keeps the requested value as the <see cref="Latest"/> one until the render that brings the consumer's answer has run.</summary>
+    /// <param name="value">The value the consumer's callbacks received.</param>
+    private void HoldUntilAnswered(T value)
+    {
+        // No callback, no answer: a consumer without one renders nothing for the request.
+        if (answered || !isControlled || owner is not IControlledValueOwner part)
+        {
+            return;
+        }
+
+        Task answer = part.ReachAnswerAsync(this);
+        if (answer.IsCompleted)
+        {
+            return;
+        }
+
+        bool waits = ReferenceEquals(held?.Answer, answer);
+        held = new HeldRequest(value, answer);
+        if (!waits)
+        {
+            _ = TakeAnswerAsync(answer);
+        }
+    }
+
+    // A parameter has ended the wait by then; without one the consumer kept its value.
+    private async Task TakeAnswerAsync(Task answer)
+    {
+        await answer;
+        if (ReferenceEquals(held?.Answer, answer))
+        {
+            held = null;
+        }
     }
 
     private async Task<bool> RequestSlowAsync(
@@ -306,25 +414,6 @@ public sealed class Controlled<T>
         }
 
         return false;
-    }
-
-    // ADR 16 rule 7: the two requests' halves await this instead of holding the callback's task in a local, which a Debug
-    // build hoists into their state machines (16 B per keystroke in combobox.virtualize.spec.ts's budget on Server).
-    /// <summary>Returns what a request waits for of a consumer callback: its synchronous part only.</summary>
-    /// <param name="callback">The task the consumer's callback returned.</param>
-    /// <returns>
-    /// <paramref name="callback"/> when it has completed, so a failure of its synchronous part fails the request; otherwise a
-    /// completed task, after handing the rest to the dispatch that started the request or to this value's owner.
-    /// </returns>
-    private Task SynchronousPart(Task callback)
-    {
-        if (callback.IsCompleted)
-        {
-            return callback;
-        }
-
-        ConsumerTasks.Defer(callback, owner);
-        return Task.CompletedTask;
     }
 
     // Base UI compares JSON serializations (EVD-EDGE-02/03), which the port cannot produce for an arbitrary T without
@@ -370,4 +459,6 @@ public sealed class Controlled<T>
             DevelopmentWarnings.Write(logger!, message);
         }
     }
+
+    private sealed record HeldRequest(T Value, Task Answer);
 }

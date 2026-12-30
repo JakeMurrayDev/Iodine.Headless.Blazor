@@ -2,7 +2,7 @@ using Iodine.Headless.Blazor.Demo.Components;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// The services a consumer's Program.cs registers for the library's parts.
+// The library's services, registered in both Program.cs files: this process prerenders every page and runs the Server ones.
 builder.Services.AddIodineHeadlessBlazor();
 
 builder.Services.AddRazorComponents()

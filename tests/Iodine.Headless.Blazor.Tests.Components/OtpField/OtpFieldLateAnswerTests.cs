@@ -409,6 +409,50 @@ public sealed class OtpFieldLateAnswerTests : IDisposable
         Assert.Equal("12", validated[^1]);
     }
 
+    // A blur alone (a phone keyboard's "Done", FocusAsync, a script): no event the page tells C# of comes before it, and the
+    // Backspace behind the last digit still waits for the render that shows the code.
+    [Fact(DisplayName = "port: focus leaving the field validates the value an edit that still waits for a held back render leaves")]
+    [Trait("Requirement", "OTP-FRM-10")]
+    public async Task Focus_leaving_the_field_validates_the_value_an_edit_that_still_waits_leaves()
+    {
+        using FieldTestContext host = new();
+        BunitJSModuleInterop module = host.Context.JSInterop.SetupModule(OtpFieldTestContext.OtpFieldModulePath);
+        module.SetupModule("attach", _ => true).SetupVoid("update", _ => true).SetVoidResult();
+        List<string> log = [];
+        IRenderedComponent<BusyScreen<string>> cut = host.Context.Render<BusyScreen<string>>(p => p
+            .Add(x => x.Value, "12345")
+            .Add(x => x.ChildContent, screen => SliderTestContext.Part<FieldRoot>(field => field
+                .Add(x => x.ValidationMode, ValidationMode.OnBlur)
+                .Add(x => x.Validate, arguments =>
+                {
+                    log.Add($"validate {arguments.Value}");
+                    return ValueTask.FromResult<FieldValidationResult?>(((string)arguments.Value!).Length == 6 ? null : "Six digits.");
+                })
+                .Add(x => x.ChildContent, SliderTestContext.Part<OtpFieldRoot>(root => root
+                    .Add(x => x.Length, 6)
+                    .Add(x => x.Value, screen.Value)
+                    .Add(x => x.ValueChanged, screen.ValueChanged)
+                    .Add(x => x.OnValueComplete, EventCallback.Factory.Create<OtpFieldCompleteEventArgs>(this, args => log.Add($"complete {args.Value}")))
+                    .Add(x => x.ChildContent, OtpFieldTestContext.Slots(6)))))));
+        OtpFieldTwin twin = ((DotNetObjectReference<OtpFieldTwin>)module.Invocations["attach"][^1].Arguments[2]!).Value;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            twin.OnEdit(OtpFieldTestContext.EditJson(5, "input", "6", 1));
+            twin.OnEdit(OtpFieldTestContext.EditJson(5, "backspace", string.Empty, 2, follows: true));
+            twin.OnBlur("""{"index":5,"outside":true,"event":{"kind":"FocusEvent","type":"focusout"}}""");
+        });
+        for (int i = 0; i < 3; i++)
+        {
+            host.Module.Settle(cut);
+            await cut.InvokeAsync(() => { });
+        }
+
+        Assert.Equal("12345", cut.Instance.Value);
+        Assert.Equal(["complete 123456", "validate 12345"], log);
+        Assert.NotNull(cut.FindComponent<OtpFieldRoot>().Find("[data-invalid]"));
+    }
+
     [Fact(DisplayName = "port: text reported by the attach is not rendered over what the user types meanwhile")]
     [Trait("Requirement", "OTP-DOM-08")]
     public async Task Text_reported_by_the_attach_is_not_rendered_over_what_the_user_types_meanwhile()

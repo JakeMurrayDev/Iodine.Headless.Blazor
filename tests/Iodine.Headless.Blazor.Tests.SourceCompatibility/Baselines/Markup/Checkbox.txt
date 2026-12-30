@@ -1,0 +1,9 @@
+CheckboxRoot: <span aria-checked="true" data-checked id="id1" role="checkbox" tabindex="0">
+  CheckboxIndicator: <span data-checked>
+<input aria-hidden="true" checked id="id2" name="a" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: -1px; position: absolute" tabindex="-1" type="checkbox" value="on">
+CheckboxRoot: <span aria-checked="false" aria-readonly="true" aria-required="true" data-readonly data-required data-unchecked id="id3" role="checkbox" tabindex="0">
+  CheckboxIndicator: <span data-readonly data-required data-unchecked>
+<input aria-hidden="true" id="id4" required style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="-1" type="checkbox">
+CheckboxRoot: <span aria-checked="mixed" aria-disabled="true" data-disabled data-indeterminate id="id5" role="checkbox" tabindex="-1">
+  CheckboxIndicator: <span data-disabled data-indeterminate>
+<input aria-hidden="true" disabled id="id6" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="-1" type="checkbox">

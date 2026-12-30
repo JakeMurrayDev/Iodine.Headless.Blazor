@@ -12,6 +12,7 @@
     trigger. `setup=detached`: the three triggers in the bar bound by a handle to one Root outside it; `setup=multiple`:
     the three triggers inside one Root in the bar (DetachedTriggerMenubar, MultipleContainedTriggersMenubar); the Root
     renders the menu its trigger's payload names (`file`, `edit`, `view`), its open changes in `data-file-changes`.
+    `hover=false` gives the triggers of the three setups `OpenOnHover="false"`.
     `case=first-disabled`: a bar whose File trigger is disabled, then Edit. `case=consumer`: a bar whose File trigger has a consumer `onmousedown` (calling PreventPartHandler() with
     `veto`) and `onclick`, recorded in `data-handler-calls`. `case=disabled-open`: a disabled bar
     whose File menu is held open by `Open`, its item recording its clicks (`data-item-clicks`). `case=triggerless`: an
@@ -134,9 +135,9 @@
     @if (Query("setup") == "detached")
     {
         <Menubar @ref="bar" Orientation="@orientation" LoopFocus="@loopFocus" Disabled="@disabled" style="max-width: 25vw; display: flex">
-            <MenuTrigger TPayload="string" @ref="fileShared" Handle="handle" Payload="@("file")" data-testid="file-trigger">File</MenuTrigger>
-            <MenuTrigger TPayload="string" @ref="editShared" Handle="handle" Payload="@("edit")" data-testid="edit-trigger">Edit</MenuTrigger>
-            <MenuTrigger TPayload="string" @ref="viewShared" Handle="handle" Payload="@("view")" data-testid="view-trigger">View</MenuTrigger>
+            <MenuTrigger TPayload="string" @ref="fileShared" Handle="handle" OpenOnHover="@openOnHover" Payload="@("file")" data-testid="file-trigger">File</MenuTrigger>
+            <MenuTrigger TPayload="string" @ref="editShared" Handle="handle" OpenOnHover="@openOnHover" Payload="@("edit")" data-testid="edit-trigger">Edit</MenuTrigger>
+            <MenuTrigger TPayload="string" @ref="viewShared" Handle="handle" OpenOnHover="@openOnHover" Payload="@("view")" data-testid="view-trigger">View</MenuTrigger>
         </Menubar>
         <MenuRoot TPayload="string" @ref="shared" Handle="handle" OnOpenChange="RecordShared" PayloadContent="@DynamicMenu" />
     }
@@ -144,9 +145,9 @@
     {
         <Menubar @ref="bar" Orientation="@orientation" LoopFocus="@loopFocus" Disabled="@disabled" style="max-width: 25vw; display: flex">
             <MenuRoot TPayload="string" @ref="shared" OnOpenChange="RecordShared" PayloadContent="@DynamicMenu">
-                <MenuTrigger TPayload="string" @ref="fileShared" Payload="@("file")" data-testid="file-trigger">File</MenuTrigger>
-                <MenuTrigger TPayload="string" @ref="editShared" Payload="@("edit")" data-testid="edit-trigger">Edit</MenuTrigger>
-                <MenuTrigger TPayload="string" @ref="viewShared" Payload="@("view")" data-testid="view-trigger">View</MenuTrigger>
+                <MenuTrigger TPayload="string" @ref="fileShared" OpenOnHover="@openOnHover" Payload="@("file")" data-testid="file-trigger">File</MenuTrigger>
+                <MenuTrigger TPayload="string" @ref="editShared" OpenOnHover="@openOnHover" Payload="@("edit")" data-testid="edit-trigger">Edit</MenuTrigger>
+                <MenuTrigger TPayload="string" @ref="viewShared" OpenOnHover="@openOnHover" Payload="@("view")" data-testid="view-trigger">View</MenuTrigger>
             </MenuRoot>
         </Menubar>
     }
@@ -154,7 +155,7 @@
     {
     <Menubar @ref="bar" Orientation="@orientation" LoopFocus="@loopFocus" Disabled="@disabled" style="max-width: 25vw; display: flex">
         <MenuRoot TPayload="NoPayload" @ref="file" OnOpenChange="RecordFile">
-            <MenuTrigger TPayload="NoPayload" @ref="fileTrigger" data-testid="file-trigger">File</MenuTrigger>
+            <MenuTrigger TPayload="NoPayload" @ref="fileTrigger" OpenOnHover="@openOnHover" data-testid="file-trigger">File</MenuTrigger>
             <MenuPortal>
                 <MenuPositioner data-testid="file-menu">
                     <MenuPopup class="@PopupClass">@FileItems</MenuPopup>
@@ -162,7 +163,7 @@
             </MenuPortal>
         </MenuRoot>
         <MenuRoot TPayload="NoPayload" @ref="edit" OnOpenChange="@((ValueChangeEventArgs<bool> args) => Record(editChanges, args))">
-            <MenuTrigger TPayload="NoPayload" @ref="editTrigger" data-testid="edit-trigger">Edit</MenuTrigger>
+            <MenuTrigger TPayload="NoPayload" @ref="editTrigger" OpenOnHover="@openOnHover" data-testid="edit-trigger">Edit</MenuTrigger>
             <MenuPortal>
                 <MenuPositioner data-testid="edit-menu">
                     <MenuPopup class="@PopupClass">@EditItems</MenuPopup>
@@ -170,7 +171,7 @@
             </MenuPortal>
         </MenuRoot>
         <MenuRoot TPayload="NoPayload" @ref="view" OnOpenChange="@((ValueChangeEventArgs<bool> args) => Record(viewChanges, args))">
-            <MenuTrigger TPayload="NoPayload" @ref="viewTrigger" data-testid="view-trigger">View</MenuTrigger>
+            <MenuTrigger TPayload="NoPayload" @ref="viewTrigger" OpenOnHover="@openOnHover" data-testid="view-trigger">View</MenuTrigger>
             <MenuPortal>
                 <MenuPositioner data-testid="view-menu">
                     <MenuPopup class="@PopupClass">@ViewItems</MenuPopup>
@@ -192,6 +193,7 @@
     private readonly List<string> handlerCalls = [];
     private bool triggerlessOpen = true;
     private bool animated;
+    private bool? openOnHover;
     private Menubar? bar;
     private MenuRoot<NoPayload>? file;
     private MenuRoot<NoPayload>? edit;
@@ -231,6 +233,7 @@
         disabled = QueryFlag("disabled") == true;
         direction = Query("dir") == "rtl" ? TextDirection.Rtl : TextDirection.Ltr;
         animated = QueryFlag("animated") == true;
+        openOnHover = QueryFlag("hover");
     }
 
     // `cancelSibling` (MBR-EVT-01): File's callback cancels its `sibling-open` close.

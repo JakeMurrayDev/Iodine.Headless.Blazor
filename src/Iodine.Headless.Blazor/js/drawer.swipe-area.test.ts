@@ -2,8 +2,8 @@
 // (DRW-PTR-25…31), the open movement of DRW-ALG-04 on the Popup, Backdrop and Provider, the outside-press gate and its
 // release guard (DRW-DIS-02). C# answers an open request by rendering the drawer open and sending the Popup and Backdrop in
 // an update, which the tests do by hand.
-import { afterEach, describe, expect, it } from 'vitest';
-import { attach, drawerVisualState, type DrawerOptions } from './drawer';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { attach, resetRequestsForTest, drawerVisualState, type DrawerOptions } from './drawer';
 import { attach as attachInteractions, getSession } from './interactions';
 import type { TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
@@ -13,6 +13,7 @@ const elements: HTMLElement[] = [];
 let tokenCount = 0;
 
 afterEach(() => {
+  resetRequestsForTest();
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }
@@ -59,7 +60,7 @@ interface Area {
   /** C#'s answer: the drawer renders open, and the update hands over the Popup and Backdrop. */
   opened(next?: Partial<DrawerOptions>): void;
   update(next: Partial<DrawerOptions>): void;
-  requests(): Array<{ open: boolean; event: { type: string } }>;
+  requests(): Array<{ request: number; open: boolean; event: { type: string } }>;
 }
 
 /** A closed drawer's swipe area opening it `left` (a drawer dismissed to the right), with a 100 by 100 px popup. */
@@ -239,6 +240,29 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
     expect(far.requests().map((request) => request.open)).toEqual([true]);
   });
 
+  // DRW-PTR-30 on Blazor Server (2026-12-16): the answer can also arrive during the gesture, a moment before the popup has a
+  // layout box (the portal's node is `display: none` until the `portal` module moves it). The release then waits for the box
+  // as one before the answer does, rather than resting on the 40 px fallback.
+  it('port: a release after the answer and before the popup has a box is judged against the popup once it has one', () => {
+    const release = (clientX: number) => {
+      const swiped = swipeArea();
+      Object.defineProperty(swiped.popup, 'offsetWidth', { value: 0, configurable: true });
+      pointer('pointerdown', swiped.area, 200, 0);
+      pointer('pointermove', swiped.area, 190, 0, 200);
+      pointer('pointermove', swiped.area, clientX, 0, 200);
+      swiped.opened({ answeredOpen: 1 });
+      pointer('pointerup', swiped.area, clientX, 0, 400);
+      expect(swiped.requests().map((request) => request.open)).toEqual([true]);
+
+      Object.defineProperty(swiped.popup, 'offsetWidth', { value: 100, configurable: true });
+      swiped.update({ frontmostHeight: 1 });
+      return swiped.requests().map((request) => request.open);
+    };
+
+    expect(release(155)).toEqual([true, false]);
+    expect(release(140)).toEqual([true]);
+  });
+
   // DRW-PTR-30 on Blazor Server, the side that does not commit on the fallback (the audit of 2026-12-01, F2): half of a
   // 60 px popup is 30 px, under the 40 px fallback, so a slow 35 px release before the popup has a size waits for the popup
   // the answer renders, and the drawer stays open, as Base UI's release against that popup opens it.
@@ -275,6 +299,24 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
     expect(requests().map((request) => request.open)).toEqual([true]);
   });
 
+  // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a swipe area given another element by `Render` keeps
+  // its C# half, which answers the newest open request it ran (`answeredOpen`), and gets a new handle. Numbered from one
+  // again, its requests passed for ones C# had answered.
+  it("port: a handle attached for a part's new element numbers its open requests after the old handle's", () => {
+    const old = swipeArea();
+    pointer('pointerdown', old.area, 200, 0);
+    pointer('pointermove', old.area, 150, 0);
+    pointer('pointerup', old.area, 150, 0);
+    const last = old.requests().at(-1)!.request;
+    handles.splice(0).forEach((handle) => handle.dispose());
+
+    const { area, requests } = swipeArea({ answeredOpen: last });
+    pointer('pointerdown', area, 200, 0);
+    pointer('pointermove', area, 150, 0);
+    expect(requests().map((request) => request.open)).toEqual([true]);
+    expect(requests()[0]!.request).toBeGreaterThan(last);
+  });
+
   // DRW-PTR-29, PTR-30 on Blazor Server (the audit of 2026-12-01, F7): a release that waits for the popup holds it at the
   // release's position once it renders open, as Base UI's popup follows the finger to the release. The judge then lets it
   // go to rest (open) or keeps it there until the close it asks for is answered.
@@ -305,7 +347,8 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
     await Promise.resolve();
     expect(movementX(staying.popup)).toBeCloseTo(40);
 
-    staying.opened({ answeredOpen: 1 });
+    // C# answers the request's own number; the swipe areas of the page number theirs from one line.
+    staying.opened({ answeredOpen: staying.requests()[0]!.request });
     expect(staying.requests().map((request) => request.open)).toEqual([true]);
     expect(staying.popup.style.getPropertyValue('--drawer-swipe-movement-x')).toBe('');
     expect(staying.popup.hasAttribute('data-swiping')).toBe(false);
@@ -465,6 +508,130 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
     expect(movementX(popup)).toBeCloseTo(50);
     expect(popup.hasAttribute('data-swiping')).toBe(true);
     pointer('pointerup', area, 150, 0);
+  });
+
+  // The review of the lost answers, 2026-12-17: a swipe whose open was lost with the connection was taken over by every later
+  // one, so none asked again. The take-over lasts until the open is known to be lost; from then on a swipe asks anew.
+  describe('an open lost with the connection', () => {
+    const start = (target: Area, to = 155): void => {
+      pointer('pointerdown', target.area, 200, 0);
+      pointer('pointermove', target.area, 190, 0, 200);
+      pointer('pointermove', target.area, to, 0, 200);
+    };
+    const swipe = (target: Area, to = 155): void => {
+      start(target, to);
+      pointer('pointerup', target.area, to, 0, 400);
+    };
+    const opens = (target: Area) => target.requests().map((request) => request.open);
+    /** An area whose first swipe was lost; C# answers the next question, five seconds after it. */
+    const lostSwipe = (): Area => {
+      const target = swipeArea();
+      target.fake.line.set('down');
+      swipe(target);
+      target.fake.line.set('up');
+      return target;
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('port: a swipe asks again once the open before it is known to be lost', async () => {
+      const lost = lostSwipe();
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      swipe(lost);
+
+      expect(opens(lost)).toEqual([true, true]);
+    });
+
+    it('port: swipes that follow each other after a lost open do not put off the next request', async () => {
+      const lost = lostSwipe();
+      for (let count = 0; count < 3; count += 1) {
+        await vi.advanceTimersByTimeAsync(2_000);
+        swipe(lost);
+      }
+
+      expect(opens(lost)).toEqual([true, true]);
+    });
+
+    it('port: a swipe takes over the open a slow server has not taken yet, however long it takes, and its answer judges the release', async () => {
+      const slow = swipeArea();
+      slow.fake.line.set('slow');
+      swipe(slow);
+      await vi.advanceTimersByTimeAsync(12_000);
+      swipe(slow);
+      expect(opens(slow)).toEqual([true]);
+
+      slow.fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(0);
+      slow.opened({ answeredOpen: 1 });
+
+      // 45 px of the 100 px popup fall short of half of it.
+      expect(opens(slow)).toEqual([true, false]);
+    });
+
+    it('port: a drawer opened after a lost swipe is not held at the release position of that swipe', async () => {
+      const lost = lostSwipe();
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      lost.popup.setAttribute('data-open', '');
+      await Promise.resolve();
+      lost.opened({ answeredOpen: 0 });
+
+      expect(lost.popup.style.getPropertyValue('--drawer-swipe-movement-x')).toBe('');
+      expect(lost.popup.hasAttribute('data-swiping')).toBe(false);
+      expect(opens(lost)).toEqual([true]);
+    });
+
+    it('port: the open after a lost one is asked for while the finger moves, as any other', async () => {
+      const lost = lostSwipe();
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      start(lost);
+
+      expect(opens(lost)).toEqual([true, true]);
+    });
+
+    it('port: a swipe that took a lost open over and ends after that is known asks at its release', async () => {
+      const lost = lostSwipe();
+      await vi.advanceTimersByTimeAsync(4_900);
+      start(lost);
+      await vi.advanceTimersByTimeAsync(200);
+
+      pointer('pointerup', lost.area, 155, 0, 400);
+
+      expect(opens(lost)).toEqual([true, true]);
+    });
+
+    it('port: a drawer whose close by a short swipe was lost returns to its place', async () => {
+      const lost = swipeArea();
+      swipe(lost);
+      lost.fake.line.set('down');
+      lost.opened({ answeredOpen: 1 });
+      expect(opens(lost)).toEqual([true, false]);
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(lost.popup.style.getPropertyValue('--drawer-swipe-movement-x')).not.toBe('');
+
+      lost.fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(3_000);
+
+      expect(lost.popup.style.getPropertyValue('--drawer-swipe-movement-x')).toBe('');
+    });
+
+    it('port: an open C# answered, and an area that left, are asked about no more', () => {
+      const answered = swipeArea();
+      swipe(answered, 100);
+      answered.opened({ answeredOpen: 1 });
+      const left = swipeArea();
+      swipe(left);
+      left.handle.dispose();
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 });
 

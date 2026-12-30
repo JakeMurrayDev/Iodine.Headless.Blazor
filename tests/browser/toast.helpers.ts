@@ -21,11 +21,13 @@ export async function openToast(page: Page, mode: RenderMode, query: Query = {},
 
 /**
  * Clicks the fixture's `add` button (Base UI's `Button`) and waits until the new toast is measured: the Root's `height`
- * report reached C#, so its handle has attached (the height is rendered as the root's `data-height`).
+ * report reached C#, so its handle has attached (the height is rendered as the root's `data-height`). The button then has
+ * the focus on every engine: WebKit, as Safari, does not focus a button the mouse clicks.
  */
 export async function addToast(page: Page, count?: number): Promise<Locator> {
   const before = await page.locator('[data-toast-id]').count();
   await page.getByTestId('add').click();
+  await page.getByTestId('add').focus();
   const expected = count ?? before + 1;
   await expect(page.locator('[data-toast-id]')).toHaveCount(expected);
   await expect(page.locator('[data-toast-id]:not([data-height])')).toHaveCount(0);

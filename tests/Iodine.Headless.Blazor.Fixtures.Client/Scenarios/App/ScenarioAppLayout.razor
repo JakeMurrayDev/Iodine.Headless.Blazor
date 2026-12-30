@@ -1,0 +1,32 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+@inherits LayoutComponentBase
+@inject NavigationManager Navigation
+
+@* The application's layout: it stays while the pages change, with a menu of links and the toasts. *@
+<ScenarioShell Name="scenario-app">
+    <nav aria-label="Main">
+        <a href="@Link("projects")">Projects</a>
+        <a href="@Link("settings")">Settings</a>
+        <a href="@Link("board")">Board</a>
+        <MenuRoot TPayload="NoPayload">
+            <MenuTrigger>Go to</MenuTrigger>
+            <MenuPortal>
+                <MenuPositioner>
+                    <MenuPopup class="sc sc-popup">
+                        <MenuLinkItem href="@Link("projects")" CloseOnClick="true" class="sc-item">Projects page</MenuLinkItem>
+                        <MenuLinkItem href="@Link("settings")" CloseOnClick="true" class="sc-item">Settings page</MenuLinkItem>
+                        <MenuItem @onclick="@(() => Navigation.NavigateTo(Link("board")))" class="sc-item">Board page</MenuItem>
+                    </MenuPopup>
+                </MenuPositioner>
+            </MenuPortal>
+        </MenuRoot>
+    </nav>
+    @Body
+</ScenarioShell>
+
+@code {
+    // The render mode is the address's second segment, so the links keep it.
+    private string Link(string page) =>
+        $"/scenario-app/{new Uri(Navigation.Uri).Segments[2].Trim('/')}/{page}";
+}

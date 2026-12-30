@@ -437,6 +437,84 @@ describe('the completion revision', () => {
   });
 });
 
+// ADR 04 Amendments 2026-12-29, "a reopen and a close the page never saw apart": both reached the page in one task, behind an exit it had ended.
+describe('a reopen and a close in one task behind a dropped exit', () => {
+  it.each([true, false])('port: the last close is reported completed, once (an update follows: %s)', async (follows) => {
+    const fake = createFakeTwin();
+    const panel = createPanel({ open: true });
+    const handle = attachTo(panel, fake, { open: true, mounted: true, status: 'idle', keepMounted: true, openRevision: 1 }) as TwinHandle & { resync(revision: number): void };
+    await renderOpen(panel, false);
+    void renderOpen(panel, true);
+    handle.resync(3);
+    await renderOpen(panel, false);
+    if (follows) {
+      update(handle, { open: false, mounted: true, status: 'idle', keepMounted: true, openRevision: 4 });
+    }
+    await flushTasks();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([
+      { open: false, revision: 2 },
+      { open: false, revision: 4 },
+    ]);
+  });
+});
+
+// ADR 04 Amendments 2026-12-29, "an open and a close the page never showed" (the second review's L1).
+describe('an open and a close the page never showed', () => {
+  const closed: Partial<CollapsibleOptions> = { open: false, mounted: false, status: 'idle', keepMounted: true, openRevision: 2 };
+
+  it.each([
+    ['one batch', 1, 'at once'],
+    ['one batch, and an update', 1, 'in the same task'],
+    ['one batch, and an update', 1, 'later'],
+    ['two batches in one task', 2, 'at once'],
+    ['two batches in one task, and an update', 2, 'in the same task'],
+    ['two batches in one task, and an update', 2, 'later'],
+  ] as const)('port: a kept panel is hidden at once, and its close is reported completed, once: %s (%i, %s)', async (_, batches, when) => {
+    const fake = createFakeTwin();
+    const panel = createPanel({ open: false });
+    panel.setAttribute('hidden', '');
+    const handle = attachTo(panel, fake, closed) as TwinHandle;
+    await flushTasks();
+    panel.removeAttribute('hidden');
+    if (batches === 2) {
+      void renderOpen(panel, true);
+      void renderOpen(panel, false);
+    }
+    const follow = () => update(handle, { ...closed, mounted: true, openRevision: 4 });
+    if (when === 'in the same task') {
+      follow();
+    }
+    await Promise.resolve();
+    expect(panel.hasAttribute('hidden')).toBe(true);
+    await flushTasks();
+    if (when === 'later') {
+      follow();
+    }
+    await flushTasks();
+
+    expect(panel.hasAttribute('hidden')).toBe(true);
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: false, revision: 4 }]);
+  });
+
+  it('port: a panel hidden until found is hidden so again, and a reveal is none of this', async () => {
+    const fake = createFakeTwin();
+    const panel = createPanel({ open: false });
+    attachTo(panel, fake, { ...closed, hiddenUntilFound: true });
+    await flushTasks();
+    // The browser takes `hidden` off as it reveals a match.
+    panel.removeAttribute('hidden');
+    await flushTasks();
+    expect(fake.reported('OnTransitionComplete')).toEqual([]);
+    expect(panel.hasAttribute('hidden')).toBe(false);
+
+    void renderOpen(panel, true);
+    await renderOpen(panel, false);
+    expect(panel.getAttribute('hidden')).toBe('until-found');
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: false, revision: 4 }]);
+  });
+});
+
 // The final review of 2026-12-03 (ADR 04 Amendments 2026-12-03): an attach whose count names an open state the panel does
 // not show took the panel's state as C#'s state at that count, so every later count named the opposite state and the panel
 // kept its ending status. C# answers each report it drops with `resync(count)`, as `answer` does here.

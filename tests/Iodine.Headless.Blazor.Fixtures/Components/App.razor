@@ -1,3 +1,4 @@
+@using Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
 <!DOCTYPE html>
 <html lang="en">
 
@@ -13,7 +14,16 @@
 </head>
 
 <body>
-    <Routes />
+    @* An application that is interactive as a whole (global interactivity, prerendered) under /scenario-app/{mode}; every
+       other address renders its islands from a static page. *@
+    @if (GlobalRenderMode is { } renderMode)
+    {
+        <ScenarioRoutes @rendermode="renderMode" />
+    }
+    else
+    {
+        <Routes />
+    }
     <ReconnectModal />
     @* Tags every prerendered fixture node before Blazor starts (ADR-02/1, issue 3): an attribute Blazor never rendered
        survives reconciliation and vanishes with replacement. *@
@@ -22,3 +32,15 @@
 </body>
 
 </html>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = null!;
+
+    private IComponentRenderMode? GlobalRenderMode => HttpContext.Request.Path.Value?.Split('/') switch
+    {
+        ["", "scenario-app", "server", ..] => InteractiveServer,
+        ["", "scenario-app", "wasm", ..] => InteractiveWebAssembly,
+        _ => null,
+    };
+}

@@ -240,20 +240,11 @@ public sealed class ContextMenuRoot : ComponentBase, IAsyncDisposable
             context.ElementsChanged -= OnElementsChanged;
         }
 
-        if (handle is not null)
-        {
-            await handle.DisposeAsync();
-        }
-
-        if (twin is not null)
-        {
-            await twin.DisposeAsync();
-        }
-
-        if (behavior is not null)
-        {
-            await behavior.DisposeAsync();
-        }
+        // Both at once, and the twin releases its handle: a twin that waited its turn would attach to an element that is gone once its module answers.
+        ValueTask twinDisposed = twin?.DisposeAsync() ?? ValueTask.CompletedTask;
+        ValueTask behaviorDisposed = behavior?.DisposeAsync() ?? ValueTask.CompletedTask;
+        await twinDisposed;
+        await behaviorDisposed;
     }
 
     // MNU-API-12 (actionsRef.close).
@@ -275,6 +266,12 @@ public sealed class ContextMenuRoot : ComponentBase, IAsyncDisposable
             _ = task.ContinueWith(t => DispatchExceptionAsync(t.Exception!.GetBaseException()), CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         }
     }
+
+    // ADR 05 Amendments 2026-12-30: the renderer refuses a root it no longer has, in tasks nothing awaits.
+    /// <summary>Hands a failure to the root's error boundary or the renderer, or logs it once the root is gone.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <returns>A task that completes when the failure was dispatched or logged.</returns>
+    private new Task DispatchExceptionAsync(Exception exception) => ConsumerTasks.DispatchOrLogAsync(base.DispatchExceptionAsync, exception, Logger);
 
     private void OnElementsChanged()
     {

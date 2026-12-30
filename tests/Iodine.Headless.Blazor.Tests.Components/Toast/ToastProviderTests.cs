@@ -1,5 +1,7 @@
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Iodine.Headless.Blazor.Tests.Components;
 
@@ -297,6 +299,53 @@ public sealed class ToastProviderTests : IDisposable
         await Task.Run(() => test.Clock.Advance(TimeSpan.FromMilliseconds(100)), Xunit.TestContext.Current.CancellationToken);
 
         cut.WaitForAssertion(() => Assert.Equal("OnClose failed", cut.Find("[data-testid=error]").TextContent));
+    }
+
+    // ADR 05 Amendments 2026-12-30: the application took the provider off the page while its task still ran. The provider has no
+    // boundary any more, and the failure of its callback was dropped without a word.
+    [Fact(DisplayName = "port: a failing Error callback of a task that settles after the provider left is logged once")]
+    [Trait("Requirement", "TST-EVT-08")]
+    [Trait("Requirement", "ADR16-8")]
+    public async Task A_failing_Error_callback_of_a_task_that_settles_after_the_provider_left_is_logged_once()
+    {
+        RecordingLoggerFactory logs = new();
+        ToastManager manager = new();
+        TaskCompletionSource<string> save = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using BunitContext context = new();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddIodineHeadlessBlazor();
+        context.Services.AddSingleton<ILoggerFactory>(logs);
+        context.UseInteractiveRendererInfo();
+        IRenderedComponent<ToastProvider<NoPayload>> cut = context.Render<ToastProvider<NoPayload>>(p => p.Add(x => x.Manager, manager));
+        Task<string>? handled = null;
+        ToastPromiseOptions<string> options = new()
+        {
+            Loading = "saving",
+            Success = "saved",
+            Error = new((Func<Exception, string?>)(_ => throw new InvalidOperationException("the Error callback failed"))),
+        };
+
+        // A block: as an expression, the call would be waited for.
+        await cut.InvokeAsync(() => { handled = manager.Promise(save.Task, options); });
+
+        await context.DisposeComponentsAsync();
+        save.SetException(new TimeoutException("the save timed out"));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => handled!);
+        for (int turn = 0; turn < 250 && Failures().Count == 0; turn++)
+        {
+            await Task.Delay(20, Xunit.TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(["the Error callback failed"], Failures());
+
+        List<string> Failures()
+        {
+            lock (logs.Entries)
+            {
+                return [.. logs.Entries.Where(entry => entry.Exception is not null).Select(entry => entry.Exception!.Message)];
+            }
+        }
     }
 
     [Fact(DisplayName = "increments updateKey when updating a toast")]

@@ -40,6 +40,9 @@ internal sealed class ComboboxPortalBehavior : IAsyncDisposable
     /// <summary>Gets the portal context the parts inside read.</summary>
     public PopupPortalContext Context => portal.Context;
 
+    /// <summary>Gets a value indicating whether the portal keeps the popup mounted while closed, as last applied.</summary>
+    public bool KeepMounted => portalContext.KeepMounted;
+
     /// <summary>Gets the shared portal behavior, for the part's pipeline hooks.</summary>
     public PopupPortalBehavior Portal => portal;
 
@@ -136,6 +139,12 @@ internal sealed class ComboboxBackdropBehavior : IAsyncDisposable
 
     private TransitionStatus? mirrored;
 
+    private ElementReference? shown;
+
+    private IDisposable? retainRegistration;
+
+    private bool announcedRetain;
+
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="ComboboxBackdropBehavior"/> class.</summary>
@@ -155,6 +164,7 @@ internal sealed class ComboboxBackdropBehavior : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         disposed = true;
+        retainRegistration?.Dispose();
         if (transitions is not null)
         {
             await transitions.DisposeAsync();
@@ -173,6 +183,9 @@ internal sealed class ComboboxBackdropBehavior : IAsyncDisposable
         subscription.Select(ComboboxStoreState.Open);
         subscription.Select(ComboboxStoreState.Mounted);
         subscription.Select(ComboboxStoreState.Status);
+
+        // ADR 04 Amendments 2026-12-30, "the parts beside the popup hear of a close the application keeps".
+        retainRegistration = store.OnUnmountPreventionChanging(AnnounceRetainExit);
     }
 
     /// <summary>Adds the backdrop's attributes.</summary>
@@ -207,8 +220,17 @@ internal sealed class ComboboxBackdropBehavior : IAsyncDisposable
             return;
         }
 
+        shown = target;
         PopupLifecycleState lifecycle = Store.Lifecycle;
-        TransitionsOptions options = new() { Open = lifecycle.EffectiveOpen, Mounted = lifecycle.Mounted, Status = lifecycle.DerivedTransitionStatus, OpenSelector = TransitionsOpenMarker.DataOpenSelector };
+        TransitionsOptions options = new()
+        {
+            Open = lifecycle.EffectiveOpen,
+            Mounted = lifecycle.Mounted,
+            Status = lifecycle.DerivedTransitionStatus,
+            UnmountRequests = lifecycle.UnmountRequests,
+            OpenSelector = TransitionsOpenMarker.DataOpenSelector,
+            RetainExit = lifecycle.PreventUnmountingOnClose,
+        };
         if (transitions is null)
         {
             transitions = new TransitionsTwin(services.JSRuntime);
@@ -220,6 +242,18 @@ internal sealed class ComboboxBackdropBehavior : IAsyncDisposable
         }
 
         await sync.SyncAsync(transitions, target, options);
+    }
+
+    // As the popup's: a twin not created yet sends the store's value with its options.
+    private void AnnounceRetainExit(bool retain)
+    {
+        if (transitions is null || shown is not { } target || announcedRetain == retain)
+        {
+            return;
+        }
+
+        announcedRetain = retain;
+        _ = transitions.RetainExitAsync(target, retain).AsTask();
     }
 }
 
@@ -480,6 +514,12 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
     // ADR 04 Amendments 2026-12-04: the store's open count at the first render that showed the element; -1 before it.
     private int shownRevision = -1;
 
+    private ElementReference? shown;
+
+    private IDisposable? retainRegistration;
+
+    private bool announcedRetain;
+
     private ComboboxTwin? twin;
 
     private IDisposable? boundaryPart;
@@ -493,12 +533,17 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
     private FocusTargetValue? finalFocus;
 
     private Func<InteractionType, FocusTargetValue?>? finalFocusResolver;
+    private FinalFocusAnswer finalAnswer;
 
     private string? consumerId;
 
     private Action? positionerChanged;
 
     private bool published;
+
+    // The input's place the focus manager's inputs were last made for.
+    private bool guardedInside;
+    private bool sentOpen;
 
     private string? id;
 
@@ -543,6 +588,7 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
             positioner?.RemoveListener(positionerChanged);
         }
 
+        retainRegistration?.Dispose();
         boundaryPart?.Dispose();
         popupRegistration?.Dispose();
         store?.SetElementIds(static ids => ids with { Popup = null, EndDismiss = null });
@@ -580,6 +626,7 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
         subscription.Select(static state => state.ElementIds.Trigger);
         subscription.Select(static state => state.ElementIds.StartDismiss);
         boundaryPart = store.RegisterBoundaryPart();
+        retainRegistration = store.OnUnmountPreventionChanging(AnnounceRetainExit);
     }
 
     /// <summary>Applies the part's focus parameters and its rendered id.</summary>
@@ -629,7 +676,18 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
 
     /// <summary>Renders the focus manager's guard before the popup.</summary>
     /// <param name="builder">The part's render tree builder.</param>
-    public void BuildBeforeElement(RenderTreeBuilder builder) => focus.BuildBeforeElement(builder);
+    public void BuildBeforeElement(RenderTreeBuilder builder)
+    {
+        // An input that mounts or goes after the popup did changes the guards, with no parameter set of the popup. A close is
+        // sent with its render, as the other popups send it: after the render it reaches a Server page once the focus has moved.
+        ComboboxStoreState state = Store.State;
+        if (guardedInside != state.InputInsidePopup || sentOpen != state.Lifecycle.EffectiveOpen)
+        {
+            focus.SetInputs(FocusInputs());
+        }
+
+        focus.BuildBeforeElement(builder);
+    }
 
     /// <summary>Renders the end dismiss button and the focus manager's guard after the popup.</summary>
     /// <param name="builder">The part's render tree builder.</param>
@@ -659,7 +717,13 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
             return;
         }
 
-        focus.SetInputs(FocusInputs());
+        // ADR 04 Amendments 2026-12-30, "a FinalFocusResolver that renders the page": a close the popup has not rendered yet waits for its render.
+        if (Store.State.Lifecycle.EffectiveOpen || !sentOpen)
+        {
+            focus.SetInputs(FocusInputs());
+        }
+
+        focus.Prepare(element, id);
         Task focusSync = focus.AfterRenderAsync(element, id);
         if (element is { } target)
         {
@@ -699,6 +763,8 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
         ComboboxStoreState state = Store.State;
         PopupLifecycleState lifecycle = state.Lifecycle;
         bool inside = state.InputInsidePopup;
+        guardedInside = inside;
+        sentOpen = lifecycle.EffectiveOpen;
         bool modal = !inside || state.Modal;
         InteractionType method = lifecycle.OpenMethod ?? InteractionType.Unknown;
         List<string> insideIds = [];
@@ -719,7 +785,8 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
             Modal = modal,
             Disabled = !lifecycle.Mounted,
             InitialFocus = ResolveInitialFocus(method, inside, state),
-            ReturnFocus = ResolveFinalFocus(method, inside),
+            ReturnFocus = ResolveFinalFocus(lifecycle.EffectiveOpen, inside),
+            CloseEvent = Store.CloseEvent,
             OpenInteractionType = lifecycle.OpenMethod,
             TypeableComboboxAnchor = !inside,
             DomReferenceId = inside ? state.ElementIds.Trigger : state.ElementIds.Input,
@@ -756,11 +823,12 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
     }
 
     // CMB-API-52 (ComboboxPopup.tsx:134-140): the default inside (the trigger), none outside.
-    private FocusTargetValue? ResolveFinalFocus(InteractionType method, bool inside)
+    private FocusTargetValue? ResolveFinalFocus(bool open, bool inside)
     {
-        if (finalFocusResolver is { } resolver)
+        FocusTargetValue? answer = finalAnswer.Resolve(open, finalFocusResolver, Store.CloseEvent, focus.RecordedInteractionType);
+        if (finalFocusResolver is not null)
         {
-            return resolver(method) ?? new FocusTargetValue(false);
+            return answer;
         }
 
         return finalFocus ?? (inside ? (FocusTargetValue?)null : new FocusTargetValue(false));
@@ -768,6 +836,7 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
 
     private async Task SyncTransitionsAsync(ElementReference element)
     {
+        shown = element;
         if (transitions is null)
         {
             transitions = new TransitionsTwin(services.JSRuntime);
@@ -827,9 +896,23 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
             ReportOpenComplete = true,
             OpenSelector = TransitionsOpenMarker.DataOpenSelector,
             UnmountRequests = lifecycle.UnmountRequests,
+            RetainExit = lifecycle.PreventUnmountingOnClose,
             OpenRevision = Store.OpenRevision,
             DisableTransitionWhileStarting = true,
         };
+    }
+
+    // ADR 04 Amendments 2026-12-30, "the parts beside the popup hear of a close the application keeps": ahead of any render of the close. A twin not
+    // created yet sends the store's value with its options.
+    private void AnnounceRetainExit(bool retain)
+    {
+        if (transitions is null || shown is not { } target || announcedRetain == retain)
+        {
+            return;
+        }
+
+        announcedRetain = retain;
+        _ = transitions.RetainExitAsync(target, retain).AsTask();
     }
 
     private async Task SyncTwinAsync(ElementReference element)

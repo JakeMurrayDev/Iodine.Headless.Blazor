@@ -36,6 +36,10 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     private readonly PopupLifecycleRootBehavior<ComboboxStore<TValue>, ComboboxStoreState> root;
     private readonly RenderFragment content;
     private readonly Action onCommitted;
+    private readonly Action onFieldChanged;
+    private readonly Action requestRender;
+    private readonly RenderFragment hiddenInputs;
+    private readonly Action<Action> hiddenInputsAttached;
     private readonly RefreshRequests refreshes = new();
     private InteractionsSessionBehavior? session;
     private ListNavigationBehavior? list;
@@ -45,9 +49,15 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     private ComboboxRootInputs<TValue> inputs = new();
     private IFloatingNodeContext? floatingParent;
     private PartIdGenerator? ids;
+    private bool applied;
+    private string? appliedForm;
+    private bool applying;
+    private FieldRootContext? listenedField;
     private FormTwin? formTwin;
     private TwinHandle<FormOptions>? formHandle;
     private ElementReference hiddenInput;
+    private Action? renderHiddenInputs;
+    private string? renderedHiddenName;
     private FormOptions? formOptions;
     private string? attachedSerialized;
     private int formRevision;
@@ -58,6 +68,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     private (bool Required, bool Disabled, bool ReadOnly) sentConstraints;
     private InteractionsDismissOptions? dismiss;
     private DismissKey dismissKey;
+    private RenderTurn? turn;
     private bool rendered;
     private bool disposed;
 
@@ -74,7 +85,11 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         this.dispatchException = dispatchException;
         root = new((popupId, token, logger) => new ComboboxStore<TValue>(ComboboxStoreState.Initial(popupId, ids!.Next(), ComboboxSelectionMode.Single), family, token, logger), requestRender, dispatchException);
         content = BuildContent;
+        hiddenInputs = BuildHiddenInputs;
+        hiddenInputsAttached = render => renderHiddenInputs = render;
         onCommitted = OnCommitted;
+        onFieldChanged = OnFieldChanged;
+        this.requestRender = requestRender;
     }
 
     /// <summary>Gets the root's store; available from the first parameter set.</summary>
@@ -93,7 +108,11 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
 
     /// <summary>Renders the store's fixed cascade around the child content, then the hidden input or inputs.</summary>
     /// <param name="builder">The root's render tree builder.</param>
-    public void BuildRenderTree(RenderTreeBuilder builder) => root.BuildRenderTree(builder);
+    public void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        turn?.Rendered();
+        root.BuildRenderTree(builder);
+    }
 
     /// <summary>Attaches the session, flushes list navigation, updates the hidden input's role and runs the batch boundary.</summary>
     /// <returns>A task that completes when that work has run.</returns>
@@ -101,11 +120,13 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     public async Task OnAfterRenderAsync()
     {
         rendered = true;
+        FollowHiddenName();
         fieldBehavior?.AfterRender(inputs.Id, inputs.Name, HiddenInputId(root.Store));
         CopySessionInputs();
         Task sync = session!.AfterRenderAsync();
         Task flush = list!.FlushAsync();
         Task form = SyncFormAsync();
+        root.Store.Data.AfterRender();
         await root.OnAfterRenderAsync();
         await sync;
         await flush;
@@ -121,20 +142,18 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         }
 
         disposed = true;
+        turn?.Rendered();
         committed?.Dispose();
         refreshes.AnswerAll();
+        listenedField?.RemoveListener(onFieldChanged);
         fieldBehavior?.Dispose();
         root.Dispose();
         list?.Dispose();
-        if (formTwin is not null)
-        {
-            await formTwin.DisposeAsync();
-        }
-
-        if (session is not null)
-        {
-            await session.DisposeAsync();
-        }
+        // Both at once: a twin that waited its turn would attach to an element that is gone once its module answers.
+        ValueTask formDisposed = formTwin?.DisposeAsync() ?? ValueTask.CompletedTask;
+        ValueTask sessionDisposed = session?.DisposeAsync() ?? ValueTask.CompletedTask;
+        await formDisposed;
+        await sessionDisposed;
     }
 
     /// <summary>Creates the store at the first parameter set and reads the three controlled values.</summary>
@@ -168,6 +187,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
             committed.Select(ComboboxStoreState.Status);
             committed.Select(static state => state.Lifecycle.OpenChange);
             committed.Select(static state => state.Inline);
+            committed.Select(static state => state.InputInsidePopup);
             committed.Select(static state => state.Disabled);
             committed.Select(static state => state.SelectedIndex);
             committed.Select(static state => state.FilteredCount);
@@ -180,6 +200,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
             // commits its validation in onBlur mode, as a blur of the control does.
             store.ClosedFromInsidePopup += fieldBehavior.Blur;
             store.DispatchException = dispatchException;
+            store.ReachRenders = () => (turn ??= new RenderTurn(requestRender)).ReachAsync();
         }
 
         store.ReadControlled(parameters, names);
@@ -198,20 +219,37 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(next);
         fieldBehavior!.Apply(field, form, editContext, next);
+        if (!ReferenceEquals(listenedField, field))
+        {
+            listenedField?.RemoveListener(onFieldChanged);
+            listenedField = field;
+            listenedField?.AddListener(onFieldChanged);
+        }
+
         inputs = next;
         floatingParent = parent;
         ComboboxStore<TValue> store = root.Store;
         store.OnOpenChange = next.OnOpenChange;
         store.OpenChanged = next.OpenChanged;
         store.OnOpenChangeComplete = next.OnOpenChangeComplete;
-        bool wasSelected = store.State.HasSelectedValue;
         int selection = store.State.SelectionRevision;
+        ComboboxSettings before = ComboboxSettings.Of(store.State);
         store.ApplyInputs(next, field?.Disabled ?? false, field?.Labelable.ControlId);
+        // The input and the trigger name the form to their handles too, and no selector carries it.
+        if (applied && (before != ComboboxSettings.Of(store.State) || !string.Equals(appliedForm, next.Form, StringComparison.Ordinal)))
+        {
+            ids!.ConfigurationChanged();
+        }
+
+        applied = true;
+        appliedForm = next.Form;
         store.ApplyOpenParameters(store.OpenState.IsControlled ? store.OpenState.Value : null, next.DefaultOpen);
-        if ((store.ValueState.IsControlled || store.ValuesState.IsControlled) && store.State.SelectionRevision == selection && wasSelected != store.State.HasSelectedValue)
+        if ((store.ValueState.IsControlled || store.ValuesState.IsControlled) && store.State.SelectionRevision == selection && store.SelectionMoved)
         {
             // A controlled value the consumer changed: the selection's follow-ups (CMB-STA-20) run once.
+            applying = true;
             store.OnControlledSelectionChanged();
+            applying = false;
         }
 
         root.ChildContent = content;
@@ -254,7 +292,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         navigation.Enabled = !state.Disabled;
         navigation.LoopFocus = inputs.LoopFocus;
         navigation.AllowEscape = inputs.LoopFocus && inputs.AutoHighlight == ComboboxAutoHighlightMode.Off;
-        navigation.FocusItemOnOpen = FocusItemOnOpen(store);
+        navigation.FocusItemOnOpen = store.FocusItemOnOpen;
         navigation.FocusItemOnHover = inputs.HighlightItemOnHover;
         navigation.ResetOnPointerLeave = !inputs.KeepHighlight;
         navigation.Orientation = inputs.Grid ? "horizontal" : "vertical";
@@ -267,7 +305,10 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     private void BuildContent(RenderTreeBuilder builder)
     {
         builder.AddContent(0, inputs.ChildContent);
-        BuildHiddenInputs(builder);
+        builder.OpenComponent<ComboboxHiddenInputs>(1);
+        builder.AddComponentParameter(2, nameof(ComboboxHiddenInputs.Content), hiddenInputs);
+        builder.AddComponentParameter(3, nameof(ComboboxHiddenInputs.Attached), hiddenInputsAttached);
+        builder.CloseComponent();
     }
 
     // CMB-DOM-18/19 (AriaCombobox.tsx:1584-1721): the hidden input after the children, then one per value in multiple mode
@@ -283,11 +324,11 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         bool hasMultipleSelection = multiple && store.SelectedValues.Count > 0;
         attachedSerialized ??= Serialized(store);
 
-        builder.OpenRegion(1);
         builder.OpenElement(0, "input");
         builder.AddAttribute(1, "id", HiddenInputId(store));
 
         builder.AddAttribute(2, "form", store.Form);
+        renderedHiddenName = hiddenName;
         builder.AddAttribute(3, "name", hiddenName);
         builder.AddAttribute(4, "autocomplete", inputs.FormAutoComplete);
         builder.AddAttribute(5, "disabled", state.Disabled);
@@ -315,8 +356,6 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
                 builder.CloseElement();
             }
         }
-
-        builder.CloseRegion();
     }
 
     // AriaCombobox.tsx:1589-1593, 1691: the name the hidden input submits, and its id when it has none.
@@ -333,6 +372,16 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
 
         bool inputOwnsFormValue = state.SelectionMode == ComboboxSelectionMode.None && (state.Inline || !state.InputInsidePopup);
         return state.SelectionMode == ComboboxSelectionMode.Multiple || (state.SelectionMode == ComboboxSelectionMode.None && inputOwnsFormValue) ? null : store.Name;
+    }
+
+    // AUT-FRM-02: an Autocomplete's Input registers where it stands after the hidden input's first render, and one of the two has the
+    // name; with both of them named the form sent the text twice.
+    private void FollowHiddenName()
+    {
+        if (!string.Equals(renderedHiddenName, HiddenName(root.Store), StringComparison.Ordinal))
+        {
+            renderHiddenInputs?.Invoke();
+        }
     }
 
     private string? HiddenInputId(ComboboxStore<TValue> store) => HiddenName(store) is null ? store.State.Id + "-hidden-input" : null;
@@ -464,6 +513,13 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     {
         if (rendered && !disposed)
         {
+            // CMB-DOM-19, CMB-API-28: an input per value, and `required` only without one. A single value goes through the form
+            // module; a controlled change (`applying`) renders the root itself.
+            if (!applying && root.Store.State.SelectionMode == ComboboxSelectionMode.Multiple)
+            {
+                renderHiddenInputs?.Invoke();
+            }
+
             // AriaCombobox.tsx:1243-1323 run at every render of the root, which a selection causes in React: the field's
             // filled state, its registration and the change's validation follow the selection with no render of the part.
             fieldBehavior!.AfterRender(inputs.Id, inputs.Name, HiddenInputId(root.Store));
@@ -486,11 +542,24 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     {
         if (rendered && !disposed)
         {
+            FollowHiddenName();
             CopyAndSyncSession();
             _ = ObserveAsync(list!.FlushAsync());
 
             // The hidden input's focus target follows the parts' ids, which commit with no render of the root.
             _ = ObserveAsync(SyncFormAsync());
+        }
+    }
+
+    // The field's disabled state is the combobox's too, and the field can change with no parameter set of the root: a
+    // consumer's own component between them, which Blazor does not render again. The root renders, because the hidden input
+    // takes its disabled attribute from it.
+    private void OnFieldChanged()
+    {
+        if (!disposed && root.Store.SetFieldDisabled(listenedField!.Disabled))
+        {
+            list!.Enabled = !root.Store.State.Disabled;
+            requestRender();
         }
     }
 
@@ -512,10 +581,12 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         // AriaCombobox.tsx:1333-1340: the floating context is open while inline (CMB-ARIA-02).
         session!.Open = state.Inline || lifecycle.EffectiveOpen;
         session.FloatingId = lifecycle.FloatingId;
+        session.Inline = state.Inline;
 
         // AriaCombobox.tsx:1336-1338: the floating root's reference is the trigger while the input is inside the popup (or there
-        // is none); a trigger press with the input outside makes the trigger the DOM reference (ComboboxTrigger.tsx:196-199).
-        session.ActiveTriggerId = store.DomReferenceTriggerId ?? (state.InputInsidePopup ? state.ElementIds.Trigger : null);
+        // is none), else the input, which the focus manager resolves by its id. A press on the trigger takes the reference for
+        // that press only (ComboboxTrigger.tsx:196-199, useFloatingRootContext.ts:54-72): its click role says so to the module.
+        session.ActiveTriggerId = state.InputInsidePopup ? state.ElementIds.Trigger : null;
         session.Ending = lifecycle.DerivedTransitionStatus == TransitionStatus.Ending;
         session.Mounted = lifecycle.Mounted;
         session.Relay = lifecycle.OpenChange;
@@ -525,15 +596,12 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
 
         // AriaCombobox.tsx:1425-1426 derives it at every render; the store's flag moves between parameter sets, and every
         // open commits through here before the list's options are flushed.
-        list.FocusItemOnOpen = FocusItemOnOpen(store);
+        list.FocusItemOnOpen = store.FocusItemOnOpen;
         if (inputs.Virtualized && state.HasItems)
         {
             list.ItemCount = state.FilteredCount;
         }
     }
-
-    private bool? FocusItemOnOpen(ComboboxStore<TValue> store) =>
-        store.QueryChangedAfterOpen || (store.State.SelectionMode == ComboboxSelectionMode.None && inputs.AutoHighlight == ComboboxAutoHighlightMode.Off) ? false : null;
 
     private InteractionsDismissOptions Dismiss(ComboboxStore<TValue> store)
     {
@@ -578,6 +646,13 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         {
             await dispatchException(exception);
         }
+    }
+
+    // The settings the parts read while their parameters are set (PartIdGenerator.Configuration).
+    private readonly record struct ComboboxSettings(ComboboxSelectionMode SelectionMode, bool Inline, bool Disabled, bool ReadOnly, bool Required, bool Grid, bool Virtualized, bool Modal, bool HasItems)
+    {
+        public static ComboboxSettings Of(ComboboxStoreState state) =>
+            new(state.SelectionMode, state.Inline, state.Disabled, state.ReadOnly, state.Required, state.Grid, state.Virtualized, state.Modal, state.HasItems);
     }
 
     private readonly record struct DismissKey(bool Enabled, bool Inline, bool BubbleEscape, string? Trigger, string? Clear, string? Chips, string? InputGroup);

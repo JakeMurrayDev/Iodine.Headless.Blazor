@@ -1,0 +1,6 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@inject NavigationManager Navigation
+
+<ScenarioShell Name="scenario-overlays">
+    <OverlaysScreen SessionLength="@ScenarioQuery.Number(Navigation, "session", 1500)" />
+</ScenarioShell>

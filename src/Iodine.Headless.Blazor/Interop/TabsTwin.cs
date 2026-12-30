@@ -28,6 +28,8 @@ internal sealed class TabsTwin(IJSRuntime jsRuntime)
 
     private TabsSelection? pendingSelection;
 
+    private int runningSelections;
+
     /// <summary>Occurs when a click or focus reaches a tab without activating it, if the options ask for it.</summary>
     public event Action<TabsTabEvent>? TabEventReported;
 
@@ -76,8 +78,16 @@ internal sealed class TabsTwin(IJSRuntime jsRuntime)
     public Task OnSelect(string payloadJson)
     {
         TabsSelection selection = Deserialize(payloadJson, IodineJsonContext.Default.TabsSelection);
-        return SelectionHandler?.Invoke(selection) ?? Task.CompletedTask;
+        Task activation = SelectionHandler?.Invoke(selection) ?? Task.CompletedTask;
+        return activation.IsCompleted ? activation : CountAsync(activation);
     }
+
+    // ADR 04 Amendments 2026-12-17: the module hears from an activation only once it ran, so it asks whether one it has not
+    // heard from still runs or was lost with the connection.
+    /// <summary>Determines whether an activation the module reported still runs.</summary>
+    /// <returns><see langword="true"/> while the task of an <see cref="OnSelect"/> call is not complete.</returns>
+    [JSInvokable]
+    public bool IsSelecting() => runningSelections > 0;
 
     /// <summary>Receives a click or focus on a tab that the module did not activate.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="TabsTabEvent"/>.</param>
@@ -129,6 +139,19 @@ internal sealed class TabsTwin(IJSRuntime jsRuntime)
         finally
         {
             pendingSelection = null;
+        }
+    }
+
+    private async Task CountAsync(Task activation)
+    {
+        runningSelections++;
+        try
+        {
+            await activation;
+        }
+        finally
+        {
+            runningSelections--;
         }
     }
 }

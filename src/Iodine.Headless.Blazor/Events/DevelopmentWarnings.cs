@@ -12,7 +12,7 @@ namespace Iodine.Headless.Blazor;
 /// Warnings are off unless the app turns on the <see cref="SwitchName"/> runtime switch, with <see cref="AppContext.SetSwitch(string, bool)"/>
 /// or with <c>&lt;RuntimeHostConfigurationOption Include="Iodine.Headless.Blazor.DevelopmentWarnings" Value="true" /&gt;</c> in a
 /// Debug build. They are written to the logger the part was given, at <see cref="LogLevel.Error"/>, as Base UI writes them
-/// to <c>console.error</c>.
+/// to <c>console.error</c>; a caller with no logger writes them to the standard error stream.
 /// </remarks>
 internal static partial class DevelopmentWarnings
 {
@@ -35,4 +35,12 @@ internal static partial class DevelopmentWarnings
     /// <param name="message">The warning's text.</param>
     [LoggerMessage(EventId = 1, EventName = "DevelopmentWarning", Level = LogLevel.Error, Message = "{Message}")]
     internal static partial void Write(ILogger logger, string message);
+
+    // Issue 555 (the owner's decision of 2026-12-19): the warning of a part that has no logger, such as a popup handle that
+    // nothing on the page uses. On WebAssembly standard error is the browser's console.error; on Server it is the process's.
+    /// <summary>
+    /// Writes a development warning to the standard error stream, for a caller that has no logger.
+    /// </summary>
+    /// <param name="message">The warning's text.</param>
+    internal static void WriteToConsole(string message) => Console.Error.WriteLine(message);
 }

@@ -39,6 +39,56 @@ test('port: a C# consumer veto of the keydown keeps ArrowUp from stepping (NUM-K
   await expect(input).toHaveValue('8');
 });
 
+// ADR 21 Amendments 2026-12-30, "a second copy takes no word of the application's": with 400 ms each way the first key has no answer yet as the
+// second is pressed, so its report goes again. The copy took the veto of the second key, which then stepped.
+test('port: a C# consumer veto of a second arrow key pressed before the answer to the first holds too (NUM-KEY-11)', { tag: '@coverage' }, async ({ page, mode }) => {
+  if (mode === 'server') {
+    await delayCircuit(page, 400);
+  }
+  const { fixture, input } = await gotoInput(page, mode, 'veto');
+
+  await page.keyboard.press('ArrowUp');
+  await page.waitForTimeout(600);
+  await page.keyboard.press('ArrowUp');
+
+  await expect(fixture).toHaveAttribute('data-vetoes', '2');
+  await input.fill('8');
+  await expect(fixture).toHaveAttribute('data-changes', '8/input-change');
+  await expect(input).toHaveValue('8');
+});
+
+// Blazor tells C# of each key at once, and what a key does waits behind a submission that waits. C# kept the application's word on the last key
+// alone, so the second step was made (2026-12-30).
+test('port: a C# consumer veto of two arrow keys pressed behind a submission that waits holds for both (NUM-KEY-11)', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  if (mode === 'server') {
+    await delayCircuit(page, 200);
+  }
+  const { fixture, input } = await gotoInput(page, mode, 'veto');
+  await page.evaluate(() => {
+    const form = Object.assign(document.createElement('form'), { id: 'around' });
+    form.append(Object.assign(document.createElement('button'), { textContent: 'Go' }));
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      form.dataset.submits = String(Number(form.dataset.submits ?? 0) + 1);
+    });
+    document.body.append(form);
+    for (const field of document.querySelectorAll('[data-fixture="number-field-input"] input')) {
+      field.setAttribute('form', form.id);
+    }
+  });
+  await input.fill('7');
+
+  for (const key of ['Enter', 'ArrowUp', 'ArrowUp']) {
+    await page.keyboard.press(key);
+  }
+
+  await expect(page.locator('#around')).toHaveAttribute('data-submits', '1');
+  await expect(fixture).toHaveAttribute('data-vetoes', '3');
+  await input.fill('9');
+  await expect(fixture).toHaveAttribute('data-changes', '7/input-change 9/input-change');
+  await expect(input).toHaveValue('9');
+});
+
 test('port: a C# consumer veto of the blur keeps it from committing (NUM-EVT-14)', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
   const { fixture, input } = await gotoInput(page, mode, 'veto');
   await input.fill('7');

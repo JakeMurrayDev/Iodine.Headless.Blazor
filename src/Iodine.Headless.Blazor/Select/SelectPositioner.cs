@@ -157,6 +157,9 @@ public sealed partial class SelectPositioner : PartBase<SelectPositionerState>
     private RenderFragment? cascadeFor;
     private RenderFragment? consumerContent;
 
+    // Issue 547: the number of the last activation the module reported that C# ran (SelectOptions.ActivationAck).
+    private int activationAck;
+
     /// <summary>Initializes a new instance of the <see cref="SelectPositioner"/> class.</summary>
     public SelectPositioner()
     {
@@ -280,6 +283,9 @@ public sealed partial class SelectPositioner : PartBase<SelectPositionerState>
     /// <inheritdoc />
     protected override bool UsesGeneratedId => RenderFunction is not null;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootStore;
+
     /// <summary>Gets the positioner's placement context.</summary>
     internal PositionerContext Positioning => positioner!.Context;
 
@@ -328,11 +334,10 @@ public sealed partial class SelectPositioner : PartBase<SelectPositionerState>
             current.SetScrollArrowVisible(up: true, visibility.Up);
             current.SetScrollArrowVisible(up: false, visibility.Down);
         });
-        twin.Placed += () => _ = InvokeAsync(current.HighlightFirstItemAfterPlacementAsync);
         // The sweep of 2026-12-02 (ADR 05 Amendments 2026-12-02): a report's failure, the consumer's OnOpenChange,
         // onclick or OnValueChange among it, reaches the part instead of a discarded task.
         twin.WindowResized += snapshot => InvokeObserved(() => current.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.WindowResize, snapshot)));
-        twin.ActivationReported += activation => InvokeObserved(() => current.ActivateItemAsync(activation.ItemId, activation.Event ?? EventSnapshot.CreatePlaceholder(), activation.Ignored));
+        twin.ActivationReported += activation => InvokeObserved(() => ActivateAsync(current, activation));
         twin.ActivationDecider = DecideActivation;
         base.OnInitialized();
     }
@@ -360,10 +365,14 @@ public sealed partial class SelectPositioner : PartBase<SelectPositionerState>
         store.PositionerElement = Element;
         Task floatingSync = floating!.AfterRenderAsync(Enabled, Element, Id);
         Task moduleSync = SyncPopupModuleAsync();
-        await positioner.AfterRenderAsync(Element, Id);
+        Task positionerSync = positioner.AfterRenderAsync(Element, Id);
+
+        // The element shows the open state from this render on. The scripts of a page's first popup can still be on their way, and an open
+        // the session hears of only then loses the keys pressed before.
+        store.PositionerRendered?.Invoke();
+        await positionerSync;
         await floatingSync;
         await moduleSync;
-        store.PositionerRendered?.Invoke();
 
         // The `select` handle calls the `positioning` handle of the same element, so it attaches after it.
         if (Element is { } element)
@@ -511,11 +520,36 @@ public sealed partial class SelectPositioner : PartBase<SelectPositionerState>
                 FirstTextId = current.FirstTextId,
                 FirstItemId = current.FirstItemId,
                 ItemsRevision = current.OrderRevision,
+                ActivationAck = activationAck,
             },
             trigger: current.TriggerElement,
             popup: selectContext.PopupElement,
             list: selectContext.ListElement,
             value: current.ValueElement);
+    }
+
+    // An activation reported on Server, acknowledged once it ran: a press behind a choice a key made waits for that.
+    private async Task ActivateAsync(SelectStore current, SelectActivation activation)
+    {
+        try
+        {
+            await current.ActivateItemAsync(activation.ItemId, activation.Event ?? EventSnapshot.CreatePlaceholder(), activation.Ignored);
+        }
+        finally
+        {
+            AcknowledgeActivation(activation.Number);
+        }
+    }
+
+    // Issue 547 (select.md's port note of 2026-12-20 under SEL-KEY-08): the acknowledgement follows a render of its own, so
+    // the module has the renders the activation made, its close among them, before it: the press then meets the closed popup.
+    private void AcknowledgeActivation(int number)
+    {
+        if (number > activationAck)
+        {
+            activationAck = number;
+            StateHasChanged();
+        }
     }
 
     // `activate` on WebAssembly (ADR 04 Amendments 2026-11-03 (4)): the item's consumer onclick and the commit run inside

@@ -1,5 +1,6 @@
 using Iodine.Headless.Blazor.Interop;
 using Iodine.Headless.Blazor.Rendering;
+using Iodine.Headless.Blazor.Tests.Components.Rendering;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -119,6 +120,24 @@ public sealed class ButtonTwinWiringTests : IDisposable
         Assert.StartsWith(PartIdGenerator.Prefix, generatedId);
         Assert.Equal("mine", supplied.Find("button").GetAttribute("id"));
         Assert.Equal([generatedId, "mine"], module.Invocations["attach"].Select(invocation => invocation.Arguments[0] as string));
+    }
+
+    [Fact(DisplayName = "port: a render function that shows its element later gets the button's behavior then")]
+    [Trait("Requirement", "ADR04-REATTACH")]
+    public void A_render_function_that_shows_its_element_later_gets_the_buttons_behavior_then()
+    {
+        RecordingRuntime runtime = new() { Removed = new HashSet<string>(StringComparer.Ordinal) { "later" } };
+        using BunitContext later = new();
+        later.Services.AddIodineHeadlessBlazor();
+        later.Services.AddSingleton<IJSRuntime>(runtime);
+        IRenderedComponent<Button> cut = later.Render<Button>(p => p.AddUnmatched("id", "later").Add(x => x.NativeButton, false).Add(x => x.RenderFunction, static _ => static _ => { }));
+        Assert.Empty(runtime.Behaviors.On("later"));
+
+        runtime.Removed = null;
+        cut.Render();
+        cut.Render();
+
+        Assert.Equal(["button.js"], runtime.Behaviors.On("later"));
     }
 
     [Fact(DisplayName = "a substitute whose root is a component is attached by an id once it has rendered")]

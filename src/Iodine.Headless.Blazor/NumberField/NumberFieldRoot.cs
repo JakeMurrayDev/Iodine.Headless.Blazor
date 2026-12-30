@@ -677,12 +677,13 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     /// <param name="committed">The committed value.</param>
     /// <param name="reason">The reason of the interaction.</param>
     /// <param name="snapshot">The event that ended it, or <see langword="null"/>.</param>
-    /// <returns>A task that completes when the consumer's callback has run.</returns>
+    /// <returns>A task that completes when the synchronous part of the consumer's callback has run.</returns>
+    /// <remarks>The next report waits for this one, so a save the callback awaits would hold the person's input until it ends.</remarks>
     internal Task CommitAsync(double? committed, EventReason reason, EventSnapshot? snapshot)
     {
         HasPendingCommit = false;
         return OnValueCommitted.HasDelegate
-            ? OnValueCommitted.InvokeAsync(new ValueCommittedEventArgs<double?>(committed, new GenericEventDetails(reason, snapshot)))
+            ? ConsumerTasks.SynchronousPart(OnValueCommitted.InvokeAsync(new ValueCommittedEventArgs<double?>(committed, new GenericEventDetails(reason, snapshot))), this)
             : Task.CompletedTask;
     }
 
@@ -1130,28 +1131,30 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     internal void Report(Func<Task> handler) => Report(0, handler);
 
     /// <summary>
-    /// Runs the handler of a report that carries the input's revision after the reports before it, and makes sure the
-    /// revision is echoed to the module afterwards, whatever path the handler took.
+    /// Runs the handler of a report in the input's line after the reports before it, and makes sure its revision is echoed to
+    /// the module afterwards, whatever path the handler took.
     /// </summary>
-    /// <param name="revision">The report's revision, or 0 for a report without one.</param>
+    /// <param name="report">The report.</param>
     /// <param name="handler">The handler.</param>
-    internal void Report(int revision, Func<Task> handler)
+    internal void Report(NumberFieldLineReport report, Func<Task> handler)
     {
-        // A connection that dropped can have taken a report or its answer, so the module sends the report again: what it says
-        // is done once, and the answer comes behind the handler, which can still run.
-        if (revision != 0 && revision <= receivedRevision)
+        // ADR 21 Amendments 2026-12-30, "no report ahead of one the connection took": taken now, this one would pass for the ones that are
+        // missing. The module sends them all again, in their order.
+        if (!Leaves(report))
         {
-            handler = AnswerAgainAsync;
+            Report(report.Revision, handler);
         }
-        else if (revision != 0)
-        {
-            receivedRevision = revision;
-        }
-
-        // A twin's callback runs on the renderer's dispatcher (the circuit's on Server, which invokes .NET from JS through
-        // it; the one thread on WebAssembly), so the chain is extended in place, with no lock and no dispatch to allocate.
-        reports = RunReportAsync(reports, revision, ++receivedReports, handler);
     }
+
+    /// <summary>Tells whether C# leaves a report for now, as it came ahead of one the connection took.</summary>
+    /// <param name="report">The report.</param>
+    /// <returns><see langword="true"/> for one that comes again.</returns>
+    internal bool Leaves(NumberFieldLineReport report) => report.After > receivedRevision;
+
+    /// <summary>Tells whether C# does what a report says now.</summary>
+    /// <param name="report">The report.</param>
+    /// <returns><see langword="false"/> for one C# has had already, and for one it leaves.</returns>
+    internal bool IsNext(NumberFieldLineReport report) => (report.Revision == 0 || report.Revision > receivedRevision) && !Leaves(report);
 
     // ADR 04 Amendments 2026-12-25, "the application's event behind edits that wait for a render": Blazor calls the application's handler for a
     // press or a key right after this, and in Base UI every edit before that event has been made by then.
@@ -1183,6 +1186,24 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         }
 
         StateHasChanged();
+    }
+
+    private void Report(int revision, Func<Task> handler)
+    {
+        // A connection that dropped can have taken a report or its answer, so the module sends the report again: what it says
+        // is done once, and the answer comes behind the handler, which can still run.
+        if (revision != 0 && revision <= receivedRevision)
+        {
+            handler = AnswerAgainAsync;
+        }
+        else if (revision != 0)
+        {
+            receivedRevision = revision;
+        }
+
+        // A twin's callback runs on the renderer's dispatcher (the circuit's on Server, which invokes .NET from JS through
+        // it; the one thread on WebAssembly), so the chain is extended in place, with no lock and no dispatch to allocate.
+        reports = RunReportAsync(reports, revision, ++receivedReports, handler);
     }
 
     // Returns whether the state changed; a new record is made only then (ADR 16 rule 7), and the parts are told first, so

@@ -1,0 +1,20 @@
+@using Iodine.Headless.Blazor.Rendering
+
+@* A consumer's own part, built on RenderElement with the state record of Rating.cs. *@
+<RenderElement TState="RatingState" DefaultTagName="button" State="@state" Props="@props">
+    Rated @state.Stars
+</RenderElement>
+
+@code {
+    private RatingState state = new(false, RatingLevel.None, 0);
+    private IReadOnlyDictionary<string, object>? props;
+
+    protected override void OnInitialized() => props = new Dictionary<string, object>
+    {
+        ["type"] = "button",
+        ["data-testid"] = "rating",
+        ["onclick"] = EventCallback.Factory.Create(this, Rate),
+    };
+
+    private void Rate() => state = new RatingState(true, RatingLevel.NotBad, state.Stars + 1);
+}

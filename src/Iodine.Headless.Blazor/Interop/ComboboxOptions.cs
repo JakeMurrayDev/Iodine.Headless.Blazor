@@ -60,6 +60,48 @@ internal sealed record ComboboxOptions : TwinOptions
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int InputAck { get; init; }
 
+    /// <summary>
+    /// Gets the number of the last numbered report C# is done with (an Enter, an Escape on the closed input, or the question of keys
+    /// that wait), in an update that follows its renders; the next of those keys runs then.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int KeyAck { get; init; }
+
+    // A string, not a bool: on WebAssembly each number or bool that is left out at its default costs every update 32 bytes.
+    /// <summary>Gets what the root selects when that is no item: its value is the text then, as in an Autocomplete.</summary>
+    /// <value><c>none</c>, or <see langword="null"/> when the root selects items and on handles other than the input.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Selection { get; init; }
+
+    /// <summary>Gets when the root highlights the first item by itself, from which the arrows typed ahead of a query's items move on.</summary>
+    /// <value><c>input-change</c>, <c>always</c>, or <see langword="null"/> when it does not and on handles other than the input.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AutoHighlight { get; init; }
+
+    // Issue 541 (ComboboxInput.tsx:296-306): a string, as Selection.
+    /// <summary>Gets what an input emptied by typing does to the popup an earlier text opened, which the keys typed behind it meet.</summary>
+    /// <value><c>close</c> when the root does not open on an input press, or <see langword="null"/> when the popup stays and on handles other than the input.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Emptied { get; init; }
+
+    // CMB-DIS-02 on Server (ADR 04 Amendments 2026-12-25, "an Escape behind a text that matches nothing"): a string, as Selection.
+    /// <summary>Gets what an Escape does on the open list while no item matches the text, which the popup around the input may close with as well.</summary>
+    /// <value><c>passes</c> when the root has items and renders no empty state, or <see langword="null"/> when the Escape stays in the list, in WebAssembly, whose page has the answer in the key's own event, and on handles other than the input.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Unmatched { get; init; }
+
+    // The review of issues 541, 544 and 545 (2026-12-21): a string, as Selection.
+    /// <summary>Gets what a highlight writes into the input, whose acknowledgement of a typed text carries the completion the keys typed behind it edit.</summary>
+    /// <value><c>label</c> for an Autocomplete's inline completion under autoHighlight, or <see langword="null"/> otherwise and on handles other than the input.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Completion { get; init; }
+
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): the index travels with the value it fills.
+    /// <summary>Gets the highlighted index whose label or text the input's value follows, sent with that value: on Server the keys typed behind an arrow wait until it is the index the list shows.</summary>
+    /// <value>The index, or <c>-1</c> for none, where the root's highlight fills the input (an Autocomplete's Mode Both or Inline); <see langword="null"/> otherwise and on handles other than the input.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Highlighted { get; init; }
+
     /// <summary>Gets a value indicating whether the popup is open, for Enter's activation.</summary>
     public bool Open { get; init; }
 
@@ -78,10 +120,6 @@ internal sealed record ComboboxOptions : TwinOptions
     /// <summary>Gets the ids of the chips in order, which a chips container's handle keeps for the chip keys and the input.</summary>
     /// <value>The ids, or <see langword="null"/> for a part other than the chips container.</value>
     public IReadOnlyList<string>? ChipIds { get; init; }
-
-    /// <summary>Gets the index of a chip remove button's chip, which its handle reports with a removal.</summary>
-    /// <value>The index, or <see langword="null"/> for a part other than a chip remove button.</value>
-    public int? Index { get; init; }
 
     /// <summary>Gets the id of the internal dismiss button beside the handle's element, whose press closes the popup.</summary>
     /// <value>The id, or <see langword="null"/> while none renders.</value>

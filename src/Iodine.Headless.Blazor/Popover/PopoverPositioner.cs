@@ -90,6 +90,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
 
     private PositionerBehavior? positioner;
     private InteractionsFloatingBehavior? floating;
+    private RenderTurn? turn;
     private PopupModuleAttachment? module;
     private PopoverSubscription? subscription;
     private PopoverSelection<bool>? open;
@@ -104,6 +105,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     private PopoverSelection<PopoverModalKind>? modal;
     private PopoverSelection<bool>? hoverOpened;
     private PopoverSelection<InteractionType?>? openMethod;
+    private PopupTriggerMove triggerMove;
     private PopoverPositionerState? state;
     private RenderFragment? cascadedContent;
     private RenderFragment? cascade;
@@ -239,7 +241,11 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
         PopoverRootContext root = PopoverRootContext.Require(RootContext);
         PopoverPortalContext.Require(PortalContext);
         positioner = new PositionerBehavior(JSRuntime, OnMirrorChanged, InvokeAsync);
-        floating = new InteractionsFloatingBehavior(JSRuntime, request => root.RequestOpenAsync(request.Open, request.Details), DispatchExceptionAsync);
+        turn = new RenderTurn(StateHasChanged);
+        floating = new InteractionsFloatingBehavior(JSRuntime, request => root.RequestOpenAsync(request.Open, request.Details), DispatchExceptionAsync, turn.ReachAsync)
+        {
+            CloseParts = root.CloseParts,
+        };
         subscription = root.Subscribe(StateHasChanged);
         open = subscription.Select(PopoverSelectors.Open);
         mounted = subscription.Select(PopoverSelectors.Mounted);
@@ -280,9 +286,12 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     {
         PopoverRootContext root = RootContext!;
         root.SetPositionerElement(Enabled ? Element : null);
-        bool isOpen = open!.Value;
-        string? triggerId = activeTriggerId!.Value;
-        if (!isOpen)
+        if (!Enabled)
+        {
+            turn!.Rendered();
+        }
+
+        if (!open!.Value)
         {
             root.ClearTriggerChangeWhenClosed();
         }
@@ -290,7 +299,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
         // The three handles start in the same render; the positioning one awaits the portal's move inside its behavior.
         SetFloatingOptions();
         Task floatingSync = floating!.AfterRenderAsync(Enabled, Element, Id);
-        Task moduleSync = SyncPopupModuleAsync(isOpen, triggerId);
+        Task moduleSync = SyncPopupModuleAsync();
         await positioner!.AfterRenderAsync(Element, Id);
         await floatingSync;
         await moduleSync;
@@ -301,6 +310,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     {
         if (disposing)
         {
+            turn?.End();
             subscription?.Dispose();
             subscription = null;
             positioner?.Dispose();
@@ -326,6 +336,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn!.Rendered();
         SetInputs();
         positioner!.AddAttributes(attributes);
     }
@@ -348,6 +359,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
 
     private void SetInputs()
     {
+        triggerMove.Follow(open!.Value, activeTriggerId!.Value);
         positioner!.SetInputs(new PositionerInputs
         {
             Anchor = Anchor,
@@ -386,7 +398,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
 
     // POP-STR-13, POP-PTR-19 (PopoverPositioner.tsx:98-105): the backdrop and the lock while modal is true and the popover
     // was not opened by hover; a touch open locks only a popover that spans the viewport (the module's width test).
-    private async Task SyncPopupModuleAsync(bool isOpen, string? triggerId)
+    private async Task SyncPopupModuleAsync()
     {
         if (Element is not { } element)
         {
@@ -394,6 +406,9 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
         }
 
         await PopupPortalContext.WhenMoved(Portal);
+
+        // Read after the wait, whose renders resume in no set order: an older one must not bring the state it rendered.
+        bool isOpen = open!.Value;
         bool trueModalNonHover = modal!.Value == PopoverModalKind.Modal && !hoverOpened!.Value;
         await module!.SyncAsync(element, new PopupOptions
         {
@@ -403,9 +418,9 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
                 Cutout = mounted!.Value && trueModalNonHover,
                 ScrollLock = isOpen && trueModalNonHover,
                 TouchOpen = openMethod!.Value == InteractionType.Touch,
-                ActiveTriggerId = triggerId,
+                ActiveTriggerId = activeTriggerId!.Value,
             },
-        });
+        }, triggerMove.From);
     }
 
     // A part renders on a mirror change only when its state record changed (track 2's rule): the Arrow and the Popup listen

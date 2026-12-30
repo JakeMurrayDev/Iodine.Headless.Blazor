@@ -192,6 +192,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
     private string? textId;
     private string? registeredId;
     private int selectedVersion = -1;
+    private int selectedEquality;
     private bool selectedValue;
     private EventCallback<MouseEventArgs> consumerClick;
 
@@ -268,6 +269,9 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
     // ADR 04 Amendments 2026-11-03 (1): registered by the id it renders, a stable generated one (SEL-API-44's port note).
     /// <inheritdoc />
     protected override bool UsesGeneratedId => true;
+
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootStore;
 
     /// <summary>Gets a task that completes when the item's behaviors are attached.</summary>
     internal Task TwinsAttached => button?.TwinAttached ?? Task.CompletedTask;
@@ -351,7 +355,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
             }
         }
 
-        item?.SetRegistration(id, AdditionalAttributes, disabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton);
+        item?.SetRegistration(id, AdditionalAttributes, disabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton, ownButton: button is not null);
         item?.SetConsumerAttributes(disabled ? null : AdditionalAttributes);
         itemContext.SetSelected(IsSelected(current.State));
         consumerContent = ChildContent;
@@ -411,6 +415,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        FollowDisabled();
         if (button is not null)
         {
             button.AddAttributes(attributes, Id, composite: true);
@@ -443,7 +448,8 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
         if (consumerClick.HasDelegate)
         {
             MouseEventArgs args = FieldConsumerHandlers.ToMouseEventArgs(snapshot);
-            await consumerClick.InvokeAsync(args);
+            // ADR 05 Amendments 2026-12-01: only the synchronous part can veto, and the choice waits for no more.
+            await ConsumerTasks.SynchronousPart(consumerClick.InvokeAsync(args), this);
             if (args.PartHandlerPrevented())
             {
                 return true;
@@ -464,17 +470,39 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
     private static EventCallback<MouseEventArgs> ConsumerHandler(IReadOnlyDictionary<string, object>? attributes) =>
         attributes is not null && attributes.TryGetValue("onclick", out object? handler) && handler is EventCallback<MouseEventArgs> callback ? callback : default;
 
-    // SEL-STA-03 through the value counter: computed once per value change.
+    // SEL-STA-03 through the counters of the value and of the comparer: computed once per change.
     private bool IsSelected(SelectStoreState state)
     {
-        if (state.ValueVersion == selectedVersion || registration is null)
+        if ((state.ValueVersion == selectedVersion && state.EqualityVersion == selectedEquality) || registration is null)
         {
             return selectedValue;
         }
 
         selectedVersion = state.ValueVersion;
+        selectedEquality = state.EqualityVersion;
         selectedValue = store!.IsSelected(registration.Slot);
         return selectedValue;
+    }
+
+    // The root's and its field's disabled state can reach the item by its subscription alone, with no parameter set (a
+    // consumer's own component between them, which Blazor does not render again): the button and the registration the module
+    // reads follow it at that render, whose after-render sends them.
+    private void FollowDisabled()
+    {
+        bool disabled = EffectiveDisabled;
+        if (registration!.Disabled == disabled)
+        {
+            return;
+        }
+
+        registration.Disabled = disabled;
+        if (button is not null)
+        {
+            button.Disabled = disabled;
+        }
+
+        item?.SetRegistration(Id, AdditionalAttributes, disabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton, ownButton: button is not null);
+        item?.SetConsumerAttributes(disabled ? null : AdditionalAttributes);
     }
 
     private void OnTextChanged(string? next)
@@ -490,7 +518,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
             store!.SetItemText(registration.Id, next);
         }
 
-        item?.SetRegistration(Id, AdditionalAttributes, EffectiveDisabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton);
+        item?.SetRegistration(Id, AdditionalAttributes, EffectiveDisabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton, ownButton: button is not null);
     }
 
     private void OnHighlightChanged()

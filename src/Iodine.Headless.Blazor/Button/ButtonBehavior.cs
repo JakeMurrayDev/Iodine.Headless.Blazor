@@ -112,6 +112,10 @@ internal sealed class ButtonBehavior : IDisposable
     /// <value>The part's effective disabled state.</value>
     public bool Disabled { get; set; }
 
+    // PSH-EDGE-02: a popup trigger gives its handle this logger.
+    /// <summary>Gets the logger of the part, which a popup trigger also gives its handle.</summary>
+    public ILogger Logger => logger;
+
     /// <summary>Gets or sets a value indicating whether the element is declared a native <c>button</c>.</summary>
     /// <value>The part's <c>NativeButton</c> parameter.</value>
     public bool Native { get; set; } = true;
@@ -167,6 +171,14 @@ internal sealed class ButtonBehavior : IDisposable
         set => Extras.RestoreRequested = value;
     }
 
+    /// <summary>Gets or sets what the answer to a toggle waits for that the page awaits.</summary>
+    /// <value>A function whose task completes once the page has the hidden inputs the toggle leaves; or <see langword="null"/>.</value>
+    public Func<Task>? ToggleSettler
+    {
+        get => extras?.ToggleSettler;
+        set => Extras.ToggleSettler = value;
+    }
+
     // UBT-ALG-07; issue 277 deliverable 3, decision 16 (a), chosen by the user 2026-11-18.
     /// <summary>Gets or sets the press-and-hold repeater, which turns it on.</summary>
     /// <value>NumberField's steppers' repeater; <see langword="null"/>, the default, for none. Set it before the first attach.</value>
@@ -207,6 +219,7 @@ internal sealed class ButtonBehavior : IDisposable
             }
             twin.ActivationDecider = null;
             twin.ToggleDecider = null;
+            twin.ToggleSettler = null;
             _ = twin.DisposeAsync().AsTask();
             twin = null;
             handle = null;
@@ -416,11 +429,20 @@ internal sealed class ButtonBehavior : IDisposable
     {
         if (!enabled)
         {
-            return handle is null ? Task.CompletedTask : DetachAsync();
+            handle = null;
+            sentOptions = null;
+            return twin?.KeepOnlyAsync(null).AsTask() ?? Task.CompletedTask;
         }
 
         if (handle is not null)
         {
+            // `Render` can give the part another element, and `Enabled` takes it and gives a new one back.
+            if (!string.Equals(handle.Key, element?.Id ?? id ?? lateId, StringComparison.Ordinal))
+            {
+                handle = null;
+                return AttachSlowAsync(element, id, composite);
+            }
+
             ButtonOptions? next = NextOptions(composite);
             if (next is null)
             {
@@ -516,16 +538,6 @@ internal sealed class ButtonBehavior : IDisposable
 
     private static bool IsKeyUp(string name) => string.Equals(name, "onkeyup", StringComparison.OrdinalIgnoreCase);
 
-    private async Task DetachAsync()
-    {
-        if (handle is { } released)
-        {
-            handle = null;
-            sentOptions = null;
-            await released.DisposeAsync();
-        }
-    }
-
     private async Task AttachSlowAsync(ElementReference? element, string? id, bool composite)
     {
         string? elementId = null;
@@ -541,18 +553,28 @@ internal sealed class ButtonBehavior : IDisposable
             }
         }
 
+        // Sent before the attach and awaited after it, so no render comes between the options and the attach that carries them.
         twin ??= CreateTwin();
+        ValueTask released = twin.KeepOnlyAsync(element?.Id ?? elementId);
         ButtonOptions options = Options(composite);
         sentOptions = options;
-        handle = elementId is null
+        TwinHandle<ButtonOptions> attached = elementId is null
             ? await twin.AttachAsync(element!.Value, options)
             : await twin.AttachAsync(elementId, options);
+
+        // Disposed meanwhile: the part has another element by now, or none.
+        if (!attached.IsDisposed)
+        {
+            handle = attached;
+        }
+
+        await released;
         attachedSignal.Complete();
     }
 
     private ButtonTwin CreateTwin()
     {
-        ButtonTwin created = new(jsRuntime) { ActivationDecider = Decide, ToggleDecider = DecideToggle };
+        ButtonTwin created = new(jsRuntime) { ActivationDecider = Decide, ToggleDecider = DecideToggle, ToggleSettler = ToggleSettler };
         created.NativeButtonMismatched += ReportNativeButtonMismatch;
         created.DisabledElementDetected += ReportDisabledElement;
         created.Toggled += OnToggled;
@@ -713,11 +735,14 @@ internal sealed class ButtonBehavior : IDisposable
     // consumer's onpointerdown runs here, so a PreventPartHandler() stops the sequence when it arrives, as a boundary does.
     private async Task RunLatePointerDownAsync(ButtonHold repeater, PointerEventArgs e)
     {
-        await repeater.ConsumerPointerDown.InvokeAsync(e).ConfigureAwait(true);
+        // ADR 05 Amendments 2026-12-01: the veto is read at the handler's first await, while the hold steps on.
+        Task consumer = repeater.ConsumerPointerDown.InvokeAsync(e);
         if (e.PartHandlerPrevented())
         {
             await StopHoldAsync().ConfigureAwait(true);
         }
+
+        await consumer.ConfigureAwait(true);
     }
 
     // The `hold-start` decision, on WebAssembly only: the consumer's declined onpointerdown runs here, before the press
@@ -904,6 +929,8 @@ internal sealed class ButtonBehavior : IDisposable
         public Func<bool?, EventSnapshot, Task<bool>>? ToggleRequest { get; set; }
 
         public Action? RestoreRequested { get; set; }
+
+        public Func<Task>? ToggleSettler { get; set; }
 
         public ButtonHold? Hold { get; set; }
     }

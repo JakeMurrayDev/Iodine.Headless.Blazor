@@ -89,7 +89,7 @@ public static class SwitchRootDataAttributes
 /// Represents a control that turns a setting on or off: Base UI's <c>Switch.Root</c>, rendered as a <c>span</c> with
 /// <c>role="switch"</c> followed by the hidden inputs that take part in forms, native validation and label activation.
 /// </summary>
-public sealed partial class SwitchRoot : PartBase<SwitchRootState>
+public sealed partial class SwitchRoot : PartBase<SwitchRootState>, IControlledValueOwner
 {
     private const string DefaultTag = "span";
     private const string CheckboxType = "checkbox";
@@ -334,6 +334,7 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
         // SWT-DOM-10: the labelable control id, drawn after the root's own, in render order (ADR 02 decision 5).
         controlId = IdGenerator.Next();
         fieldBehavior = new CheckableFieldBehavior(controlId, Formless, JSRuntime, fieldStateChanged, InvokeAsync, DispatchExceptionAsync);
+        behavior.ToggleSettler = fieldBehavior.SettleInputsAsync;
         // SWT-API-04: a Field.Item's disabled state does not reach a switch; its label scope does.
         fieldBehavior.Initialize(FieldContext, ItemContext, itemDisablesControl: false);
         fieldBehavior.SyncInput = SyncInput;
@@ -368,7 +369,19 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await behavior!.AfterRenderAsync(Enabled, Element, RootId, composite: CompositeContext is not null);
+
+        // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
+        if (IsDisposed)
+        {
+            return;
+        }
+
         await AttachInputAsync();
+        if (IsDisposed)
+        {
+            return;
+        }
+
         await fieldBehavior!.AfterRenderAsync(Element, RootId, GeneratedId!, input, InputId);
     }
 
@@ -408,7 +421,8 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
             attributes.Set("aria-required", "true");
         }
 
-        if (fieldBehavior!.InField)
+        fieldBehavior!.InputRendered();
+        if (fieldBehavior.InField)
         {
             fieldBehavior.Rendered();
             attributes.Set("onfocus", onFocus);
@@ -496,16 +510,21 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
         builder.CloseElement();
     }
 
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => fieldBehavior!.ReachRenderAsync();
+
     // SWT-STA-02/03, SWT-EVT-01..07: the request of one toggle of the hidden input. `reported` is the input's new value from
     // the module's report; on WebAssembly the toggle is decided inside the click and the next value is the opposite of the
     // switch's, which the `dom` primitive keeps on the input. The result says whether the switch now shows what the box
     // shows; when it does not, the module reverts the box (WebAssembly) or the part restores it (RestoreInput).
     private async Task<bool> RequestToggleAsync(bool? reported, EventSnapshot snapshot)
     {
-        bool next = reported ?? !IsChecked;
+        // ADR 04 Amendments 2026-12-25, "every press of a box counts": the page writes C#'s answers between the presses, so what the input
+        // shows after one says nothing about what was asked for.
+        bool next = !checkedState!.Latest;
         if (ReadOnly || EffectiveDisabled)
         {
-            return IsChecked == next;
+            return IsChecked == (reported ?? next);
         }
 
         ChangeEventDetails details = new(EventReason.None, snapshot);
@@ -515,7 +534,7 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
             StateHasChanged();
         }
 
-        return IsChecked == next;
+        return IsChecked == (reported ?? next);
     }
 
     // A change of the field's state that the switch shows (its flags, label, descriptions, validity or disabled state).

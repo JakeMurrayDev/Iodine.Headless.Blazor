@@ -328,7 +328,10 @@ test.describe('<NavigationMenu.Root /> interactions', () => {
   test('opens on click with mouse input', async ({ page, mode }) => {
     const fixture = await gotoMenu(page, mode);
 
+    // Frozen between the move and the press: past the hover delay the menu would open by hover first.
+    await freezeClock(page);
     await trigger(page, 1).click();
+    await page.clock.resume();
 
     await expect(trigger(page, 1)).toHaveAttribute('aria-expanded', 'true');
     await expect(content(page, 1)).toBeVisible();
@@ -567,6 +570,24 @@ test.describe('<NavigationMenu.Root /> pointer-events lock', () => {
     await expect.poll(() => inlinePointerEvents(list(page))).toBe('none');
     expect(await inlinePointerEvents(body(page))).toBe('');
     expect(await computedPointerEvents(topLink)).toBe('none');
+  });
+
+  // NAV-PTR-12. The title above ends with the second of two moves, which a fast page gets before the switch's commit; a hand
+  // keeps moving. The polygon that trigger 1's leave started closes at the first move after the commit. This title passes
+  // without the fix in every browser (ten runs each); the one that fails without it is in js/interactions.test.ts.
+  test('port: moving on over the trigger a hover switch from the popup opened keeps its pointer-events lock', { tag: '@coverage' }, async ({ page, mode }) => {
+    await gotoMenu(page, mode, { topLink: true });
+    await hoverOpen(page, 1);
+    await hoverElement(page, page.getByTestId('positioner'));
+    await expect.poll(() => inlinePointerEvents(list(page))).toBe('');
+
+    await hoverTrigger(page, 2);
+    await expect(trigger(page, 2)).toHaveAttribute('aria-expanded', 'true');
+    await expect(content(page, 2)).toBeVisible();
+    await hoverTrigger(page, 2);
+
+    expect(await inlinePointerEvents(list(page))).toBe('none');
+    expect(await computedPointerEvents(page.getByTestId('top-link'))).toBe('none');
   });
 
   test('keeps top-level safePolygon pointer events active when switching directly to a different trigger', async ({ page, mode }) => {
@@ -1015,6 +1036,15 @@ test.describe('<NavigationMenu.Root /> nested', () => {
   const nestedTrigger = (page: Page, n: number) => page.getByTestId(`nested-trigger-${n}`);
   const nestedContent = (page: Page, n: number) => page.getByTestId(`nested-content-${n}`);
 
+  /**
+   * Rests a real mouse on an inline nested panel. The popup keeps its old height in pixels until its size pass ends (NAV-ANI-05),
+   * and the panel moves when it ends, so a point read before lies beside the popup on a slow page, and a move there closes it.
+   */
+  async function hoverNestedPanel(page: Page, n: number): Promise<void> {
+    await expect.poll(() => page.getByTestId('popup-root').evaluate((popup) => popup.style.getPropertyValue('--popup-height'))).not.toMatch(/px$/);
+    await hoverElement(page, nestedContent(page, n));
+  }
+
   async function hoverOpen(page: Page, locator: Locator): Promise<void> {
     await hoverElement(page, locator);
     await page.clock.runFor(OPEN_DELAY + 10);
@@ -1031,7 +1061,7 @@ test.describe('<NavigationMenu.Root /> nested', () => {
     await expect(nestedContent(page, 1)).toBeVisible();
     await expect(nestedTrigger(page, 1)).toHaveAttribute('aria-expanded', 'true');
 
-    await hoverElement(page, nestedContent(page, 1));
+    await hoverNestedPanel(page, 1);
     await expect(content(page, 1)).toBeVisible();
     await expect(nestedContent(page, 1)).toBeVisible();
     await expect(trigger(page, 1)).toHaveAttribute('aria-expanded', 'true');
@@ -1057,7 +1087,7 @@ test.describe('<NavigationMenu.Root /> nested', () => {
     await expect(nestedTrigger(page, 1)).toHaveAttribute('aria-expanded', 'true');
 
     // A real pointer crosses the nested panel first, which releases the inline lock on the nested List (NAV-PTR-13).
-    await hoverElement(page, nestedContent(page, 1));
+    await hoverNestedPanel(page, 1);
     await hoverOpen(page, nestedTrigger(page, 2));
     await expect(content(page, 1)).toBeVisible();
     await expect(trigger(page, 1)).toHaveAttribute('aria-expanded', 'true');
@@ -1079,7 +1109,7 @@ test.describe('<NavigationMenu.Root /> nested', () => {
     await expect(nestedContent(page, 1)).toHaveCount(0);
 
     // A real pointer crosses the nested panel first, which releases the inline lock on the nested List (NAV-PTR-13).
-    await hoverElement(page, nestedContent(page, 2));
+    await hoverNestedPanel(page, 2);
     await hoverOpen(page, nestedTrigger(page, 1));
     await expect(nestedTrigger(page, 1)).toHaveAttribute('aria-expanded', 'true');
     await expect(nestedTrigger(page, 2)).toHaveAttribute('aria-expanded', 'false');
@@ -1096,7 +1126,7 @@ test.describe('<NavigationMenu.Root /> nested', () => {
     await expect(nestedTrigger(page, 2)).toHaveAttribute('aria-expanded', 'true');
     await expect(nestedContent(page, 2)).toBeVisible();
 
-    await hoverElement(page, nestedContent(page, 2));
+    await hoverNestedPanel(page, 2);
     await settle(fixture);
     await expect(nestedTrigger(page, 2)).toHaveAttribute('aria-expanded', 'true');
     await expect(nestedContent(page, 2)).toBeVisible();
@@ -2164,18 +2194,35 @@ test.describe('size', () => {
 // Port titles for rows Base UI tests nowhere (`Test: none`; the review of PR 168, fix 7), where the browser is the layer
 // that can fail.
 test.describe('port rows', () => {
-  test('port: the Positioner has pointer-events none while the menu is not open, and none of its own while open', async ({ page, mode }) => {
+  async function expectPointerEventsOfOpenMenuOnly(page: Page, mode: RenderMode, open: () => Promise<void>): Promise<void> {
     const fixture = await gotoMenu(page, mode, { keepMounted: true });
     const positioner = page.getByTestId('positioner');
     expect(await inlinePointerEvents(positioner)).toBe('none');
 
-    await trigger(page, 1).click();
+    await open();
     await expect(content(page, 1)).toBeVisible();
     await expect.poll(() => inlinePointerEvents(positioner)).toBe('');
 
     await pressControl(fixture.locator('[data-close]'));
     await expect(trigger(page, 1)).toHaveAttribute('aria-expanded', 'false');
     await expect.poll(() => inlinePointerEvents(positioner)).toBe('none');
+  }
+
+  test('port: the Positioner has pointer-events none while the menu is not open, and none of its own while open', async ({ page, mode }) => {
+    await expectPointerEventsOfOpenMenuOnly(page, mode, async () => {
+      // Frozen between the move and the press: a mouse that rests on the trigger past the hover delay opens the menu by
+      // hover, and the safe polygon then gives the Positioner its own `pointer-events: auto`.
+      await freezeClock(page);
+      await trigger(page, 1).click();
+      await page.clock.resume();
+    });
+  });
+
+  test('port: the Positioner of a menu a key opens has pointer-events none of its own while open', { tag: '@coverage' }, async ({ page, mode }) => {
+    await expectPointerEventsOfOpenMenuOnly(page, mode, async () => {
+      await trigger(page, 1).focus();
+      await page.keyboard.press('Enter');
+    });
   });
 
   test('port: the Positioner carries the anchor and available sizes and the transform origin from the positioning pass', async ({ page, mode }) => {

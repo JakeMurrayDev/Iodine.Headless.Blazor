@@ -1,0 +1,4 @@
+AvatarRoot: <span>
+  AvatarImage: <img alt aria-hidden="true" src="/photo.png">
+  AvatarFallback: <span id="id1">
+    "JM"

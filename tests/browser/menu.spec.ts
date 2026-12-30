@@ -4,7 +4,7 @@ import { detachedTriggersConformanceTests } from './suites/detachedTriggersConfo
 import { popupConformanceTests } from './suites/popupConformanceTests';
 import { popupFocusPropsTests } from './suites/popupFocusPropsTests';
 import { gotoPopupFixture, openChanges, settle } from './suites/popupFixture';
-import { center, holdClock, moveTo, runClockUntil } from './menu.helpers';
+import { center, crossTo, holdClock, moveTo, runClockUntil } from './menu.helpers';
 import { popupListConformanceTests } from './suites/popupListConformanceTests';
 import { positionerConformanceTests } from './suites/positioner-conformance';
 import { viewportConformanceTests } from './suites/viewportConformanceTests';
@@ -148,7 +148,7 @@ test.describe('<Menu.Root /> press, drag and release', () => {
 
       await moveTo(page, page.getByTestId('submenu-trigger'));
       await expect(page.getByTestId('submenu-popup')).toBeVisible();
-      await moveTo(page, page.getByTestId('sub-two'));
+      await crossTo(page, page.getByTestId('sub-two'));
       await page.mouse.up();
 
       await expect(trigger).toHaveAttribute('aria-expanded', 'false');

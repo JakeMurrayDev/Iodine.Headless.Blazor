@@ -29,8 +29,12 @@
         [data-fixture] input, [data-fixture] button { position: relative; z-index: 1; }
     </style>
     <button type="button" data-sync-button data-key-control @onclick="() => Sync++" @onkeydown="OnShift(() => Sync++)">Sync</button>
+    @if (BoundOpen is not null)
+    {
+        <button type="button" data-testid="page-toggle" data-key-control @onkeydown="OnShift(ToggleBoundOpen)">Toggle from the page</button>
+    }
     <input data-testid="outside-before" />
-    <DialogRoot TPayload="NoPayload" @ref="root" Modal="@Modal" OnOpenChange="RecordOpenChange" OnOpenChangeComplete="RecordOpenChangeComplete">
+    <DialogRoot TPayload="NoPayload" @ref="root" @attributes="BoundOpen" Modal="@Modal" OnOpenChange="RecordOpenChange" OnOpenChangeComplete="RecordOpenChangeComplete">
         <DialogTrigger @ref="trigger">Open</DialogTrigger>
         <DialogPortal>
             @if (Modal is null)

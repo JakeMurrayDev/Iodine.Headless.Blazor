@@ -1,0 +1,139 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@implements IDisposable
+@using Bunit
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Extensions.DependencyInjection
+@*
+    ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render", at L2. Blazor Server holds renders back while ten batches wait for
+    the page's acknowledgement, so the application has stored a value whose parameter comes later. A press in between asked again from the old
+    value: a second choice dropped the first, and a second press of a toggle did nothing. The boxes and radios have theirs in AwaitedToggleTests.
+*@
+
+@code {
+    private readonly BunitContext context = new();
+    private readonly Dictionary<string, object> clicks = [];
+    private readonly List<string> asked = [];
+
+    public HeldAnswerTests()
+    {
+        context.Services.AddIodineHeadlessBlazor();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+    }
+
+    /// <inheritdoc />
+    public void Dispose() => context.Dispose();
+
+    /// <summary>Renders a part's element and keeps the handler of its click, which Blazor's own dispatch would run outside the held batch.</summary>
+    private RenderFragment<RenderProps<TState>> Keep<TState>(string name) => props =>
+    {
+        clicks[name] = props.Attributes["onclick"];
+        return @<button @attributes="props.Attributes">@name</button>;
+    };
+
+    private void Press(string name) => _ = clicks[name] switch
+    {
+        EventCallback<MouseEventArgs> callback => callback.InvokeAsync(new MouseEventArgs()),
+        EventCallback callback => callback.InvokeAsync(new MouseEventArgs()),
+        Func<MouseEventArgs, Task> handler => handler(new MouseEventArgs()),
+        _ => throw new InvalidOperationException(clicks[name].GetType().ToString()),
+    };
+
+    private RenderFragment<BusyScreen<bool>> Toggles(string part) => part switch
+    {
+        "toggle" => screen => @<Toggle Pressed="screen.Value" PressedChanged="Ask(screen)" RenderFunction="@(Keep<ToggleState>("one"))" />,
+        "collapsible" => screen => @<CollapsibleRoot Open="screen.Value" OpenChanged="Ask(screen)"><CollapsibleTrigger RenderFunction="@(Keep<CollapsibleTriggerState>("one"))" /></CollapsibleRoot>,
+        "context-menu-checkbox" => screen => @<ContextMenuRoot DefaultOpen="true">
+            <ContextMenuPortal><ContextMenuPositioner><ContextMenuPopup>
+                <ContextMenuCheckboxItem Checked="screen.Value" CheckedChanged="Ask(screen)" RenderFunction="@(Keep<ContextMenuCheckboxItemState>("one"))" />
+            </ContextMenuPopup></ContextMenuPositioner></ContextMenuPortal>
+        </ContextMenuRoot>,
+        _ => screen => @<MenuRoot TPayload="NoPayload" DefaultOpen="true">
+            <MenuPortal><MenuPositioner><MenuPopup>
+                <MenuCheckboxItem Checked="screen.Value" CheckedChanged="Ask(screen)" RenderFunction="@(Keep<MenuCheckboxItemState>("one"))" />
+            </MenuPopup></MenuPositioner></MenuPortal>
+        </MenuRoot>,
+    };
+
+    private RenderFragment<BusyScreen<IReadOnlyList<string>>> Lists(string part) => part switch
+    {
+        "toggle-group" => screen => @<ToggleGroup Multiple="true" Value="screen.Value" ValueChanged="Ask(screen)">
+            <Toggle Value="one" RenderFunction="@(Keep<ToggleState>("one"))" />
+            <Toggle Value="two" RenderFunction="@(Keep<ToggleState>("two"))" />
+        </ToggleGroup>,
+        _ => screen => @<AccordionRoot TValue="string" Multiple="true" Value="screen.Value" ValueChanged="Ask(screen)">
+            <AccordionItem TValue="string" Value="@("one")"><AccordionHeader TValue="string"><AccordionTrigger TValue="string" RenderFunction="@(Keep<AccordionTriggerState<string>>("one"))" /></AccordionHeader></AccordionItem>
+            <AccordionItem TValue="string" Value="@("two")"><AccordionHeader TValue="string"><AccordionTrigger TValue="string" RenderFunction="@(Keep<AccordionTriggerState<string>>("two"))" /></AccordionHeader></AccordionItem>
+        </AccordionRoot>,
+    };
+
+    /// <summary>Records what a part asked its application for, then lets the screen store it.</summary>
+    private EventCallback<T> Ask<T>(BusyScreen<T> screen) => new(null, (T value) =>
+    {
+        asked.Add(value is IEnumerable<string> list ? string.Join('+', list) : $"{value}");
+        return screen.ValueChanged.InvokeAsync(value);
+    });
+
+    [Theory(DisplayName = "port: every press of a part that opens or toggles asks for the opposite of what the last one asked for, also where its render is held back")]
+    [Trait("Requirement", "TGL-PTR-01")]
+    [Trait("Requirement", "COL-PTR-01")]
+    [Trait("Requirement", "MNU-EVT-08")]
+    [InlineData("toggle")]
+    [InlineData("collapsible")]
+    [InlineData("menu-checkbox")]
+    [InlineData("context-menu-checkbox")]
+    public async Task Every_press_asks_for_the_opposite_of_the_last_one(string part)
+    {
+        IRenderedComponent<BusyScreen<bool>> cut = context.Render<BusyScreen<bool>>(p => p.Add(x => x.ChildContent, Toggles(part)));
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            Press("one");
+            Press("one");
+            Press("one");
+        });
+        await cut.InvokeAsync(() => Press("one"));
+
+        Assert.Equal((false, "True False True False"), (cut.Instance.Value, string.Join(' ', asked)));
+    }
+
+    [Theory(DisplayName = "port: items of a group pressed behind each other are all on, and one pressed twice is off, also where the renders are held back")]
+    [Trait("Requirement", "TGG-EVT-01")]
+    [Trait("Requirement", "ACC-EVT-03")]
+    [InlineData("toggle-group")]
+    [InlineData("accordion")]
+    public async Task Items_pressed_behind_each_other_are_all_on(string part)
+    {
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> cut = context.Render<BusyScreen<IReadOnlyList<string>>>(p => p
+            .Add(x => x.Value, [])
+            .Add(x => x.ChildContent, Lists(part)));
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            Press("one");
+            Press("two");
+            Press("one");
+        });
+        await cut.InvokeAsync(() => Press("one"));
+
+        Assert.Equal("one one+two two two+one", string.Join(' ', asked));
+        Assert.Equal(["two", "one"], cut.Instance.Value);
+    }
+
+    [Theory(DisplayName = "port: a press the application refuses while renders are held back is asked for again by the next one")]
+    [Trait("Requirement", "TGL-STA-02")]
+    [Trait("Coverage", "release-readiness")]
+    [InlineData("toggle")]
+    [InlineData("collapsible")]
+    [InlineData("menu-checkbox")]
+    [InlineData("context-menu-checkbox")]
+    public async Task A_refused_press_is_asked_for_again(string part)
+    {
+        IRenderedComponent<BusyScreen<bool>> cut = context.Render<BusyScreen<bool>>(p => p.Add(x => x.Refuses, true).Add(x => x.ChildContent, Toggles(part)));
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() => Press("one"));
+        await Task.Yield();
+        await cut.InvokeAsync(() => Press("one"));
+
+        Assert.Equal((false, "True True"), (cut.Instance.Value, string.Join(' ', asked)));
+    }
+}

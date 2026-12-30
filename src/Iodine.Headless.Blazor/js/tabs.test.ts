@@ -4,7 +4,7 @@
 // state, the direction rules of the applied batch, the ownership of nested parts, the Indicator's arithmetic with stubbed
 // layout (jsdom has none: `getBoundingClientRect`, `offset*`, `client*`, `scroll*` and the computed style are stubbed per
 // element), its writes and its change-only report. The browser-only titles run at L4 (tests/browser/tabs.spec.ts).
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ACTIVE_ATTRIBUTE,
   DIRECTION_ATTRIBUTE,
@@ -319,6 +319,70 @@ describe('the activation', () => {
     click(tabs[1]!);
 
     expect(fake.reported<{ tabId: string }>('OnSelect').map((s) => s.tabId)).toEqual(['tab-1', 'tab-1']);
+  });
+
+  // The release-readiness work of 2026-12-17: a click lost with the connection gets no answer, and its Tab counted as the
+  // active one for good, so no later click chose it. One a slow server has not taken yet is no lost one: the click back to the
+  // Tab still marked active has to reach C# after it.
+  describe('a click lost with the connection, and one that is only slow', () => {
+    const selections = (fake: FakeTwin) => fake.reported<{ tabId: string; direction: string }>('OnSelect').map((s) => [s.tabId, s.direction]);
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('port: on Server a tab whose click was lost can be chosen again once C# says it runs no activation', async () => {
+      const { list, tabs } = renderTabs();
+      const fake = createFakeTwin();
+      attachList(list, fake.twin);
+
+      fake.line.set('down');
+      click(tabs[1]!);
+      await vi.advanceTimersByTimeAsync(7_000);
+      click(tabs[1]!);
+      expect(selections(fake)).toEqual([['tab-1', 'right']]);
+
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(3_000);
+      click(tabs[1]!);
+      expect(selections(fake)).toEqual([['tab-1', 'right'], ['tab-1', 'right']]);
+    });
+
+    it.each(['a server seconds behind has not taken', 'the application still runs'])('port: on Server the tab of a click %s counts as the active one, so a click back reaches C#', { tags: ['coverage'] }, async (which) => {
+      const { list, tabs } = renderTabs();
+      const fake = createFakeTwin();
+      const held = createHeldTwin();
+      const runs = which === 'the application still runs';
+      const answers = held.twin.invokeMethodAsync.bind(held.twin);
+      held.twin.invokeMethodAsync = <T>(methodName: string, ...args: unknown[]): Promise<T> => (methodName === 'OnSelect' ? answers<T>(methodName, ...args) : Promise.resolve((methodName === 'IsSelecting') as T));
+      attachList(list, runs ? held.twin : fake.twin);
+
+      fake.line.set('slow');
+      click(tabs[1]!);
+      await vi.advanceTimersByTimeAsync(30_000);
+      click(tabs[0]!);
+
+      expect(selections(runs ? held : fake)).toEqual([['tab-1', 'right'], ['tab-0', 'left']]);
+    });
+  });
+
+  it('port: an activation C# answered is asked about no more', { tags: ['coverage'] }, async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { list, tabs } = renderTabs();
+      const fake = createFakeTwin();
+      const before = vi.getTimerCount();
+      attachList(list, fake.twin);
+      click(tabs[1]!);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect([fake.reported('OnSelect').length, vi.getTimerCount()]).toEqual([1, before]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('port: a click on the active tab or a disabled tab asks nothing', () => {

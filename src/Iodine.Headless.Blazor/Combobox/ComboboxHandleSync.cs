@@ -19,8 +19,15 @@ internal sealed class ComboboxHandleSync<TTwin, TOptions>
 
     private TOptions? latest;
 
+    private TwinReferences? latestReferences;
+
     /// <summary>Gets the handle once the attach completed, or <see langword="null"/>.</summary>
     public TwinHandle<TOptions>? Handle { get; private set; }
+
+    // ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": a change that comes while the attach is in flight is a sync too, which
+    // waits for the attach. The input's module reports the text typed before it ahead of the attach's answer.
+    /// <summary>Gets a value indicating whether the handle is attached or on its way, so a sync sends what changed.</summary>
+    public bool IsStarted => attaching is not null;
 
     /// <summary>Gets a task that completes when the handle is attached.</summary>
     public Task Attached => attaching ?? Task.CompletedTask;
@@ -32,20 +39,21 @@ internal sealed class ComboboxHandleSync<TTwin, TOptions>
         attaching = null;
         sent = null;
         latest = null;
+        latestReferences = null;
     }
 
     /// <summary>Attaches the handle to the element with the options, or sends them when they differ from the module's.</summary>
     /// <param name="twin">The part's twin.</param>
     /// <param name="target">The part's element.</param>
     /// <param name="options">The part's current options.</param>
-    /// <param name="references">The elements the options name, sent with an update; or <see langword="null"/>.</param>
+    /// <param name="references">The elements the options name, or <see langword="null"/>.</param>
     /// <returns>A task that completes when the module has the newest options.</returns>
     public Task SyncAsync(TTwin twin, Microsoft.AspNetCore.Components.ElementReference target, TOptions options, TwinReferences? references = null)
     {
         if (Handle is null && attaching is null)
         {
             sent = options;
-            attaching = twin.AttachAsync(target, options).AsTask();
+            attaching = twin.AttachAsync(target, options, references).AsTask();
         }
 
         return SyncCoreAsync(options, references);
@@ -70,6 +78,7 @@ internal sealed class ComboboxHandleSync<TTwin, TOptions>
     private async Task SyncCoreAsync(TOptions options, TwinReferences? references)
     {
         latest = options;
+        latestReferences = references;
         if (Handle is null)
         {
             try
@@ -86,7 +95,7 @@ internal sealed class ComboboxHandleSync<TTwin, TOptions>
         if (latest is { } next && !EqualityComparer<TOptions>.Default.Equals(next, sent))
         {
             sent = next;
-            await Handle.UpdateAsync(next, references);
+            await Handle.UpdateAsync(next, latestReferences);
         }
     }
 }

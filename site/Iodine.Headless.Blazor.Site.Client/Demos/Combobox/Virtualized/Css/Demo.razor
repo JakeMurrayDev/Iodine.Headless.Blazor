@@ -21,12 +21,14 @@
                 </ComboboxEmpty>
                 <ComboboxList TValue="string" class="Combobox-List">
                     @* 32px rows: 0.5rem padding above and below a 1rem line. *@
-                    <Virtualize @ref="virtualize" Items="@filtered" ItemSize="32" OverscanCount="20" Context="value">
-                        <ComboboxItem TValue="string" @key="value" Value="@value" class="Combobox-Item">
+                    @* Only a window of the options is in the page, so each one states the length of the whole list and its place in it. *@
+                    <Virtualize @ref="virtualize" Items="@rows" ItemSize="32" OverscanCount="20" Context="row">
+                        <ComboboxItem TValue="string" @key="row.Item" Value="@row.Item" Index="@row.Index"
+                                      aria-setsize="@rows.Length" aria-posinset="@(row.Index + 1)" class="Combobox-Item">
                             <ComboboxItemIndicator class="Combobox-ItemIndicator">
                                 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" style="display: block"><path d="m2.5 8.5 4 4 7-9" /></svg>
                             </ComboboxItemIndicator>
-                            <span class="Combobox-ItemText">@value</span>
+                            <span class="Combobox-ItemText">@row.Item</span>
                         </ComboboxItem>
                     </Virtualize>
                 </ComboboxList>
@@ -41,14 +43,16 @@
 
     private static readonly ComboboxFilter<string> s_filter = ComboboxFilter.Create<string>();
 
-    private Virtualize<string>? virtualize;
+    private Virtualize<(int Index, string Item)>? virtualize;
     private List<string> filtered = [.. s_items];
+    private (int Index, string Item)[] rows = [.. s_items.Index()];
 
     private void HandleInputValueChange(ValueChangeEventArgs<string> args)
     {
         // Choosing an item writes its label into the input; the whole list stays available, as with the built-in filter.
         string query = args.Details.Reason == EventReason.ItemPress ? string.Empty : args.Value.Trim();
         filtered = query.Length == 0 ? [.. s_items] : [.. s_items.Where(item => s_filter.Contains(item, query))];
+        rows = [.. filtered.Index()];
     }
 
     // A highlight the keyboard moves past the rendered window is scrolled into view through Virtualize.

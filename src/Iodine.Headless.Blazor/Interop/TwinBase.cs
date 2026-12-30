@@ -17,17 +17,26 @@ namespace Iodine.Headless.Blazor.Interop;
 /// </summary>
 /// <typeparam name="TTwin">The concrete twin, whose public <c>[JSInvokable]</c> methods are the module's callbacks.</typeparam>
 /// <typeparam name="TOptions">The module's options record, listed in <see cref="IodineJsonContext"/>.</typeparam>
-internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.NonPublicMethods)] TTwin, TOptions> : IAsyncDisposable
+internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.NonPublicMethods)] TTwin, TOptions> : IAsyncDisposable, ITwinHandleOwner<TOptions>
     where TTwin : TwinBase<TTwin, TOptions>
     where TOptions : TwinOptions
 {
+    // twin.ts's resolveElement. On Server the message carries the script's stack after it.
+    private const string ElementGone = "Iodine: no element for ";
+
+    // The circuit of a page that does not come back is disposed after three minutes by default, and its twins with it; this ends
+    // the loop where every import is cancelled at once, as by a test's runtime.
+    private const int MaxLostImports = 10;
+
     private readonly IJSRuntime jsRuntime;
     private readonly string modulePath;
     private readonly JsonTypeInfo<TOptions> optionsTypeInfo;
     private readonly Dictionary<string, TwinHandle<TOptions>> handles = new(StringComparer.Ordinal);
+    private ElementHandles? elementHandles;
     private DotNetObjectReference<TTwin>? selfReference;
     private Task<IJSObjectReference?>? module;
     private bool disposed;
+    private bool warnedNoElement;
 
     /// <summary>Initializes a new instance of the <see cref="TwinBase{TTwin, TOptions}"/> class.</summary>
     /// <param name="jsRuntime">The runtime of the part's circuit or WebAssembly application.</param>
@@ -39,6 +48,16 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         this.modulePath = modulePath;
         this.optionsTypeInfo = optionsTypeInfo;
     }
+
+    // Issue 553 (ADR 04 Amendments 2026-12-20): the attachments that compare the element with the one they attached, since the
+    // F11 audit of 2026-12-01, dispose the old handle and attach again with references of the render; their handles stay put.
+    /// <summary>Gets a value indicating whether the twin's owner attaches again itself when the part's element is replaced.</summary>
+    /// <value><see langword="false"/> by default: the part moves the handles on its old element to its new one.</value>
+    internal bool FollowsElement { get; init; }
+
+    /// <summary>Gets a value indicating whether the module is imported.</summary>
+    /// <value><see langword="true"/> once the import has answered.</value>
+    internal bool IsImported => module is { IsCompletedSuccessfully: true };
 
     /// <inheritdoc />
     /// <remarks>
@@ -107,7 +126,11 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     {
         if (!disposed)
         {
-            await ImportAsync();
+            Task<IJSObjectReference?> import = ImportAsync();
+            if (!import.IsCompletedSuccessfully)
+            {
+                await AnsweredAsync(import);
+            }
         }
     }
 
@@ -129,7 +152,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
             return;
         }
 
-        IJSObjectReference? imported = await ImportAsync();
+        IJSObjectReference? imported = await AnsweredAsync(ImportAsync());
         if (imported is null || disposed)
         {
             return;
@@ -165,7 +188,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
             return;
         }
 
-        IJSObjectReference? imported = await ImportAsync();
+        IJSObjectReference? imported = await AnsweredAsync(ImportAsync());
         if (imported is null || disposed)
         {
             return;
@@ -192,11 +215,25 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     /// The elements and script-held objects the options name by index, sent after the twin's reference; or
     /// <see langword="null"/>, or an empty instance, to send none.
     /// </param>
-    /// <returns>The handle for the element.</returns>
-    /// <exception cref="ObjectDisposedException">The twin has been disposed.</exception>
+    /// <returns>
+    /// The handle for the element; on a disposed twin, or when the element has left the page, a handle that does nothing.
+    /// </returns>
     public ValueTask<TwinHandle<TOptions>> AttachAsync(ElementReference element, TOptions options, TwinReferences? references = null)
     {
+        element = Current(element);
         return AttachAsync(element.Id, element, element.Id, options, references);
+    }
+
+    /// <summary>Attaches as the other overload does, for a part that attaches the same element again when it was not on the page.</summary>
+    /// <param name="element">The element to attach to.</param>
+    /// <param name="options">The options sent with <c>attach</c>.</param>
+    /// <param name="references">The elements and script-held objects the options name by index, or <see langword="null"/>.</param>
+    /// <returns>The handle for the element; on a disposed twin, a handle that does nothing.</returns>
+    /// <exception cref="JSException">The element is not on the page.</exception>
+    public ValueTask<TwinHandle<TOptions>> AttachOrThrowAsync(ElementReference element, TOptions options, TwinReferences? references = null)
+    {
+        element = Current(element);
+        return AttachAsync(element.Id, element, element.Id, options, references, throwsWhenGone: true);
     }
 
     /// <summary>
@@ -209,11 +246,23 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     /// The elements and script-held objects the options name by index, sent after the twin's reference; or
     /// <see langword="null"/>, or an empty instance, to send none.
     /// </param>
-    /// <returns>The handle for the element.</returns>
-    /// <exception cref="ObjectDisposedException">The twin has been disposed.</exception>
+    /// <returns>
+    /// The handle for the element; on a disposed twin, or when no element on the page has the id, a handle that does nothing.
+    /// </returns>
     public ValueTask<TwinHandle<TOptions>> AttachAsync(string elementId, TOptions options, TwinReferences? references = null)
     {
         return AttachAsync(elementId, elementId, elementCaptureId: null, options, references);
+    }
+
+    /// <summary>Attaches as the other overload does, for a part that attaches again when no element on the page had the id.</summary>
+    /// <param name="elementId">The <c>id</c> attribute of the element to attach to.</param>
+    /// <param name="options">The options sent with <c>attach</c>.</param>
+    /// <param name="references">The elements and script-held objects the options name by index, or <see langword="null"/>.</param>
+    /// <returns>The handle for the element; on a disposed twin, a handle that does nothing.</returns>
+    /// <exception cref="JSException">No element on the page has the id.</exception>
+    public ValueTask<TwinHandle<TOptions>> AttachOrThrowAsync(string elementId, TOptions options, TwinReferences? references = null)
+    {
+        return AttachAsync(elementId, elementId, elementCaptureId: null, options, references, throwsWhenGone: true);
     }
 
     // ADR 04 Amendments 2026-10-27 (decision 3, the token form; chosen by the user 2026-10-27): a popup Root, a tooltip
@@ -229,8 +278,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     /// The elements and script-held objects the options name by index, sent after the twin's reference; or
     /// <see langword="null"/>, or an empty instance, to send none.
     /// </param>
-    /// <returns>The handle for the token.</returns>
-    /// <exception cref="ObjectDisposedException">The twin has been disposed.</exception>
+    /// <returns>The handle for the token; on a disposed twin, a handle that does nothing.</returns>
     public ValueTask<TwinHandle<TOptions>> AttachTokenAsync(string token, TOptions options, TwinReferences? references = null)
     {
         return AttachAsync<string?>(token, null, elementCaptureId: null, options, references);
@@ -257,6 +305,50 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     {
         EventSnapshot snapshot = Deserialize(eventJson, IodineJsonContext.Default.EventSnapshot);
         return OnDecide(point, snapshot).ToLiteral();
+    }
+
+    /// <inheritdoc />
+    void ITwinHandleOwner<TOptions>.Released(TwinHandle<TOptions> handle) => elementHandles?.Remove(handle);
+
+    // Issue 553 (ADR 04 Amendments 2026-12-20): the part whose element changed moves every handle on the old element here, before
+    // its own after-render, so the behaviors that hold the handle send their next update to the new element. The handle keeps
+    // its identity: the calls made from now on wait for the attach to the new element. When the part attached the new element
+    // already, the old handle is only released.
+    /// <inheritdoc />
+    void ITwinHandleOwner<TOptions>.Move(TwinHandle<TOptions> handle, ElementReference? element, string? id)
+    {
+        string? key = element?.Id ?? id;
+        if (disposed || handle.IsDisposed || key is null || handle.OptionsForMove() is not { } newest)
+        {
+            return;
+        }
+
+        TOptions options = ForMovedElement(newest);
+
+        if (!string.Equals(handle.Key, key, StringComparison.Ordinal) && handles.TryGetValue(key, out TwinHandle<TOptions>? there) && !ReferenceEquals(there, handle))
+        {
+            _ = ReleaseQuietlyAsync(handle);
+            return;
+        }
+
+        if (handles.TryGetValue(handle.Key, out TwinHandle<TOptions>? listed) && ReferenceEquals(listed, handle))
+        {
+            handles.Remove(handle.Key);
+        }
+
+        elementHandles?.Remove(handle);
+        handle.Key = key;
+        handles[key] = handle;
+        elementHandles?.Add(handle);
+
+        TwinReferences? references = handle.ReferencesForMove;
+        object[]? argument = references?.ToArgument();
+        handle.SentOptions = options;
+        handle.SentJson = null;
+        handle.SentReferences = argument;
+        handle.Remember(options, references);
+        handle.Moving();
+        handle.Rebind(MoveCoreAsync(handle.Reference, element, id, options, argument, references));
     }
 
     /// <summary>Runs the C# handler chain of one decision point and returns the verdict.</summary>
@@ -356,10 +448,42 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         return revision;
     }
 
-    // Generic over the target so an ElementReference reaches the interop argument array unboxed until that call.
-    private async ValueTask<TwinHandle<TOptions>> AttachAsync<TTarget>(string key, TTarget elementOrId, string? elementCaptureId, TOptions options, TwinReferences? references)
+    // The review of the issue 549 fixes, 2026-12-20, finding 3: the renderer creates the part's new element with what the part
+    // rendered, which a module that owns a text from its attach on (the handover) froze at that attach; the module would take
+    // the difference from C#'s text for what the person typed before it listened, and report it.
+    /// <summary>Gets the options a handle attaches with to the element its part was given, from the newest it was sent.</summary>
+    /// <param name="options">The newest options the handle was sent.</param>
+    /// <returns>The options, the same by default.</returns>
+    private protected virtual TOptions ForMovedElement(TOptions options) => options;
+
+    // The release-readiness work of 2026-12-16: an attach joins the dictionary when it is sent, so this also releases one that
+    // still waits for its answer, which the part that sent it cannot do: it has no handle yet.
+    /// <summary>Disposes the handle of every element but one, for a part that has a single element at a time.</summary>
+    /// <param name="key">The element reference id or element id whose handle stays, or <see langword="null"/> to keep none.</param>
+    /// <returns>A task that completes once the browser let go of the other elements.</returns>
+    internal ValueTask KeepOnlyAsync(string? key)
     {
-        ObjectDisposedException.ThrowIf(disposed, this);
+        foreach (string attached in handles.Keys)
+        {
+            if (!string.Equals(attached, key, StringComparison.Ordinal))
+            {
+                return DisposeOthersAsync(key);
+            }
+        }
+
+        return default;
+    }
+
+    // Generic over the target so an ElementReference reaches the interop argument array unboxed until that call.
+    private async ValueTask<TwinHandle<TOptions>> AttachAsync<TTarget>(string key, TTarget elementOrId, string? elementCaptureId, TOptions options, TwinReferences? references, bool throwsWhenGone = false)
+    {
+        // The release-readiness review of 2026-12-16: a part that replaced its element awaits the old handle's disposal before it
+        // attaches the new one, and the part can leave meanwhile. It gets what an attach overtaken by the disposal gets
+        // (AttachCoreAsync), since an exception here has nobody to catch it and ends a Server circuit.
+        if (disposed)
+        {
+            return new TwinHandle<TOptions>(key, Task.FromResult<IJSObjectReference?>(null), optionsTypeInfo, handles);
+        }
 
         if (handles.TryGetValue(key, out TwinHandle<TOptions>? existing))
         {
@@ -370,14 +494,21 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         }
 
         object[]? argument = references?.ToArgument();
-        Task<IJSObjectReference?> reference = AttachCoreAsync(elementOrId, options, argument, TwinReferences.CaptureIds(elementCaptureId, references));
+        Task<IJSObjectReference?> reference = AttachCoreAsync(elementOrId, options, argument, TwinReferences.CaptureIds(elementCaptureId, references), throwsWhenGone);
         // Issue 132: the handle removes itself from the twin's dictionary, so no closure is allocated per attach.
-        TwinHandle<TOptions> handle = new(key, reference, optionsTypeInfo, handles)
+        TwinHandle<TOptions> handle = new(key, reference, optionsTypeInfo, handles, this, InteropWatch.For(jsRuntime))
         {
             SentOptions = options,
             SentReferences = argument,
         };
         handles[key] = handle;
+        handle.Remember(options, references);
+
+        // Issue 553: a handle on an element is listed by it, so that the part moves it when it gets another element.
+        if (elementOrId is not null && !FollowsElement)
+        {
+            (elementHandles ??= ElementHandles.For(jsRuntime)).Add(handle);
+        }
 
         try
         {
@@ -385,11 +516,89 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         }
         catch
         {
-            handles.Remove(key);
+            if (handles.TryGetValue(key, out TwinHandle<TOptions>? listed) && ReferenceEquals(listed, handle))
+            {
+                handles.Remove(key);
+            }
+
+            elementHandles?.Remove(handle);
             throw;
         }
 
+        // The review of the circuit fixes, 2026-12-16: an element can get the id later, unlike a reference, which names one
+        // element for good. A part that keeps no disposed handle (the button) then attaches at the render after.
+        if (elementOrId is string && reference.Result is null && !handle.IsDisposed)
+        {
+            handle.Forget();
+        }
+
         return handle;
+    }
+
+    // Issue 553: an attach that waited past the render that replaced its element attaches the part's element now.
+    private ElementReference Current(ElementReference element) =>
+        FollowsElement ? element : (elementHandles ??= ElementHandles.Find(jsRuntime))?.Replacement(element) ?? element;
+
+    // The old element's handle is released first and the new one attached after it, in one go: the messages keep their order.
+    private async Task<IJSObjectReference?> MoveCoreAsync(Task<IJSObjectReference?> previous, ElementReference? element, string? id, TOptions options, object[]? argument, TwinReferences? references)
+    {
+        await ((Task)previous).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        Task? released = previous.IsCompletedSuccessfully && previous.Result is { } old ? ReleaseQuietlyAsync(old, InteropWatch.For(jsRuntime)) : null;
+        Task<IJSObjectReference?> attached = element is { } target
+            ? AttachCoreAsync(target, options, argument, TwinReferences.CaptureIds(target.Id, references), throwsWhenGone: false)
+            : AttachCoreAsync(id, options, argument, TwinReferences.CaptureIds(elementCaptureId: null, references), throwsWhenGone: false);
+        if (released is not null)
+        {
+            await released;
+        }
+
+        return await attached;
+    }
+
+    // The review of the issue 549 fixes, 2026-12-20, finding 1: on Server a dispose the connection took is sent again (decision
+    // record 21); the new element's handle waits for the release, and waited for the interop's minute.
+    private static async Task ReleaseQuietlyAsync(IJSObjectReference handle, InteropWatch? watch)
+    {
+        try
+        {
+            if (watch is null)
+            {
+                await handle.InvokeVoidAsync("dispose");
+            }
+            else
+            {
+                await TwinHandle<TOptions>.DisposeWatchedAsync(watch, handle);
+            }
+
+            await handle.DisposeAsync();
+        }
+        catch (Exception exception) when (exception is JSDisconnectedException or OperationCanceledException or JSException)
+        {
+            // The old element's handle is gone with its circuit, or with its element.
+        }
+    }
+
+    private static async Task ReleaseQuietlyAsync(TwinHandle<TOptions> handle)
+    {
+        try
+        {
+            await handle.DisposeAsync();
+        }
+        catch (JSException)
+        {
+            // The old element's handle is gone with its element.
+        }
+    }
+
+    private async ValueTask DisposeOthersAsync(string? key)
+    {
+        foreach (TwinHandle<TOptions> handle in handles.Values.ToArray())
+        {
+            if (!string.Equals(handle.Key, key, StringComparison.Ordinal))
+            {
+                await handle.DisposeAsync();
+            }
+        }
     }
 
     // Issue 132 (design point 10-132a (b), chosen by the user 2026-11-28; ADR 04 Amendments 2026-11-28): a render that
@@ -460,10 +669,16 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     // A JSDisconnectedException means the Server circuit is gone and the part is being torn down: the attach yields
     // a handle that is already a no-op rather than an exception in OnAfterRenderAsync (null = disconnected). ADR 04
     // Amendments 2026-10-29 (gap 17 of M4 track 5): so does an attach whose twin was disposed while it was in flight,
-    // since the part that left took its element with it ("no element for the reference").
-    private async Task<IJSObjectReference?> AttachCoreAsync<TTarget>(TTarget elementOrId, TOptions options, object[]? references, string?[]? captures)
+    // since the part that left took its element with it ("no element for the reference"). The release-readiness review of
+    // 2026-12-16: a part that stays can lose its element too while the module loads (items arrive and take a menu's Empty part,
+    // `Enabled` goes off). The handle then does nothing, as that of an element that left right after its attach. So does an id that
+    // names no element, which only a substitute's attach sends: the element may have left, or the substitute never put the id on
+    // one. The script cannot tell which, so development warnings name the id. A site that attaches again catches the exception.
+    private async Task<IJSObjectReference?> AttachCoreAsync<TTarget>(TTarget elementOrId, TOptions options, object[]? references, string?[]? captures, bool throwsWhenGone)
     {
-        IJSObjectReference? imported = await ImportAsync();
+        // The awaited method is entered only when there is something to wait for, as its task is an allocation.
+        Task<IJSObjectReference?> import = ImportAsync();
+        IJSObjectReference? imported = import.IsCompletedSuccessfully ? import.Result : await AnsweredAsync(import);
         if (imported is null || disposed)
         {
             return null;
@@ -478,6 +693,12 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
             // references argument then being null when there are none. An id or a token whose references hold no element sends
             // three arguments, or four with script-held references.
             string json = JsonSerializer.Serialize(options, optionsTypeInfo);
+            InteropWatch? watch = InteropWatch.For(jsRuntime);
+            if (watch is not null)
+            {
+                return await AttachWatchedAsync(watch, imported, elementOrId, json, references, captures);
+            }
+
             if (captures is not null)
             {
                 return await imported.InvokeAsync<IJSObjectReference>("attach", elementOrId, json, selfReference, references, captures);
@@ -491,15 +712,87 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         {
             return null;
         }
-        catch (JSException) when (disposed)
+        catch (JSException exception) when (disposed || (!throwsWhenGone && exception.Message.Contains(ElementGone, StringComparison.Ordinal)))
         {
+            if (DevelopmentWarnings.IsEnabled && !disposed && !warnedNoElement && elementOrId is string id)
+            {
+                warnedNoElement = true;
+                _ = WarnNoElementAsync(id);
+            }
+
             return null;
+        }
+    }
+
+    // Issue 549 (decision record 21): on Server the watch proves an attach lost when the page answers a later question and not
+    // the attach, which the connection took or whose answer it took. The attach goes again with `true` after the arguments of the
+    // first, absent ones as null; the page makes the handle, or returns the one it made (`keyedAttach` in twin.ts).
+    private async Task<IJSObjectReference?> AttachWatchedAsync<TTarget>(InteropWatch watch, IJSObjectReference imported, TTarget elementOrId, string json, object[]? references, string?[]? captures)
+    {
+        for (int lost = 0; ; lost++)
+        {
+            object?[] arguments = lost > 0
+                ? [elementOrId, json, selfReference, references, captures, InteropWatch.Again]
+                : captures is not null
+                    ? [elementOrId, json, selfReference, references, captures]
+                    : references is null ? [elementOrId, json, selfReference] : [elementOrId, json, selfReference, references];
+            InteropRound? round = null;
+            try
+            {
+                (round, Task<IJSObjectReference> call) = watch.Send<IJSObjectReference>(imported, "attach", arguments);
+                return await call;
+            }
+            catch (OperationCanceledException) when (round is { IsLost: true })
+            {
+                // A part that left meanwhile has no element to attach; it gets what an attach overtaken by its disposal gets.
+                if (disposed || lost == InteropWatch.MaxResends)
+                {
+                    return null;
+                }
+            }
+        }
+    }
+
+    private async Task WarnNoElementAsync(string id)
+    {
+        try
+        {
+            await jsRuntime.InvokeVoidAsync("console.error", $"Iodine: no element has the id '{id}' of a part, so the part's script does nothing. This is expected when the element was just removed. Otherwise, put the attributes that `Render` or `RenderFunction` receives, the id included, on the element it renders.");
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            // A development aid only.
+        }
+    }
+
+    // The review of the lost answers, 2026-12-17 (ADR 04 Amendments of that day): a connection that drops while a module loads takes
+    // the import or its answer with it, and the interop cancels the call once its time limit has passed. Many parts keep their
+    // attach and never ask again, so the import is made again here, for all of them: it has no effect of its own, unlike an
+    // attach, which may have arrived although its answer did not. What changed meanwhile the parts send after their attach, as
+    // for any attach in flight.
+    private async Task<IJSObjectReference?> AnsweredAsync(Task<IJSObjectReference?> import)
+    {
+        for (int lost = 0; ; lost++)
+        {
+            try
+            {
+                return await import;
+            }
+            catch (OperationCanceledException) when (!disposed && lost < MaxLostImports)
+            {
+                import = ImportAsync();
+            }
         }
     }
 
     private Task<IJSObjectReference?> ImportAsync()
     {
-        if (module is null)
+        // The release-readiness work of 2026-12-17: a failed import is not kept here either, so the next attach imports again.
+        // The review of the issue 549 fixes, 2026-12-20, finding 6: on Server a call that asks while the circuit's import is on its
+        // way gets a completion of its own, completed in the order the calls asked (TwinModuleCache), so an export called after an
+        // attach still goes after it once the import answers (issue 189's order). Two awaits of one task do not keep that order:
+        // the second continuation runs elsewhere when no context orders it. WebAssembly imports once per twin, on one thread.
+        if (module is null or { IsFaulted: true } or { IsCanceled: true } || (!module.IsCompleted && TwinModuleCache.IsShared(jsRuntime)))
         {
             // Issue 90: the runtime reports itself to the page at its first import (development warnings only).
             RuntimePageMarker.MarkOnce(jsRuntime);

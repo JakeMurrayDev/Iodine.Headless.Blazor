@@ -37,6 +37,11 @@ detachedTriggersConformanceTests({
   open: {
     'allows controlling the open state and active trigger programmatically':
       'PSH-FOC-06 (focus returns to the opener after the close): the test-only host composes no focus manager; the title runs on Popover, Dialog and AlertDialog',
+    // The same for the two titles of ADR 04 Amendments 2026-12-25, "a press in a popup before its focus manager came".
+    'port: returns the focus to the button that opened the popup, though it was pressed closed before the focus manager\'s script had come':
+      'PSH-FOC-06: the test-only host composes no focus manager; the title runs on Popover, Dialog and AlertDialog',
+    'port: returns the focus to the button that opened the popup, though it was pressed closed as soon as it showed, under a 60 ms one-way circuit delay on Server':
+      'PSH-FOC-06: the test-only host composes no focus manager; the title runs on Popover, Dialog and AlertDialog',
   },
 });
 

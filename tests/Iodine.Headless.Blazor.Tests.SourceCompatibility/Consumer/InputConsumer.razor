@@ -1,0 +1,14 @@
+<Input @bind-Value="name" AutoFocus="false" Disabled="false" Name="name" OnValueChange="@(args => name = args.Value)" placeholder="Name" />
+<Input @bind-Value:get="name" @bind-Value:set="@(value => name = value?.Trim())" />
+<Input DefaultValue="Ana" />
+<Input Value="@name" ValueChanged="SetNameAsync" ValueExpression="@(() => name)" />
+
+@code {
+    private string? name;
+
+    private async Task SetNameAsync(string value)
+    {
+        await Task.Yield();
+        name = value;
+    }
+}

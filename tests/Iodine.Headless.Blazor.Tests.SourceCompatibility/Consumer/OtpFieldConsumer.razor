@@ -1,0 +1,15 @@
+<OtpFieldRoot Length="6" @bind-Value="otp" AutoComplete="one-time-code" AutoSubmit="false" Disabled="false" ReadOnly="false" Required="true" Mask="true"
+              InputMode="InputMode.Numeric" ValidationType="OtpFieldValidationType.Numeric" NormalizeValue="@(value => value.Trim())" Id="code" Name="code" Form="login"
+              OnValueChange="@(args => otp = args.Value)" OnValueComplete="@(args => complete = args.Value)" OnValueInvalid="@(args => invalid = args.Value)">
+    <OtpFieldInput /><OtpFieldInput /><OtpFieldInput />
+    <OtpFieldSeparator Orientation="Orientation.Horizontal" />
+    <OtpFieldInput /><OtpFieldInput /><OtpFieldInput />
+</OtpFieldRoot>
+<OtpFieldRoot Length="1" DefaultValue="1"><OtpFieldInput /></OtpFieldRoot>
+<OtpFieldRoot Length="1" Value="@otp" ValueChanged="@(value => otp = value)" ValueExpression="@(() => otp)"><OtpFieldInput /></OtpFieldRoot>
+
+@code {
+    private string? otp;
+    private string? complete;
+    private string? invalid;
+}

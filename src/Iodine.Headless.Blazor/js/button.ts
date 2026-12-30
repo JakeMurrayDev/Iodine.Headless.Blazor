@@ -18,19 +18,22 @@
 // instead, which stops the repeat and keeps the release report (NumberField's steppers, NUM-PTR-03; amended 2026-11-18,
 // issue 277, decision 16 (a), chosen by the user 2026-11-18).
 import { decide } from './decide';
-import { isHTMLElement, ownerWindow } from './dom';
+import { forPerson, isHTMLElement, isScriptsClick, ownerWindow } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
+import type { SubmitHold } from './held-submit';
 import {
   createTwinChannel,
   disposeOnLost,
   parseOptions,
   resolveElement,
+  type Delivery,
   type DotNetTwin,
   type TwinChannel,
   type TwinHandle,
   type TwinOptions,
   type TwinCaptures,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 /** How a click happened, as the enhanced click handler classifies it. */
@@ -184,19 +187,19 @@ export function dispatchClickWithModifiers(
   source: ModifierState,
   { detail = 0, pointerType = '' }: { detail?: number; pointerType?: string } = {},
 ): void {
-  target.dispatchEvent(
-    new (ownerWindow(target).PointerEvent)('click', {
-      bubbles: true,
-      cancelable: true,
-      composed: true,
-      detail,
-      pointerType,
-      shiftKey: source.shiftKey,
-      ctrlKey: source.ctrlKey,
-      altKey: source.altKey,
-      metaKey: source.metaKey,
-    }),
-  );
+  const click = new (ownerWindow(target).PointerEvent)('click', {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    detail,
+    pointerType,
+    shiftKey: source.shiftKey,
+    ctrlKey: source.ctrlKey,
+    altKey: source.altKey,
+    metaKey: source.metaKey,
+  });
+  // A script's click passed on is still the script's.
+  target.dispatchEvent(source instanceof MouseEvent && isScriptsClick(source) ? click : forPerson(click));
 }
 
 // The bridge finds the input by position, at click time (ADR 04 Amendments 2026-10-22): the part renders it as the
@@ -408,6 +411,20 @@ function createPressAndHold(element: HTMLElement, twin: TwinChannel, current: ()
   };
 }
 
+const handleKey = Symbol('iodine.button.handle');
+
+/** Marks a form while the `form` module issues a submission C# has confirmed, with the values it confirmed (`held-submit`). */
+const submitConfirmed = Symbol.for('iodine.form.confirmed');
+
+/**
+ * Whether an element has its `button` handle, which acts on its Enter and Space.
+ * @param element The element.
+ * @returns Whether it has.
+ */
+export function hasButtonHandle(element: Element): boolean {
+  return (element as { [handleKey]?: object })[handleKey] !== undefined;
+}
+
 /**
  * Attaches the button behavior to an element. The module writes no attribute and no style: the part renders the
  * attributes, and only the DOM `disabled` property of a composite `<button>` is corrected here.
@@ -418,7 +435,7 @@ function createPressAndHold(element: HTMLElement, twin: TwinChannel, current: ()
  * @param captures The capture ids C# sends beside the element and the references, which find them inside a shadow root.
  * @returns The handle with `update(optionsJson)` and `dispose()`.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -431,6 +448,15 @@ export function attach(
   let disposed = false;
   let lastPointerType: InteractionType = '';
   let checkedNative: boolean | undefined;
+  // On Server the batch that enables the element reaches the page a round trip before its option. An element that showed
+  // disabled when the option came and no longer does is enabled, and a press on it counts, as in Base UI's one commit.
+  let shownDisabled = options.disabled && isElementDisabled(element);
+  const current = (): ButtonOptions =>
+    shownDisabled && !isElementDisabled(element) ? { ...options, disabled: false } : options;
+  const own = {};
+  const marked = element as { [handleKey]?: object };
+  marked[handleKey] = own;
+
   let hold: ReturnType<typeof createPressAndHold> | null = null;
   let holdListeners: [string, EventListener][] | null = null;
 
@@ -438,7 +464,7 @@ export function attach(
     if (hold !== null) {
       return hold;
     }
-    const created = createPressAndHold(element, twin, () => options);
+    const created = createPressAndHold(element, twin, current);
     hold = created;
     const whenHolding =
       <E extends Event>(handler: (event: E) => void) =>
@@ -472,6 +498,84 @@ export function attach(
   // reported with the new `checked` (one message per toggle; C# restores the box through the `dom` primitive).
   let boundInput: HTMLInputElement | null = null;
 
+  // ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer": in Base UI the hidden inputs have what the change
+  // left once the press is over. On Server the input shows what was pressed until C# has decided, so C# answers the toggle of an input in a
+  // form behind the inputs it leaves, and the form's submission waits for that. Only a page with a box loads the hold.
+  let toggled: Delivery | null = null;
+  let stopWatch = (): void => {};
+  let submits: SubmitHold | null = null;
+  let holds = false;
+  const awaitsToggle = () => toggled?.received === false;
+
+  // A submission made before the hold's script has come, 2026-12-25: kept until C# has answered the toggle, or until the hold is there, which
+  // then judges it.
+  let releaseSubmission = noop;
+  let stopKeeping = noop;
+  const keepSubmissions = () => {
+    const rootNode = element.getRootNode();
+    const root: EventTarget = rootNode.nodeType === 11 ? rootNode : ownerWindow(element);
+    let kept: { form: HTMLFormElement; submitter: HTMLElement | null } | null = null;
+    const onSubmit = (event: Event) => {
+      const form = event.target as HTMLFormElement & { [submitConfirmed]?: boolean };
+      if (event.defaultPrevented || form[submitConfirmed] === true) {
+        return;
+      }
+      if (form !== boundInput?.form || !awaitsToggle()) {
+        // It goes, and the one kept with it.
+        kept = kept?.form === form ? null : kept;
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      kept = { form, submitter: (event as SubmitEvent).submitter ?? null };
+    };
+    root.addEventListener('submit', onSubmit, true);
+    stopKeeping = () => root.removeEventListener('submit', onSubmit, true);
+    releaseSubmission = () => {
+      const submission = kept;
+      kept = null;
+      if (submission?.form.isConnected === true) {
+        const { form, submitter } = submission;
+        const own = submitter?.isConnected === true && (submitter as HTMLButtonElement).form === form;
+        form.requestSubmit(own ? submitter : null);
+      }
+    };
+  };
+
+  const holdBehindToggles = () => {
+    if (holds || !options.hiddenInput || twin.synchronous) {
+      return;
+    }
+    holds = true;
+    keepSubmissions();
+    // Without the script the module goes on keeping them.
+    void import('./held-submit').then(({ holdSubmits }) => {
+      if (!disposed) {
+        submits = holdSubmits(element, { form: () => boundInput?.form ?? null, behind: awaitsToggle });
+        stopKeeping();
+        releaseSubmission();
+      }
+    });
+  };
+  const reportToggle = (checked: boolean, event: MouseEvent) => {
+    const awaited = holds && boundInput?.form != null;
+    const delivery = twin.report('OnToggle', { checked, event: eventInfo(event), ...(awaited && { awaited }) });
+    if (awaited) {
+      toggled = delivery;
+      const settle = () => {
+        if (!awaitsToggle()) {
+          releaseSubmission();
+        }
+      };
+      delivery.onReceived = settle;
+      stopWatch();
+      stopWatch = twin.whenLost(delivery, () => {
+        toggled = null;
+        settle();
+      });
+    }
+  };
+
   const onInputClick = (event: MouseEvent) => {
     event.stopPropagation();
     if (event.defaultPrevented) {
@@ -487,7 +591,7 @@ export function attach(
       return;
     }
     if (!twin.lastDecisionWasSynchronous) {
-      twin.report('OnToggle', { checked, event: eventInfo(event) });
+      reportToggle(checked, event);
     }
   };
 
@@ -550,7 +654,7 @@ export function attach(
 
   const onKeyDown = (event: KeyboardEvent) => {
     // The options of this dispatch: a synchronous decision may deliver an update before the handler returns.
-    const { disabled, native, composite, focusableWhenDisabled, suppressEnter } = options;
+    const { disabled, native, composite, focusableWhenDisabled, suppressEnter } = current();
 
     // Checkbox and Radio never activate on Enter, whatever the target and the mode (CHK-KEY-03, RAD-KEY-02).
     if (suppressEnter && event.key === 'Enter') {
@@ -616,7 +720,7 @@ export function attach(
   };
 
   const onKeyUp = (event: KeyboardEvent) => {
-    const { disabled, native, composite, inputItem } = options;
+    const { disabled, native, composite, inputItem } = current();
     if (disabled || inputItem) {
       return;
     }
@@ -641,41 +745,41 @@ export function attach(
   };
 
   const onClick = (event: MouseEvent) => {
-    const current = options;
-    if (current.disabled) {
+    const now = current();
+    if (now.disabled) {
       event.preventDefault();
       return;
     }
-    if (current.reportInteractionType) {
+    if (now.reportInteractionType) {
       reportInteraction(classifyClick(event, lastPointerType), event);
       if (event.detail !== 0) {
         lastPointerType = '';
       }
     }
-    if (current.pressAndHold && !ensureHold().shouldSkipClick(event)) {
+    if (now.pressAndHold && !ensureHold().shouldSkipClick(event)) {
       twin.report('OnHoldClick', { event: eventInfo(event) });
     }
-    if (current.hiddenInput) {
+    if (now.hiddenInput) {
       forwardToInput(event);
     }
   };
 
   const onPointerDown = (event: PointerEvent) => {
-    const current = options;
-    if (current.disabled) {
+    const now = current();
+    if (now.disabled) {
       event.preventDefault();
       return;
     }
-    if (current.reportInteractionType && !event.defaultPrevented) {
+    if (now.reportInteractionType && !event.defaultPrevented) {
       lastPointerType = event.pointerType as InteractionType;
       reportInteraction(lastPointerType, event);
     }
-    if (current.pressAndHold) {
+    if (now.pressAndHold) {
       // A C# consumer's veto of the press (its onpointerdown's PreventPartHandler()), asked only for a press that would act.
       if (!event.defaultPrevented && event.button === 0 && decide(twin, HOLD_START_POINT, event, 'run') !== 'run') {
         return;
       }
-      focusHoldTarget(event, current);
+      focusHoldTarget(event, now);
       ensureHold().onPointerDown(event);
     }
   };
@@ -716,6 +820,7 @@ export function attach(
   checkNative();
   checkDisabledElement();
   bindInput();
+  holdBehindToggles();
 
   return disposeOnLost(twin, {
     update(nextOptionsJson: string) {
@@ -724,6 +829,7 @@ export function attach(
       }
       const previous = options;
       options = parseOptions<ButtonOptions>(nextOptionsJson);
+      shownDisabled = options.disabled && isElementDisabled(element);
       if (options.pressAndHold) {
         ensureHold();
       }
@@ -738,6 +844,7 @@ export function attach(
       checkNative();
       checkDisabledElement();
       bindInput();
+      holdBehindToggles();
     },
     dispose() {
       if (disposed) {
@@ -753,7 +860,18 @@ export function attach(
         }
       }
       hold?.dispose();
+      if (marked[handleKey] === own) {
+        delete marked[handleKey];
+      }
+      stopWatch();
+      toggled = null;
+      submits?.dispose();
+      stopKeeping();
+      releaseSubmission();
       bindInput();
     },
   });
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

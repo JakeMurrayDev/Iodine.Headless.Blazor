@@ -10,10 +10,11 @@
     (a Trigger showing the Value, the Input inside the popup). Recorded through `Records`: `value-changes` (`text:reason`),
     `highlights` (`value:reason:index`), `highlight-events` (each highlight's event type), `item-clicks` (the Items' consumer
     onclick), and the base's open changes. A button follows the Input (Base UI's Tab target) and the form has a submit button. `autoHighlight` (true or always) sets AutoHighlight, `required` sets Required, `defaultOpen` sets DefaultOpen, `externalForm` sets Form to the empty external form beside it. `many` gives 50 items (`item 0`..`item 49`) in a list 100 px high that scrolls.
-    `items=al` gives Base UI's alpha, alpine and beta; `keepMounted` keeps the Portal mounted (the Autocomplete audit's F7, 2026-12-01).
+    `items=al` gives Base UI's alpha, alpine and beta, `items=cities` Bern, Oslo, Lima, Lisbon, Bergen, Lille and Elis; `keepMounted` keeps the Portal mounted (the Autocomplete audit's F7, 2026-12-01).
+    `search=pending`: the page holds the text (`data-text`), bound as `@bind-Value` binds it, and its OnValueChange never ends, as while its search runs.
 *@
 <FixtureContainer Name="autocomplete-root" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync"
-                  data-open-changes="@OpenChanges" data-open-change-completes="@OpenChangeCompletes" @attributes="Records">
+                  data-open-changes="@OpenChanges" data-open-change-completes="@OpenChangeCompletes" data-text="@text" @attributes="Records">
     @SyncButton
     <button type="button" data-testid="outside" data-key-control>outside</button>
     <form id="external-form" data-testid="external-form" onsubmit="event.preventDefault()"></form>
@@ -52,12 +53,14 @@
 @code {
     private static readonly string[] s_items = ["apple", "banana", "cherry"];
     private static readonly string[] s_al = ["alpha", "alpine", "beta"];
+    private static readonly string[] s_cities = ["Bern", "Oslo", "Lima", "Lisbon", "Bergen", "Lille", "Elis"];
     private static readonly string[] s_many = [.. Enumerable.Range(0, 50).Select(i => "item " + i.ToString(System.Globalization.CultureInfo.InvariantCulture))];
     private AutocompleteRoot<string>? root;
     private AutocompleteInput? input;
     private AutocompleteTrigger? trigger;
     private bool insidePopup;
     private string? listStyle;
+    private string? text;
     private Dictionary<string, object?> rootParameters = [];
 
     private IReadOnlyDictionary<string, object?> RootParameters => rootParameters;
@@ -73,7 +76,7 @@
         listStyle = QueryFlag("many") == true ? "max-height: 100px; overflow-y: auto" : null;
         rootParameters = new()
         {
-            ["Items"] = QueryFlag("many") == true ? s_many : Query("items") == "al" ? s_al : s_items,
+            ["Items"] = QueryFlag("many") == true ? s_many : Query("items") switch { "al" => s_al, "cities" => s_cities, _ => s_items },
             ["Mode"] = Query("mode") switch { "both" => AutocompleteMode.Both, "inline" => AutocompleteMode.Inline, "none" => AutocompleteMode.None, _ => AutocompleteMode.List },
             ["ReadOnly"] = QueryFlag("readOnly") == true,
             ["OpenOnInputClick"] = QueryFlag("openOnInputClick") == true,
@@ -88,11 +91,24 @@
             ["OnOpenChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<bool>>(this, RecordOpenChange),
             ["OnItemHighlighted"] = EventCallback.Factory.Create<AutocompleteItemHighlightedEventArgs<string>>(this, RecordAutocompleteHighlight),
         };
-        if (Query("defaultValue") is { } text)
+        if (Query("defaultValue") is { } first)
         {
-            rootParameters["DefaultValue"] = text;
+            rootParameters["DefaultValue"] = first;
+        }
+
+        if (Query("search") == "pending")
+        {
+            HoldText("");
+            rootParameters["ValueChanged"] = EventCallback.Factory.Create<string>(this, HoldText);
+            rootParameters["OnValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, args =>
+            {
+                RecordValueChange(args);
+                return new TaskCompletionSource().Task;
+            });
         }
     }
+
+    private void HoldText(string value) => rootParameters["Value"] = text = value;
 
     private void RecordAutocompleteHighlight(AutocompleteItemHighlightedEventArgs<string> args)
     {

@@ -1,0 +1,6 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@inject NavigationManager Navigation
+
+<ScenarioShell Name="scenario-order">
+    <OrderScreen Interval="@ScenarioQuery.Number(Navigation, "interval", 50)" />
+</ScenarioShell>

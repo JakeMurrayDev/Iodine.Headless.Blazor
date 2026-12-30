@@ -15,7 +15,8 @@
     the root's Modal; `cancel=true` cancels every close request; `disabled=true`
     disables Delete; `link=true` adds a first item, a link item "Docs" with no href, whose press is recorded as
     `Docs:ctrl` when the Ctrl key was held; `veto=true` gives the input a consumer onKeyDown that cancels the part's
-    handling of ArrowUp and Enter (only then does the input carry a handler). Each query request is recorded as
+    handling of ArrowUp and Enter (only then does the input carry a handler). `upper=true` makes the query this page's, which
+    keeps it in capitals; `cancelClear=true` cancels the change a press on Clear asks for. Each query request is recorded as
     `value:reason` in `data-value-changes` (`|`-separated), and each item press by name in `data-presses`; `data-attached` turns "true" once the menu's session and the
     input's and list's `menu-filter` handles have attached.
 *@
@@ -25,7 +26,7 @@
         <button type="button" @onmousedown:preventDefault @onclick="() => inserted = !inserted">Insert item</button>
     }
     <DirectionProvider Direction="@(Dir == "rtl" ? TextDirection.Rtl : TextDirection.Ltr)">
-    <MenuFilterProvider DefaultValue="@(Query ?? "")" AutoHighlight="@AutoHighlight" OnValueChange="Record">
+    <MenuFilterProvider AutoHighlight="@AutoHighlight" OnValueChange="Record" @attributes="ProviderParameters">
         <MenuRoot TPayload="NoPayload" DefaultOpen="true" Open="@(Insert || openState)" OpenChanged="@(Insert ? default : EventCallback.Factory.Create<bool>(this, value => openState = value))" OnItemHighlighted="RecordHighlight" Modal="@(ModalName == "false" ? false : null)" OnOpenChange="CancelClose" Orientation="@(OrientationName == "horizontal" ? Orientation.Horizontal : Orientation.Vertical)" @ref="root">
             <MenuTrigger TPayload="NoPayload">Actions</MenuTrigger>
             <MenuPortal>
@@ -87,6 +88,7 @@
     private readonly List<string> highlights = [];
     private bool inserted;
     private bool openState = true;
+    private string upperQuery = "";
     private MenuRoot<NoPayload>? root;
     private MenuInput? input;
     private MenuList? list;
@@ -131,6 +133,17 @@
 
     [SupplyParameterFromQuery(Name = "veto")]
     public bool Veto { get; set; }
+
+    [SupplyParameterFromQuery(Name = "upper")]
+    public bool Upper { get; set; }
+
+    [SupplyParameterFromQuery(Name = "cancelClear")]
+    public bool CancelClear { get; set; }
+
+    // A controlled query with `upper`, else an uncontrolled one.
+    private Dictionary<string, object> ProviderParameters => Upper
+        ? new() { ["Value"] = upperQuery, ["ValueChanged"] = EventCallback.Factory.Create<string>(this, value => upperQuery = value.ToUpperInvariant()) }
+        : new() { ["DefaultValue"] = Query ?? "" };
 
     private Dictionary<string, object>? InputAttributes => Veto
         ? new() { ["onkeydown"] = EventCallback.Factory.Create<KeyboardEventArgs>(this, OnInputKeyDown) }
@@ -177,5 +190,13 @@
     private void RecordHighlight(MenuItemHighlightedEventArgs args) =>
         highlights.Add(args.ItemId is null ? "none" : args.Details.Label ?? "");
 
-    private void Record(ValueChangeEventArgs<string> args) => changes.Add($"{args.Value}:{args.Details.Reason.ToLiteral()}");
+    private void Record(ValueChangeEventArgs<string> args)
+    {
+        string reason = args.Details.Reason.ToLiteral();
+        changes.Add($"{args.Value}:{reason}");
+        if (CancelClear && reason == "clear-press")
+        {
+            args.Details.Cancel();
+        }
+    }
 }

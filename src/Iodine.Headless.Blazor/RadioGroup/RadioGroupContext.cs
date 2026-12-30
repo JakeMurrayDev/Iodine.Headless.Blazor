@@ -31,6 +31,10 @@ internal sealed class RadioGroupContext<TValue> : RadioGroupContext
     /// <value>The committed value; meaningful only while <see cref="HasSelection"/> is <see langword="true"/>.</value>
     public TValue Value { get; private set; } = default!;
 
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render".
+    /// <summary>Gets the state that holds the group's value, which knows the last request while the render that brings its answer is held back.</summary>
+    public Controlled<TValue>? ValueState { get; init; }
+
     // Design point R1 (settled by the orchestrator 2026-10-23): ADR 08's "nothing selected", for a non-nullable TValue too.
     /// <summary>Gets a value indicating whether the group holds a value at all.</summary>
     /// <value>
@@ -94,6 +98,11 @@ internal sealed class RadioGroupContext<TValue> : RadioGroupContext
     /// <param name="value">The radio's value.</param>
     /// <returns><see langword="true"/> when the group holds a value that is not <see langword="null"/> and strictly equals <paramref name="value"/>.</returns>
     public bool IsSelected(TValue value) => HasSelection && !ValueNull.IsNull(Value) && Equality.StrictEquals(Value, value);
+
+    /// <summary>Determines whether a radio with the given value is the choice a request starts from.</summary>
+    /// <param name="value">The radio's value, not <see langword="null"/>.</param>
+    /// <returns>Whether the last request asked for it while the render that brings its answer is held back; otherwise, <see cref="IsSelected"/>.</returns>
+    public bool IsLatest(TValue value) => ValueState is { AwaitsAnswer: true } state ? Equality.StrictEquals(state.Latest, value) : IsSelected(value);
 
     /// <summary>Takes the group's state and notifies the radios when it changed.</summary>
     /// <param name="value">The value.</param>

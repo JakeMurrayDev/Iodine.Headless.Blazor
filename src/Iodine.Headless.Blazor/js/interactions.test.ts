@@ -6,6 +6,7 @@
 // nodes.test.ts, utils/event.test.ts, hooks/useFloating.test.tsx (FLT-STR-03), and the hook tests named per block.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  awaitSessionAnswer,
   claimSessionClose,
   acquireSession,
   armMenuRelease,
@@ -14,6 +15,14 @@ import {
   getNodeAncestors,
   getNodeChildren,
   getSession,
+  LIST_KEPT_KEYS_KEY,
+  madeAgain,
+  holdBehindEscape,
+  holdKeysBehindChoice,
+  holdKeysBehindReturn,
+  holdKeysFrom,
+  keptTextOf,
+  setOwnKeyHold,
   setOutsidePressGate,
   isTopmostOpenSession,
   nameRelayTrigger,
@@ -21,16 +30,36 @@ import {
   clearSessionOpenEvent,
   COLLAPSED_REOPEN_KEY,
   noteCloseRequest,
+  expectTypedOpen,
   noteDroppedClose,
+  noteInitialFocus,
   noteInitialFocusArmed,
+  runKeyBehindEscape,
+  setNextTabStop,
+  holdTabBackBehindLeave,
+  isSessionCloseInFlight,
+  OPEN_DECLINED_EVENT,
+  awaitsCloseAt,
+  dropAwaitedFocusOut,
+  manageReferenceFocusOut,
+  noteReferenceFocusOut,
+  openingTriggerOf,
+  requestListOpen,
   resetInteractionsForTest,
+  runKeysAtFocus,
   subscribeCloseSettled,
+  takeReferenceFocusOut,
   type CollapsedReopen,
+  setPressGate,
+  setTypeaheadWitness,
   setSessionPositionReference,
+  setWaitsBehindChoice,
   type SessionNode,
   type SessionOpenChangeDetails,
 } from './interactions';
+import { recordEarlyPresses } from './early-press';
 import { resetFrameScheduler } from './transitions';
+import { createTwinChannel } from './twin';
 import { createFakeTwin } from './test-support/fake-twin';
 import { createPopupHarness, type HarnessChangeDetails, type PopupHarness } from './test-support/interactions-harness';
 
@@ -515,6 +544,37 @@ describe('useFocus', () => {
     expect(delayed.popup.open).toBe(false);
     await vi.advanceTimersByTimeAsync(100);
     expect(delayed.popup.open).toBe(true);
+  });
+
+  // FLT-A11Y-06 (useFocus.ts:23,90-91,142-147). The flags are constants of the module, so it is imported again over a mock.
+  it('port: on a Mac\'s WebKit a focus with no origin opens after a key and not after a press, but for a text field', { tags: ['coverage'] }, async () => {
+    vi.resetModules();
+    vi.doMock('./platform', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./platform')>();
+      const { platform } = actual;
+      return { ...actual, platform: { ...platform, engine: { ...platform.engine, webkit: true }, os: { ...platform.os, mac: true } } };
+    });
+    const { createPopupHarness: createWebKitHarness } = await import('./test-support/interactions-harness');
+    vi.doUnmock('./platform');
+
+    const opensAfter = async (input: 'key' | 'press', tag: 'button' | 'input') => {
+      const popup = createWebKitHarness();
+      harnesses.push(popup);
+      popup.attachSession();
+      const reference = element(tag);
+      popup.attachTrigger(reference, { trigger: { focus: {} } });
+      popup.setReference(reference);
+      document.body.dispatchEvent(input === 'key' ? new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }) : new Event('pointerdown', { bubbles: true }));
+      reference.focus();
+      const { open } = popup;
+      reference.blur();
+      await vi.advanceTimersByTimeAsync(0);
+      return open;
+    };
+
+    expect(await opensAfter('key', 'button')).toBe(true);
+    expect(await opensAfter('press', 'button')).toBe(false);
+    expect(await opensAfter('press', 'input')).toBe(true);
   });
 
   // Issue 372 (design point 10l-1 (a), chosen by the user 2026-11-26): React batches a close and the reopen of the same
@@ -1103,6 +1163,132 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
     expect(menuOpenEvent()).toBeUndefined();
   });
 
+  describe('port: a press made before the trigger attaches', () => {
+    function Early(props: { initialOpen?: boolean } = {}) {
+      vi.useFakeTimers();
+      recordEarlyPresses();
+      const popup = harness({ synchronous, open: props.initialOpen ?? false });
+      popup.attachSession();
+      const reference = element('button');
+      reference.setAttribute('data-base-ui-click-trigger', '');
+      const attachTrigger = () => {
+        popup.attachTrigger(reference, { trigger: { click: {} } });
+        popup.setReference(reference);
+        vi.advanceTimersByTime(0);
+      };
+      return { popup, reference, attachTrigger };
+    }
+
+    it('port: opens the popup as the trigger attaches, once', () => {
+      const { popup, reference, attachTrigger } = Early();
+
+      click(reference);
+      expect(popup.open).toBe(false);
+      attachTrigger();
+
+      expect(popup.changes.map((change) => [change.open, change.details.reason])).toEqual([[true, 'trigger-press']]);
+      vi.advanceTimersByTime(1_000);
+      click(reference);
+      expect(popup.open).toBe(false);
+    });
+
+    it('port: is given up for the later input of the user, and for a wait of more than five seconds', { tags: ['coverage'] }, () => {
+      const pressed = Early();
+      click(pressed.reference);
+      pressed.reference.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      pressed.attachTrigger();
+      expect(pressed.popup.changes).toEqual([]);
+
+      const moved = Early();
+      click(moved.reference);
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      moved.attachTrigger();
+      expect(moved.popup.changes).toEqual([]);
+
+      const waited = Early();
+      click(waited.reference);
+      vi.advanceTimersByTime(5_001);
+      waited.attachTrigger();
+      expect(waited.popup.changes).toEqual([]);
+    });
+
+    // The review of the scenario suite, 2026-12-16: the replay opened the popup and took the focus from where the page had put it.
+    it('port: is given up when the focus moves elsewhere before the trigger attaches, not when it moves to the trigger', () => {
+      const moved = Early();
+      click(moved.reference);
+      element('input').focus();
+      moved.attachTrigger();
+      expect(moved.popup.changes).toEqual([]);
+
+      const pressed = Early();
+      click(pressed.reference);
+      pressed.reference.focus();
+      pressed.attachTrigger();
+      expect(pressed.popup.changes).toHaveLength(1);
+    });
+
+    // Blazor's FocusOnNavigate focuses the new page's heading a round trip after the render on Server, after the user's press.
+    it("port: is kept when the focus moves to an element outside the tab order, as a navigation moves it to the page's heading", () => {
+      const { popup, reference, attachTrigger } = Early();
+      const heading = element('h1');
+      heading.tabIndex = -1;
+      click(reference);
+      heading.focus();
+      attachTrigger();
+      expect([document.activeElement, popup.changes.length]).toEqual([heading, 1]);
+    });
+
+    it('port: is kept for five seconds at most, taken or not', { tags: ['coverage'] }, () => {
+      const kept = () => (globalThis as unknown as Record<symbol, unknown>)[Symbol.for('iodine.earlyPress')];
+      const { reference, attachTrigger } = Early();
+      click(reference);
+      expect(kept()).toBeDefined();
+      attachTrigger();
+      vi.advanceTimersByTime(5_000);
+      expect(kept()).toBeUndefined();
+    });
+
+    // Blazor dispatched the press long ago, so C# takes the verdict of the consumer's onclick from that dispatch.
+    it('port: the replayed press says that its event is over', () => {
+      const { popup, reference, attachTrigger } = Early();
+      click(reference);
+      attachTrigger();
+
+      const presses = synchronous ? popup.pressings : popup.requests.filter((request) => request.method === 'OnPress').map((request) => request.payload);
+      expect(presses).toEqual([expect.objectContaining({ open: true, deferred: true })]);
+    });
+
+    // The consumer's own handler for the press can open the popup in the task between the trigger's attach and the replay.
+    it('port: asks for nothing when the popup opened after the trigger attached', { tags: ['coverage'] }, () => {
+      const { popup, reference } = Early();
+      click(reference);
+      popup.attachTrigger(reference, { trigger: { click: {} } });
+      popup.setReference(reference);
+      popup.setOpen(true, 'none');
+      const changes = popup.changes.length;
+      vi.advanceTimersByTime(0);
+
+      expect([popup.open, popup.changes.length]).toEqual([true, changes]);
+    });
+
+    it('port: leaves alone a popup that opened meanwhile, and a press its trigger already handled', { tags: ['coverage'] }, () => {
+      const open = Early({ initialOpen: true });
+      click(open.reference);
+      open.attachTrigger();
+      expect(open.popup.open).toBe(true);
+
+      const handled = Early();
+      handled.attachTrigger();
+      click(handled.reference);
+      click(handled.reference);
+      expect(handled.popup.open).toBe(false);
+      const changes = handled.popup.changes.length;
+      handled.popup.dispose();
+      handled.attachTrigger();
+      expect(handled.popup.changes).toHaveLength(changes);
+    });
+  });
+
   it('stickIfOpen false closes a hover-opened popup on first click', () => {
     const { popup, reference } = App({ click: { stickIfOpen: false } });
 
@@ -1154,6 +1340,23 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
 
   // The consumer's declined onmousedown (M5 track 2): Blazor dispatches the mousedown before a frame- or touch-deferred
   // press fires, so the press says it was deferred and C# takes the consumer's verdict from that dispatch.
+  // ADR 04 Amendments 2026-12-24, "a tap waits as a press does": the keys behind it met the closed popup a delay longer.
+  it.each(['mousedown', 'click'] as const)('port: a tap that waited behind a choice opens at its %s, made again, without the touch delay', (event) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    const { popup, reference } = App({ click: { event, touchOpenDelay: 100 } });
+
+    reference.dispatchEvent(createPointerEvent('pointerdown', 'touch'));
+    reference.dispatchEvent(madeAgain(createMouseEvent('mousedown')));
+    reference.dispatchEvent(madeAgain(createMouseEvent('click')));
+    runFrames();
+
+    expect(popup.open).toBe(true);
+  });
+
   it('port: a press deferred to a frame or a touch delay is marked deferred, and a press inside its event is not', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -1229,6 +1432,19 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
     expect(getSession(popup.token)?.dataRef.current.openEvent).toBeUndefined();
   });
 
+  // FloatingRootStore.ts:91-101 (`syncOpenEvent`): a close forgets the open event, whatever the application does with it.
+  it('port: a close that a controlled Open does not follow forgets the open event, as a press outside must not count as the open\'s', () => {
+    const popup = harness({ synchronous, keepOpen: true });
+    popup.attachSession({ session: { dismiss: {} } });
+    const reference = element('button', 'kept-reference');
+    popup.attachTrigger(reference, { trigger: { click: {} } });
+    popup.setOpen(true, 'trigger-hover', reference.id, 'mouseenter');
+
+    popup.setOpen(false, 'outside-press', null, 'mousedown');
+
+    expect([popup.open, getSession(popup.token)?.dataRef.current.openEvent]).toEqual([true, undefined]);
+  });
+
   it('port: a press on another registered trigger of an open popup keeps it open and moves the anchor', () => {
     const { popup, reference } = App();
     const other = element('button');
@@ -1297,6 +1513,17 @@ describe('useDismiss', () => {
     dispatch(target, new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, ...init }));
   const keyDown = (target: EventTarget, init: KeyboardEventInit = {}) =>
     dispatch(target, new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true, ...init }));
+  // A popup as C# renders a modal one: its portal holds the internal backdrop, inert-marked from its render, and the floating element.
+  const withInternalBackdrop = () => {
+    const portal = element('div');
+    portal.setAttribute('data-base-ui-portal', '');
+    const backdrop = document.createElement('div');
+    backdrop.id = 'backdrop';
+    backdrop.setAttribute('data-base-ui-inert', '');
+    const floating = document.createElement('div');
+    portal.append(backdrop, floating);
+    return floating;
+  };
   const composition = (target: EventTarget, type: 'compositionstart' | 'compositionend') =>
     dispatch(target, new CompositionEvent(type, { bubbles: true, cancelable: true, composed: true }));
 
@@ -1661,6 +1888,20 @@ describe('useDismiss', () => {
         expect(reasons()).toEqual(['outside-press', 'trigger-press']);
       });
 
+      it('port: a press outside that left the focus in the popup is sent once C# answers the Escape before it canceled', { tags: ['coverage'] }, async () => {
+        const { popup, floating, outside, closes } = render('escape-key');
+        const field = document.createElement('input');
+        floating.append(field);
+        field.focus();
+
+        keyDown(document.body);
+        press(outside);
+        expect(closes()).toEqual(['escape-key']);
+        popup.runRequests();
+        await settle();
+        expect(closes()).toEqual(['escape-key', 'outside-press']);
+      });
+
       it('port: a close dropped while a trigger\'s close is in flight is sent once C# answers that close canceled', async () => {
         const { popup, reference, outside, closes, reasons } = render('trigger-press');
 
@@ -1985,6 +2226,129 @@ describe('useDismiss', () => {
       expect(popup.open).toBe(true);
     });
 
+    // The owner's list of 2026-12-24 (ADR 04 Amendments 2026-12-24, "a press on the page behind the press that opens a popup"): the internal
+    // backdrop carries the inert mark from its render, and `markOthers` marks the rest of the page behind the attach. The replay took the page
+    // for an element injected after the popup, and a modal Menu or Select stayed open.
+    it('port: a press on the page before the floating element of a popup with an internal backdrop attaches closes the popup once it attaches', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      userClick(element('button'));
+
+      popup.attachFloating(withInternalBackdrop());
+      await Promise.resolve();
+      expect(popup.open).toBe(false);
+    });
+
+    it('port: a press on the internal backdrop before the floating element attaches, judged once the page around the popup is marked, closes the popup', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = withInternalBackdrop();
+      userClick(document.getElementById('backdrop')!);
+      element('div').setAttribute('data-base-ui-inert', '');
+
+      popup.attachFloating(floating);
+      await Promise.resolve();
+      expect(popup.open).toBe(false);
+    });
+
+    // Another popup's marks still tell an element injected after it.
+    it('port: a press on an element injected above an open popup, before the floating element of a nested one attaches, leaves the nested one open', { tags: ['coverage'] }, async () => {
+      const page = element('div');
+      page.setAttribute('data-base-ui-inert', '');
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      userClick(element('button'));
+
+      popup.attachFloating(withInternalBackdrop());
+      await Promise.resolve();
+      expect(popup.open).toBe(true);
+    });
+
+    // Dialog's `outsidePress` function asks for a press on its own backdrop. In Base UI the backdrop covers the page from the opening press's
+    // commit; on Server the press behind it met the page, and is judged by what lies there once the popup has come.
+    it.each([
+      ['the backdrop', () => document.getElementById('backdrop'), false],
+      ['the popup', (floating: Element) => floating, true],
+      ['the page', () => document.getElementById('page-button'), true],
+    ])('port: ownBackdropIds: a press made before the floating element attaches is judged by what lies at its point then: %s', async (_, lying, open) => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: { ownBackdropIds: ['backdrop'] } } });
+      userClick(element('button', 'page-button'));
+
+      const floating = withInternalBackdrop();
+      const under = lying(floating);
+      Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => under });
+      popup.attachFloating(floating);
+      await Promise.resolve();
+      Reflect.deleteProperty(document, 'elementFromPoint');
+      expect(popup.open).toBe(open);
+    });
+
+    // `Enter Escape @trigger @text`: the Escape's close is the earlier open's, and took the press behind the next one with it.
+    it('port: a press outside behind a press that opens the popup again survives the close before that press', async () => {
+      const options = { commit: true, channelAnswers: true };
+      const popup = harness(options);
+      popup.attachSession({ session: { dismiss: {} } });
+      const button = element('button');
+      popup.attachTrigger(button, { trigger: { click: {} } });
+      popup.setOpen(true, 'trigger-press', button.id);
+      userClick(document.body);
+      options.commit = false;
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      userClick(button);
+      const outside = element('button');
+      userClick(outside);
+      options.commit = true;
+      popup.setOpen(false, 'escape-key');
+      popup.setOpen(true, 'trigger-press', button.id);
+      const before = popup.requests.length;
+      popup.attachFloating(element('div'));
+      await Promise.resolve();
+
+      expect([popup.open, popup.requests.slice(before).map((request) => request.payload.reason)]).toEqual([false, ['outside-press']]);
+    });
+
+    // The press that opens the popup again ends what was recorded for the open before it.
+    it('port: a press outside before the Escape that a press on the trigger follows does not close the popup that press opens', { tags: ['coverage'] }, async () => {
+      const options = { commit: true, channelAnswers: true };
+      const popup = harness(options);
+      popup.attachSession({ session: { dismiss: {} } });
+      const button = element('button');
+      popup.attachTrigger(button, { trigger: { click: {} } });
+      popup.setOpen(true, 'trigger-press', button.id);
+      userClick(document.body);
+      options.commit = false;
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      userClick(button);
+      options.commit = true;
+      popup.setOpen(false, 'escape-key');
+      popup.setOpen(true, 'trigger-press', button.id);
+      popup.attachFloating(element('div'));
+      await Promise.resolve();
+
+      expect(popup.open).toBe(true);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "a press on the trigger behind one on the page": the press on the page still waited for the popup, so the one
+    // on the trigger closed it, and Base UI's opens it again.
+    it.each([
+      ['opens the popup again', {}, [[true, 'trigger-press'], [false, 'outside-press'], [true, 'trigger-press']]],
+      ['closes a popup that presses on the page leave open', { outsidePress: false }, [[true, 'trigger-press'], [false, 'trigger-press']]],
+    ])('port: on Server a press on the trigger behind one on the page, before the open has come, %s', async (_, dismiss, expected) => {
+      const popup = harness({ channelAnswers: true });
+      popup.attachSession({ session: { dismiss } });
+      const button = element('button');
+      popup.attachTrigger(button, { trigger: { click: {} } });
+      popup.line.set('slow');
+      userClick(button);
+      userClick(element('button'));
+      userClick(button);
+      popup.line.set('up');
+      popup.attachFloating(element('div'));
+
+      await vi.waitFor(() => expect(popup.changes.map(({ open, details }) => [open, details.reason])).toEqual(expected));
+    });
+
     // Combobox's exemptions (AriaCombobox.tsx:1396-1410; CMB-DIS-01), M5 track 2: a press inside the Trigger, the Clear, the
     // Chips or the InputGroup, named by id, is not outside.
     it('port: a press inside an element the exemption list names is not outside, and a press elsewhere is', () => {
@@ -1998,6 +2362,24 @@ describe('useDismiss', () => {
 
       userClick(document.body);
       expect(popup.open).toBe(false);
+    });
+
+    // ADR 04 Amendments 2026-12-25, "a recorded press on something that has gone": a chip goes with the press on its remove button.
+    it('port: a press inside an element the exemption list names, recorded before the floating element attaches, is not outside when its target has gone since', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: { outsidePressExemptIds: ['combobox-chips'] } } });
+      const chips = element('div', 'combobox-chips');
+      const remove = document.createElement('button');
+      chips.append(remove);
+      const start = { identifier: 1, target: remove, clientX: 10, clientY: 10 };
+      touch(remove, 'touchstart', [start]);
+      touch(remove, 'touchend', [], [start]);
+      userClick(remove);
+      remove.remove();
+
+      popup.attachFloating(element('div'));
+      await Promise.resolve();
+      expect(popup.open).toBe(true);
     });
 
     // ContextMenu's grace (MenuRoot.tsx:200-201, 322-333, 500-512; CTX-STA-08, CTX-DIS-01, CTX-DIS-02), M5 track 2: outside
@@ -3368,6 +3750,48 @@ describe('useDismiss', () => {
       parent.dispose();
     });
 
+    // The scenario suite, 2026-12-15: a Select in a dialog on Server, opened with ArrowDown, then Escape. The list showed
+    // and its session had not heard of it, so the key closed the dialog with the form in it.
+    it('port: on Server an Escape while the open a list asked for on an arrow key awaits C# is that popup\'s, and once C# answers that nothing opened it is the parent\'s', () => {
+      for (const opens of [true, false]) {
+        const outer = harness({ open: true });
+        outer.attachSession({ session: { dismiss: {} } });
+        const outerFloating = element('div');
+        outer.attachFloating(outerFloating);
+        const inner = harness({ commit: false });
+        inner.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
+        const channel = createTwinChannel(createFakeTwin().twin);
+
+        requestListOpen(getSession(inner.token)!, element('button'), channel, () => channel.report('OnListOpen', {}));
+        if (!opens) {
+          inner.updateSession({ session: { answered: 1 } });
+        }
+        keyDown(outerFloating);
+
+        expect([opens, outer.open, inner.requests.map((request) => request.payload.reason)]).toEqual([opens, opens, opens ? ['escape-key'] : []]);
+        inner.dispose();
+        outer.dispose();
+      }
+    });
+
+    it('port: on WebAssembly C# answers a list\'s open inside the key, so a declined one leaves the next Escape to the parent', () => {
+      const outer = harness({ open: true, synchronous: true });
+      outer.attachSession({ session: { dismiss: {} } });
+      const outerFloating = element('div');
+      outer.attachFloating(outerFloating);
+      const inner = harness({ synchronous: true });
+      inner.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
+
+      const channel = createTwinChannel(createFakeTwin({ synchronous: true }).twin);
+
+      requestListOpen(getSession(inner.token)!, element('button'), channel, () => channel.report('OnListOpen', {}));
+      keyDown(outerFloating);
+
+      expect([outer.open, inner.requests]).toEqual([false, []]);
+      inner.dispose();
+      outer.dispose();
+    });
+
     // ADR 04 Amendments 2026-11-11 (menu.others.spec.ts:205 on Server): the dialog's session was open at the Escape, but
     // its node joins the forest with its floating element's handle, which attached later; the menu found no open child.
     it('port: an open nested popup whose floating element\'s handle has not attached yet blocks its parent\'s Escape, under the parent token its root sent', async () => {
@@ -3467,6 +3891,824 @@ describe('useDismiss', () => {
         expect(popup.open).toBe(false);
         expect(popup.changes).toHaveLength(2);
       });
+    });
+
+    // Issue 540 (ADR 04 Amendments 2026-12-20): Base UI's Escape closes the popup before the next keydown, which meets what the
+    // close left: the trigger, or the closing list during its exit. On Server the close was a round trip away, and the keys
+    // pressed behind the Escape chose in the popup still open.
+    it('port: on Server the keys pressed behind an Escape wait for its close, then run in order where the focus is', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      floating.addEventListener('keydown', (event) => seen.push(`${event.key}@popup`));
+      floating.focus();
+
+      keyDown(floating);
+      const held = [keyDown(floating, { key: 'ArrowDown' }), keyDown(floating, { key: 'Enter' })];
+      expect([held.map((event) => event.defaultPrevented), seen]).toEqual([[true, true], ['Escape@popup']]);
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      expect([popup.open, seen]).toEqual([false, ['Escape@popup']]);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(seen).toEqual(['Escape@popup', 'ArrowDown@trigger', 'Enter@trigger']);
+    });
+
+    // The 65th key dropped the 64 before it and met the closing popup itself. A key held down repeats by itself, so its repeats have a limit.
+    it.each([
+      ['pressed on the page', false],
+      ['handed over by a list that held them', true],
+    ])('port: on Server more than 64 keys behind an Escape all run, in order, and an arrow held down stops at a limit (%s)', async (_, byList) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(event.key));
+      floating.addEventListener('keydown', (event) => seen.push(`${event.key}@popup`));
+      floating.focus();
+      keyDown(floating);
+      seen.length = 0;
+      const letters = [...'abcdefghij'.repeat(7)];
+      const inits: KeyboardEventInit[] = [
+        ...letters.map((key) => ({ key })),
+        ...Array.from({ length: 200 }, (_, index) => ({ key: 'ArrowDown', repeat: index > 0 })),
+        { key: 'End' },
+      ];
+      if (byList) {
+        expect(holdBehindEscape(document, inits.map((init) => new KeyboardEvent('keydown', init)))).toBe(true);
+      } else {
+        expect(inits.filter((init) => !keyDown(floating, init).defaultPrevented)).toEqual([]);
+      }
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect([seen.slice(0, 71), seen.at(-1), seen.length]).toEqual([[...letters, 'ArrowDown'], 'End', 72]);
+    });
+
+    // ADR 04 Amendments 2026-12-25, "a Tab in a popup that is about to close": from inside it the browser's Tab goes to its next control or
+    // its guard, and the close brought the focus back to the trigger. From a field outside, a Combobox's input, it leads where Base UI's does.
+    it.each([
+      ['in the popup', 'floating', true],
+      ['in a field outside it', 'field', false],
+    ] as const)('port: on Server a Tab right behind an Escape, pressed %s', async (_, from, waits) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const field = element('input');
+      popup.attachTrigger(field);
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const pressed = from === 'floating' ? floating : field;
+      pressed.focus();
+
+      keyDown(pressed);
+
+      expect(keyDown(pressed, { key: 'Tab' }).defaultPrevented).toBe(waits);
+    });
+
+    // ADR 04 Amendments 2026-12-26, "a Tab behind a choice waits too": the browser's Tab went to the closing popup's guard, and the close brought
+    // the focus back to the trigger. What came behind the Tab met the guard and was lost, or the trigger, and opened the popup again.
+    it('port: on Server a Tab right behind a choice, pressed in the popup it closes, waits for the close', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const floating = element('div');
+      const item = document.createElement('div');
+      item.tabIndex = -1;
+      floating.append(item);
+      popup.attachFloating(floating);
+      item.focus();
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(event.key));
+      let answered = false;
+      holdKeysBehindChoice(getSession(popup.token)!, () => !answered);
+
+      expect(['Tab', ' '].map((key) => keyDown(item, { key }).defaultPrevented)).toEqual([true, true]);
+
+      answered = true;
+      popup.setOpen(false);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(seen).toEqual(['Tab', ' ']);
+    });
+
+    // A key before the popup was there had the page find none, and that stayed noted: the next one ran in the popup, whose close was on its way.
+    it.each(['with its Positioner', 'in the Positioner that was there'])('port: on Server a key behind a choice waits for the close of a popup that came late, %s', async (comes) => {
+      const popup = harness({ channelAnswers: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      trigger.setAttribute('data-base-ui-click-trigger', '');
+      popup.attachTrigger(trigger, { trigger: { click: {} } });
+      const positioner = element('div');
+      positioner.setAttribute('role', 'presentation');
+      positioner.toggleAttribute('data-open', true);
+      const item = document.createElement('button');
+      const together = comes === 'with its Positioner';
+      if (together) {
+        positioner.remove();
+      } else {
+        popup.attachFloating(positioner);
+      }
+      const seen: string[] = [];
+      for (const [name, target] of Object.entries({ trigger, item })) {
+        target.addEventListener('keydown', ({ key }) => seen.push(`${key}@${name}`));
+      }
+      trigger.focus();
+      trigger.click();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(keyDown(trigger, { key: 'x' }).defaultPrevented).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(seen).toEqual(['x@trigger']);
+
+      positioner.append(item);
+      if (together) {
+        document.body.append(positioner);
+        popup.attachFloating(positioner);
+      }
+      const session = getSession(popup.token)!;
+      noteInitialFocus(session, () => false, true);
+      item.focus();
+      // C# has answered the choice, and the page shows the close; the session hears of it later.
+      holdKeysBehindChoice(session, () => false);
+      positioner.removeAttribute('data-open');
+      expect(keyDown(item, { key: 'Enter' }).defaultPrevented).toBe(true);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(seen).toEqual(['x@trigger']);
+
+      popup.setOpen(false, 'item-press');
+      positioner.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(seen).toEqual(['x@trigger', 'Enter@trigger']);
+    });
+
+    // ADR 04 Amendments 2026-12-26, "the keys behind a press outside a popup": a click leaves the focus on the page, and the close gives it back to
+    // the trigger. A press that closes the popup itself (Menu, Select) comes before the browser moves the focus: Base UI's trigger has lost it again
+    // by the next key, and an Enter does nothing. A Tab went to the popup's guard, and was gone with it.
+    it.each([
+      ['Tab', 'on the page', 'intentional', true],
+      ['Enter', 'on the page', 'intentional', true],
+      ['Tab', 'on the page', 'sloppy', true],
+      ['Enter', 'on the page', 'sloppy', false],
+      ['Enter', 'still in the popup', 'sloppy', true],
+    ] as const)('port: on Server %s, with the focus %s behind a press outside (%s), waits for the close: %s', async (key, focus, pressType, waits) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: { outsidePressEvent: { mouse: pressType, touch: pressType } } } });
+      const trigger = element('button');
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      await vi.advanceTimersByTimeAsync(0);
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      element('span').setAttribute('data-base-ui-focus-guard', '');
+      const outside = element('div');
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+        outside.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, { bubbles: true, isPrimary: true, pointerType: 'mouse' }) : new MouseEvent(type, { bubbles: true, detail: 1 }));
+      }
+
+      expect(keyDown(focus === 'on the page' ? document.body : floating, { key }).defaultPrevented).toBe(waits);
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(seen).toEqual(waits ? [`${key}@trigger`] : []);
+    });
+
+    // The press has given its own target the focus. From there a Tab met the guards the closing popup leaves beside its trigger, and what was
+    // typed behind the Tab went the same way.
+    it.each([
+      ['with focus guards in the page', true],
+      ['without any', false],
+    ])('port: on Server a Tab and what is typed behind it wait on the field a press outside the popup gave the focus, %s', async (_, guards) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = element('div');
+      popup.attachFloating(floating);
+      if (guards) {
+        element('span').setAttribute('data-base-ui-focus-guard', '');
+      }
+      const field = element('input');
+      field.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerType: 'mouse' }));
+      field.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 1 }));
+      field.focus();
+      const seen: string[] = [];
+      field.addEventListener('keydown', ({ key }) => seen.push(key));
+
+      expect(['Enter', 'a', 'Tab', 'b'].map((key) => keyDown(field, { key }).defaultPrevented)).toEqual([false, false, guards, guards]);
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(seen).toEqual(['Enter', 'a', 'Tab', 'b']);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "a tap waits as a press does": a finger's `pointerdown` can begin a scroll, and dropped the keys.
+    it.each([
+      ['a press drops', 'mouse', ['pointerdown'], []],
+      ['a finger that scrolls leaves', 'touch', ['pointerdown', 'pointercancel'], ['ArrowDown@trigger']],
+      ['a tap drops', 'touch', ['pointerdown', 'pointerup', 'mousedown'], []],
+      ['a tap whose pointerdown a listener prevented drops', 'touch', ['pointerdown', 'pointerup', 'click'], []],
+    ])('port: on Server %s the keys behind an Escape', async (_, pointerType, events, expected) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      floating.focus();
+      keyDown(floating);
+      keyDown(floating, { key: 'ArrowDown' });
+      for (const type of events) {
+        floating.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, { bubbles: true, isPrimary: true, pointerType }) : new MouseEvent(type, { bubbles: true, detail: 1 }));
+      }
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(seen).toEqual(expected);
+    });
+
+    // The Combobox's titles of reopening during the close animation: in Base UI a letter typed into the input after the Escape
+    // meets the closing popup and opens it again, its text kept. Held until the exit had ended, the text the close gives back
+    // was written over it.
+    it('port: on Server a letter typed into a field behind an Escape types at once, unless keys are held before it', () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = element('div');
+      popup.attachFloating(floating);
+      const field = element('input');
+      field.focus();
+
+      keyDown(field);
+      const letter = keyDown(field, { key: 'a' });
+      const arrow = keyDown(field, { key: 'ArrowDown' });
+      const next = keyDown(field, { key: 'b' });
+
+      expect([letter.defaultPrevented, arrow.defaultPrevented, next.defaultPrevented]).toEqual([false, true, true]);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "a letter behind the Escape that closes the popup around its input": that input's text opens the
+    // popup again, and only a popup that fades out is still there for it.
+    it.each([
+      ['waits for the close, then goes where the focus is', false, ['b@trigger', 'Enter@trigger']],
+      ['goes to that input while the popup fades out, and the Enter behind it waits', true, ['b@input']],
+    ])('port: on Server a letter behind the Escape that closes the popup around a Combobox\'s input %s', async (_, fades, expected) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const trigger = element('button');
+      const floating = element('div');
+      popup.attachFloating(floating);
+      const input = floating.appendChild(document.createElement('input'));
+      input.setAttribute('role', 'combobox');
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      input.addEventListener('keydown', (event) => seen.push(`${event.key}@input`));
+      input.focus();
+
+      keyDown(input);
+      const held = [keyDown(input, { key: 'b' }), keyDown(input, { key: 'Enter' })];
+      expect([held.map((event) => event.defaultPrevented), seen]).toEqual([[true, true], ['Escape@input']]);
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      if (fades) {
+        floating.toggleAttribute('data-ending-style', true);
+        floating.getAnimations = () => [{ playState: 'running' } as Animation];
+      } else {
+        popup.updateSession({ session: { mounted: false } });
+        floating.remove();
+        trigger.focus();
+      }
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(seen).toEqual(['Escape@input', ...expected]);
+    });
+
+    // The trigger's typeahead gets the labels of the whole list in a message of its own behind the render that removes the popup.
+    it('port: on Server the keys behind that Escape wait on until the trigger\'s typeahead has its labels', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const trigger = element('button');
+      popup.attachTrigger(trigger);
+      const floating = element('div');
+      popup.attachFloating(floating);
+      const input = floating.appendChild(document.createElement('input'));
+      input.setAttribute('role', 'combobox');
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      let awaited = true;
+      const release = setTypeaheadWitness(trigger, () => awaited);
+      input.focus();
+      keyDown(input);
+      keyDown(input, { key: 'b' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      popup.updateSession({ session: { mounted: false } });
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+      expect([keyDown(trigger, { key: 'Enter' }).defaultPrevented, seen]).toEqual([true, []]);
+
+      awaited = false;
+      await vi.advanceTimersByTimeAsync(50);
+      expect(seen).toEqual(['b@trigger', 'Enter@trigger']);
+      release();
+    });
+
+    it.each([
+      ['waits too', false, ['b@trigger']],
+      ['types at once while the popup fades out', true, ['b@input']],
+    ])('port: on Server that letter, typed between C#\'s answer and the end of the popup, %s', async (_, fades, expected) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const trigger = element('button');
+      const floating = element('div');
+      popup.attachFloating(floating);
+      const input = floating.appendChild(document.createElement('input'));
+      input.setAttribute('role', 'combobox');
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      input.addEventListener('keydown', (event) => event.key !== 'Escape' && seen.push(`${event.key}@input`));
+      input.focus();
+      keyDown(input);
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      if (fades) {
+        floating.toggleAttribute('data-ending-style', true);
+        floating.getAnimations = () => [{ playState: 'running' } as Animation];
+      }
+
+      expect(keyDown(input, { key: 'b' }).defaultPrevented).toBe(!fades);
+      popup.updateSession({ session: { mounted: false } });
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(seen).toEqual(expected);
+    });
+
+    it('port: on WebAssembly the keys behind an Escape run at once, its close committed in it', () => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = element('div');
+      popup.attachFloating(floating);
+
+      keyDown(floating);
+      const arrow = keyDown(floating, { key: 'ArrowDown' });
+
+      expect([popup.open, arrow.defaultPrevented]).toEqual([false, false]);
+    });
+
+    // The application had not rendered the popup yet, and C# ends the exit of a popup by what the page tells of its element.
+    it('port: on Server the keys behind an Escape go on once C# has closed a popup that was never on the page, though it counts as mounted', async () => {
+      const popup = harness({ open: true, deferred: true, channelAnswers: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const trigger = element('button');
+      popup.attachTrigger(trigger);
+      trigger.focus();
+      const seen: string[] = [];
+      keyDown(trigger);
+      trigger.addEventListener('keydown', ({ key }) => seen.push(key));
+      keyDown(trigger, { key: 'ArrowDown' });
+      expect(seen).toEqual([]);
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(100);
+
+      expect([popup.open, [...seen], keyDown(trigger, { key: 'ArrowUp' }).defaultPrevented]).toEqual([false, ['ArrowDown'], false]);
+    });
+
+    it.each([
+      ['on the page', 'popup'],
+      ['on the page', 'portal'],
+      ['in a shadow root', 'popup'],
+      ['in a shadow root', 'portal'],
+    ])('port: on Server the keys behind an Escape wait for the end of a popup %s of which the page has only the %s without its script', { tags: ['coverage'] }, async (where, part) => {
+      const popup = harness({ deferred: true, channelAnswers: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true, floatingId: 'late' } });
+      const host = element('div');
+      const root = where === 'on the page' ? host : host.attachShadow({ mode: 'open' });
+      const trigger = document.createElement('button');
+      const late = document.createElement('div');
+      late.setAttribute(part === 'popup' ? 'id' : 'data-base-ui-portal', part === 'popup' ? 'late' : '');
+      root.append(trigger, late);
+      trigger.id = 'trigger';
+      popup.attachTrigger(trigger);
+      popup.setOpen(true, 'none', 'trigger');
+      trigger.focus();
+      const seen: string[] = [];
+      keyDown(trigger);
+      trigger.addEventListener('keydown', ({ key }) => seen.push(key));
+      keyDown(trigger, { key: 'ArrowDown' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(200);
+      expect([popup.open, seen]).toEqual([false, []]);
+
+      late.remove();
+      popup.updateSession({ session: { mounted: false } });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(seen).toEqual(['ArrowDown']);
+    });
+
+    it('port: on Server the keys behind an Escape go on once C# has closed a popup whose Positioner showed none, though it counts as mounted', async () => {
+      const popup = harness({ open: true, deferred: true, channelAnswers: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const trigger = element('button');
+      popup.attachTrigger(trigger);
+      const positioner = element('div');
+      positioner.setAttribute('role', 'presentation');
+      popup.attachFloating(positioner);
+      trigger.focus();
+      const seen: string[] = [];
+      keyDown(trigger);
+      trigger.addEventListener('keydown', ({ key }) => seen.push(key));
+      keyDown(trigger, { key: 'ArrowDown' });
+      expect(seen).toEqual([]);
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(100);
+
+      expect([popup.open, [...seen], keyDown(trigger, { key: 'ArrowUp' }).defaultPrevented]).toEqual([false, ['ArrowDown'], false]);
+    });
+
+    // The review of 2026-12-20, finding 1: a Combobox's positioner lets go of its floating handle in the close's commit, and C#
+    // keeps the popup mounted through its exit animation. The keys ran at the commit and met the closing list: Berlin was
+    // chosen where WebAssembly chooses Bergen.
+    it('port: on Server the keys behind an Escape wait while C# keeps the closed popup mounted, its floating element let go', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const trigger = element('button');
+      const floating = element('div');
+      floating.tabIndex = -1;
+      const floatingHandle = popup.attachFloating(floating);
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      floating.focus();
+
+      keyDown(floating);
+      keyDown(floating, { key: 'ArrowDown' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floatingHandle.dispose();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(200);
+      const whileMounted = [...seen];
+
+      popup.updateSession({ session: { mounted: false } });
+      floating.remove();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect([whileMounted, seen]).toEqual([[], ['ArrowDown@trigger']]);
+    });
+
+    // ADR 04 Amendments 2026-12-25, "an Escape behind a text that matches nothing": the wait for the first popup to go knew nothing of the
+    // second one, so the key ran in the dialog that was still closing.
+    it('port: on Server a key behind two Escapes waits for both popups, also where the first one is closed already', async () => {
+      const outer = harness({ open: true, deferred: true });
+      outer.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const dialog = element('div');
+      dialog.tabIndex = -1;
+      outer.attachFloating(dialog);
+      const inner = harness({ open: true, deferred: true });
+      inner.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
+      const list = element('div');
+      inner.attachFloating(list);
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      dialog.addEventListener('keydown', (event) => seen.push(`${event.key}@dialog`));
+      dialog.focus();
+
+      keyDown(dialog);
+      inner.runRequests();
+      await vi.advanceTimersByTimeAsync(50);
+      keyDown(dialog);
+      keyDown(dialog, { key: 'Enter' });
+      list.remove();
+      await vi.advanceTimersByTimeAsync(50);
+      const whileOpen = [...seen];
+      outer.runRequests();
+      await vi.advanceTimersByTimeAsync(50);
+      const whileShown = [...seen];
+      dialog.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect([whileOpen, whileShown, seen]).toEqual([['Escape@dialog', 'Escape@dialog'], ['Escape@dialog', 'Escape@dialog'], ['Escape@dialog', 'Escape@dialog', 'Enter@trigger']]);
+    });
+
+    // Finding 2: a popup whose end never shows (the render that removes it lost with the connection, or one the application
+    // keeps shown) ends the wait at the channel's bound, seconds after the keys. Run then, they chose an item or ran a command.
+    it('port: on Server the keys behind an Escape whose popup never ends are dropped at the bound, not run', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      floating.addEventListener('keydown', (event) => seen.push(`${event.key}@popup`));
+      floating.focus();
+
+      keyDown(floating);
+      keyDown(floating, { key: 'ArrowDown' });
+      keyDown(floating, { key: 'Enter' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(30_000);
+      const later = keyDown(floating, { key: 'ArrowUp' });
+
+      expect([seen, later.defaultPrevented]).toEqual([['Escape@popup', 'ArrowUp@popup'], false]);
+    });
+
+    // Finding 3: an application that removes the popup's Root as it closes releases the session before any close is answered,
+    // and the hold waited on: every key on the page was held until a press, a Tab or the 64th key.
+    it('port: on Server the keys behind an Escape run once the application removed the closing popup with its Root', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      document.body.addEventListener('keydown', (event) => seen.push(`${event.key}@${event.target === document.body ? 'body' : 'popup'}`));
+      floating.focus();
+
+      keyDown(floating);
+      keyDown(floating, { key: 'End' });
+      floating.remove();
+      popup.dispose();
+      await vi.advanceTimersByTimeAsync(50);
+      const later = keyDown(document.body, { key: 'ArrowDown' });
+
+      expect([seen, later.defaultPrevented]).toEqual([['Escape@popup', 'End@body', 'ArrowDown@body'], false]);
+    });
+
+    // No script can make the browser scroll for a key as the key does: it takes the key itself, and no listener of the closing popup hears it.
+    it.each([
+      ['PageDown', 'button', [], false, []],
+      ['PageUp', 'button', [], false, []],
+      ['PageDown', 'button', ['Enter'], true, ['Enter', 'PageDown']],
+      ['PageDown', 'input', [], true, ['PageDown']],
+      ['ArrowDown', 'button', [], true, ['ArrowDown']],
+    ])('port: on Server %s behind an Escape, pressed in a %s of the popup behind %j, waits: %s', async (name, tag, before, waits, expected) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const floating = element('div');
+      const inside = document.createElement(tag);
+      floating.append(inside);
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      document.body.addEventListener('keydown', ({ key }) => seen.push(key));
+      inside.focus();
+
+      keyDown(inside);
+      seen.length = 0;
+      before.forEach((key) => keyDown(inside, { key }));
+      expect([keyDown(inside, { key: name }).defaultPrevented, seen]).toEqual([waits, []]);
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(seen).toEqual(expected);
+    });
+
+    // Shift+Tab out of a menu to its trigger, and on to the field before it: the first one's hold takes the keys on the trigger, the second one's a
+    // Tab on the field back into the menu. The first one's took the field's text too, and a caret key or a press behind it dropped that.
+    it('port: on Server the text behind two Shift+Tab out of a menu types at once in the field before it, and a Tab back waits', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const field = element('input');
+      const trigger = element('button');
+      popup.attachTrigger(trigger);
+      popup.attachFloating(element('div'));
+      const session = getSession(popup.token)!;
+      claimSessionClose(session, 'focus-out');
+      holdKeysBehindReturn(session, () => true, ({ key }) => key !== 'Tab');
+      holdTabBackBehindLeave(session, field, false);
+      const waits = (target: Element, ...keys: string[]) => keys.map((key) => keyDown(target, { key }).defaultPrevented);
+
+      field.focus();
+      expect([waits(field, 'a', 'b', 'Enter'), waits(field, 'Tab', 'c')]).toEqual([[false, false, false], [true, true]]);
+    });
+
+    it('port: on Server a key on the trigger behind a Shift+Tab out of a menu waits for its close', { tags: ['coverage'] }, async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      popup.attachTrigger(trigger);
+      popup.attachFloating(element('div'));
+      holdKeysBehindReturn(getSession(popup.token)!, () => true, ({ key }) => key !== 'Tab');
+      trigger.focus();
+
+      expect(keyDown(trigger, { key: 'Enter' }).defaultPrevented).toBe(true);
+    });
+
+    // A NavigationMenu, a Tooltip and a PreviewCard have no focus manager, so no focus of theirs is to come.
+    it.each([
+      ['an Escape', 'click'],
+      ['a press outside', 'click'],
+      ['an Escape', 'mouseenter'],
+    ])('port: on Server the keys behind %s that the application refuses go on where the popup, opened by a %s, takes no focus', async (closes, opened) => {
+      const popup = harness({ deferred: true, channelAnswers: true, onOpenChange: (open, details) => { if (!open) details.cancel(); } });
+      popup.attachSession({ session: { dismiss: {}, keepsFocus: true } });
+      const trigger = element('button');
+      popup.attachTrigger(trigger);
+      popup.setOpen(true, 'trigger-press', trigger.id, opened);
+      const floating = element('div');
+      floating.setAttribute('data-open', '');
+      popup.attachFloating(floating);
+      await vi.advanceTimersByTimeAsync(0);
+      trigger.focus();
+      const seen: string[] = [];
+      if (closes === 'an Escape') {
+        keyDown(trigger);
+      } else {
+        for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+          document.body.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, { bubbles: true, isPrimary: true, pointerType: 'mouse' }) : new MouseEvent(type, { bubbles: true, detail: 1 }));
+        }
+      }
+      trigger.addEventListener('keydown', ({ key }) => seen.push(key));
+
+      keyDown(trigger, { key: 'ArrowDown' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(100);
+      const next = keyDown(trigger, { key: 'ArrowRight' });
+
+      expect([popup.open, seen, next.defaultPrevented]).toEqual([true, ['ArrowDown', 'ArrowRight'], false]);
+    });
+
+    // Finding 4: the hold runs a key's keydown and keyup together; the key's own keyup, still to come, then reached the page and
+    // acted a second time (a trigger that opens on Space's keyup opened and closed again).
+    it('port: on Server the keyup of a key run behind an Escape before it was released is swallowed when it comes', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      trigger.addEventListener('keyup', (event) => seen.push(`${event.key === ' ' ? 'Space' : event.key} up@trigger`));
+      floating.focus();
+
+      keyDown(floating);
+      keyDown(floating, { key: ' ', code: 'Space' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+      const ownUp = dispatch(trigger, new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
+      const nextUp = dispatch(trigger, new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
+
+      expect([seen, ownUp.defaultPrevented, nextUp.defaultPrevented]).toEqual([['Space up@trigger', 'Space up@trigger'], true, false]);
+    });
+
+    // A key held until it repeats is one press: the browser clicks a button on the keyup of a Space, and a popup the key opened takes no repeats of it.
+    it.each([
+      ['Space', ' ', false],
+      ['Space, let go before the popup has closed,', ' ', true],
+      ['Enter', 'Enter', false],
+    ])('port: on Server %s held down behind an Escape presses the trigger once, and nothing in the popup that opens again', async (_, held, released) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      trigger.setAttribute('data-base-ui-click-trigger', '');
+      popup.attachTrigger(trigger, { trigger: { click: {} } });
+      const dialog = element('div');
+      dialog.innerHTML = '<button>Delete</button>';
+      const inside = dialog.firstElementChild as HTMLButtonElement;
+      const presses: string[] = [];
+      trigger.addEventListener('click', () => presses.push('trigger'));
+      inside.addEventListener('click', () => presses.push('Delete'));
+      const first = popup.attachFloating(dialog);
+      inside.focus();
+      const init = { key: held, code: held === ' ' ? 'Space' : held };
+      const keyUp = (): boolean => dispatch(document.activeElement!, new KeyboardEvent('keyup', { ...init, bubbles: true, cancelable: true })).defaultPrevented;
+
+      keyDown(inside);
+      for (const repeat of [false, true, true, true]) {
+        keyDown(inside, { ...init, repeat });
+      }
+      if (released) {
+        keyUp();
+      }
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      first.dispose();
+      dialog.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(100);
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      document.body.append(dialog);
+      dialog.setAttribute('data-open', '');
+      popup.attachFloating(dialog);
+      inside.focus();
+      await vi.advanceTimersByTimeAsync(100);
+
+      expect([popup.open, presses]).toEqual([true, ['trigger']]);
+      expect(released ? [keyUp()] : [keyUp(), keyUp()]).toEqual(released ? [false] : [true, false]);
+    });
+
+    it('port: on Server a Space held down behind an Escape types each repeat into the field that has the focus then', { tags: ['coverage'] }, async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const field = element('input') as HTMLInputElement;
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      floating.focus();
+
+      keyDown(floating);
+      for (const repeat of [false, true, true]) {
+        keyDown(floating, { key: ' ', code: 'Space', repeat });
+      }
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      field.focus();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(field.value).toBe('   ');
+    });
+
+    // ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": the keys run back to back, and the Backspace edited the text the
+    // closing popup had still to give back.
+    it('port: on WebAssembly the keys that run again wait for the end of the popup one of them closed', async () => {
+      const popup = harness({ open: true, synchronous: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const field = element('input') as HTMLInputElement;
+      popup.attachTrigger(field);
+      const floating = element('div');
+      floating.setAttribute('data-open', '');
+      popup.attachFloating(floating);
+      field.focus();
+      let waits = true;
+      const first = (event: Event): void => {
+        field.removeEventListener('keydown', first, true);
+        holdKeysFrom(getSession(popup.token)!, event as KeyboardEvent, () => waits);
+      };
+      field.addEventListener('keydown', first, true);
+      keyDown(field);
+      keyDown(field, { key: 'Backspace' });
+      const seen: string[] = [];
+      field.addEventListener('keydown', (event) => seen.push(event.key), true);
+
+      waits = false;
+      await vi.advanceTimersByTimeAsync(100);
+      expect([popup.open, seen]).toEqual([false, ['Escape']]);
+      floating.remove();
+      popup.updateSession({ session: { dismiss: {}, mounted: false } });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(seen).toEqual(['Escape', 'Backspace']);
+    });
+
+    // ADR 04 Amendments 2026-12-23: a Combobox's input has one queue for every key that waits, the ones behind its own popup's
+    // Escape included, as its text comes back in its own update, after the render that ends the popup.
+    it.each([
+      ['a field that holds them itself gets the keys behind the Escape of its own popup', true, true, false],
+      ['a field that does not hold them now leaves them to the hold', false, true, true],
+      ['the hold keeps the keys of a field whose own popup is not the one that closes', true, false, true],
+    ] as const)('port: on Server %s', (_, holds, own, held) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const field = element('input') as HTMLInputElement;
+      popup.attachTrigger(own ? field : element('button'));
+      popup.attachFloating(element('div'));
+      const stop = setOwnKeyHold(field, () => holds);
+      field.focus();
+
+      keyDown(field);
+      const backspace = keyDown(field, { key: 'Backspace' });
+      stop();
+
+      expect([popup.requests.length > 0, backspace.defaultPrevented]).toEqual([true, held]);
     });
 
     it('port: on Server a session that requested a close stays disarmed until C# answers, so a second Escape before the answer requests nothing', async () => {
@@ -4146,6 +5388,35 @@ describe('useHoverReferenceInteraction', () => {
       expect(edit.popup.changes.at(-1)?.details.reason).toBe('trigger-hover');
     });
 
+    // ADR 04 Amendments 2026-12-24, "a press on another trigger of the bar behind a choice": the hover before the press opened Edit and
+    // closed File, with the Enter that chooses in it still under way.
+    it.each([
+      ['closes the menu opens nothing', true, false],
+      ['leaves the menu open opens the menu once it is answered', false, true],
+    ] as const)('port: on Server an entry over another bar trigger behind a choice that %s', async (_, closes, opens) => {
+      tracked();
+      const { file, edit } = bar();
+      file.popup.setOpen(true, 'trigger-press', file.button.id);
+      edit.hoverOn();
+      let choosing = true;
+      setWaitsBehindChoice(() => choosing);
+      try {
+        enter(edit.button);
+        hoverMouse(edit.button, 'mouseenter');
+        await vi.advanceTimersByTimeAsync(100);
+        expect(edit.popup.changes).toEqual([]);
+
+        if (closes) {
+          file.popup.setOpen(false, 'item-press');
+        }
+        choosing = false;
+        await vi.advanceTimersByTimeAsync(100);
+        expect(edit.popup.open).toBe(opens);
+      } finally {
+        setWaitsBehindChoice(() => false);
+      }
+    });
+
     // The guard holds on the base too (no replay at an update there), so it is coverage; its red is the replay without the
     // bound (ADR 11 Amendments 2026-11-19).
     it('port: a bar trigger whose hover an update turns on leaves an entry recorded before the bar\'s menu opened', { tags: ['coverage'] }, async () => {
@@ -4599,6 +5870,44 @@ describe('useHoverReferenceInteraction', () => {
 
       hoverMouse(second, 'mouseenter');
       await Promise.resolve();
+      expect([list.style.pointerEvents, second.style.pointerEvents, floating.style.pointerEvents]).toEqual(['none', 'auto', 'auto']);
+    });
+
+    // NAV-PTR-12: the polygon the first trigger's leave started still tracks the pointer when it comes back from the popup to
+    // another trigger, and closes itself at the first move after the switch's commit. Base UI's hover state is the Trigger's,
+    // so that close releases no lock but the first trigger's own.
+    it('port: a move after a hover switch from the popup keeps the new trigger\'s lock when the polygon of the trigger left before closes', async () => {
+      const popup = harness();
+      popup.attachSession();
+      const hover: HoverTestOptions = { safePolygon: true, blockPointerEvents: true, blockPointerEventsOnEnter: true, pointerEventsScopeSelector: 'ul', move: false };
+      const list = document.createElement('ul');
+      document.body.append(list);
+      const first = element('button', 'polygon-first');
+      const second = element('button', 'polygon-second');
+      list.append(first, second);
+      popup.attachTrigger(first, { trigger: { hover } });
+      popup.attachTrigger(second, { trigger: { hover } });
+      const floating = element('div');
+      popup.attachFloating(floating, { floating: { hover: {} } });
+      getSession(popup.token)!.dataRef.current.floatingContext = { placement: 'bottom', elements: { domReference: first, floating } } as never;
+      first.getBoundingClientRect = () => hoverRect(0, 0, 60, 20);
+      second.getBoundingClientRect = () => hoverRect(70, 0, 60, 20);
+      floating.getBoundingClientRect = () => hoverRect(0, 22, 120, 60);
+
+      hoverMouse(first, 'mouseenter', { clientX: 10, clientY: 10 });
+      expect(popup.open).toBe(true);
+      hoverMouse(first, 'mouseleave', { clientX: 10, clientY: 21, relatedTarget: floating });
+      hoverMouse(floating, 'mouseenter', { clientX: 10, clientY: 30, relatedTarget: first });
+      hoverMouse(floating, 'mousemove', { clientX: 10, clientY: 30 });
+      expect(list.style.pointerEvents).toBe('');
+
+      hoverMouse(floating, 'mouseleave', { clientX: 80, clientY: 10, relatedTarget: second });
+      hoverMouse(second, 'mouseenter', { clientX: 80, clientY: 10, relatedTarget: floating });
+      await Promise.resolve();
+      expect([list.style.pointerEvents, second.style.pointerEvents]).toEqual(['none', 'auto']);
+      hoverMouse(second, 'mousemove', { clientX: 85, clientY: 12 });
+      hoverMouse(second, 'mousemove', { clientX: 90, clientY: 12 });
+
       expect([list.style.pointerEvents, second.style.pointerEvents, floating.style.pointerEvents]).toEqual(['none', 'auto', 'auto']);
     });
 
@@ -5077,6 +6386,30 @@ describe('port: a trigger request in flight (Server)', () => {
     expect(popup.open).toBe(false);
   });
 
+  // FLT-FOC-04 (useFocus.ts:185-233): Base UI's anchor is the trigger from the focus's `setOpen`, so a blur whose 0 ms end
+  // finds the focus back on the trigger keeps the popup open.
+  it('port: a focus that leaves the trigger and is back before the blur ends, while its open awaits the commit, requests no close', async () => {
+    const held = { commit: false };
+    const popup = harness(held);
+    popup.attachSession();
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { focus: {} } });
+    const other = element('button');
+
+    button.focus();
+    other.focus();
+    button.focus();
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(document.activeElement).toBe(button);
+    expect(summary(popup).filter(([, open]) => open === false)).toEqual([]);
+
+    // Control: a focus that stays away closes it.
+    other.focus();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(summary(popup).filter(([, open]) => open === false)).toEqual([['OnRequest', false, 'trigger-focus']]);
+  });
+
   // FLT-PTR-16 (useHoverReferenceInteraction.ts:454-456): after Base UI's open a move over the open trigger returns early.
   it('port: a move over the trigger while its hover open awaits the commit requests no second open', async () => {
     const held = { commit: false };
@@ -5090,6 +6423,87 @@ describe('port: a trigger request in flight (Server)', () => {
 
     expect(summary(popup)).toEqual([['OnRequest', true, 'trigger-hover']]);
   });
+
+  // MBR-PTR-02, MNU-STA-05 (MenuTrigger.tsx:197-213): a bar trigger presses on `click` while it is the trigger of its open
+  // menu and on `mousedown` otherwise, and C#'s option says which a round trip after the change. A tap sends its
+  // compatibility `mousemove`, which focuses the trigger of an open bar, its `mousedown` and its `click` in one task.
+  function barTrigger(options: { commit: boolean }, event: 'click' | 'mousedown', open = false) {
+    const popup = harness(options);
+    popup.attachSession();
+    const trigger = element('button');
+    popup.attachTrigger(trigger, { trigger: { focus: {}, click: { event, mouseDownAction: 'open', stickIfOpen: false } } });
+    if (open) {
+      popup.setReference(trigger);
+      popup.setOpen(true, 'trigger-press', trigger.id, 'mousedown');
+    }
+    const tap = async () => {
+      hoverPointer(trigger, 'pointerdown', 'touch');
+      hoverMouse(trigger, 'mousedown');
+      hoverMouse(trigger, 'click');
+      await vi.advanceTimersByTimeAsync(50);
+    };
+    return { popup, trigger, tap };
+  }
+
+  it("port: a tap on a bar trigger while its menu's focus open awaits the commit asks for the close with the click, not the mousedown", async () => {
+    const { popup, trigger, tap } = barTrigger({ commit: false }, 'mousedown');
+    trigger.focus();
+    expect(summary(popup)).toEqual([['OnRequest', true, 'trigger-focus']]);
+
+    await tap();
+
+    expect(summary(popup)).toEqual([
+      ['OnRequest', true, 'trigger-focus'],
+      ['OnPress', false, 'trigger-press'],
+    ]);
+    expect((popup.requests[1]?.payload.event as { type: string }).type).toBe('click');
+  });
+
+  it('port: a tap on a bar trigger while the close of its menu awaits the commit opens it again', async () => {
+    const held = { commit: true };
+    const { popup, trigger, tap } = barTrigger(held, 'click', true);
+    held.commit = false;
+    hoverMouse(trigger, 'click');
+    expect(summary(popup)).toEqual([['OnPress', false, 'trigger-press']]);
+
+    await tap();
+
+    expect(summary(popup)).toEqual([
+      ['OnPress', false, 'trigger-press'],
+      ['OnPress', true, 'trigger-press'],
+    ]);
+  });
+
+  // MBR-PTR-01 (MenuTrigger.tsx:209-213): the mousedown that moves a shared menu to a second bar trigger is an opening one for
+  // that trigger, so the click after it is ignored.
+  for (const commit of [true, false]) {
+    it(`port: a press on a second bar trigger of the open menu moves the menu there and its click keeps it open, commit ${commit ? 'at once' : 'awaited'}`, { tags: ['coverage'] }, async () => {
+      const held = { commit: true };
+      const { popup } = barTrigger(held, 'click', true);
+      const second = element('button');
+      popup.attachTrigger(second, { trigger: { focus: {}, click: { event: 'mousedown', mouseDownAction: 'open', stickIfOpen: false } } });
+      held.commit = commit;
+
+      hoverPointer(second, 'pointerdown', 'mouse');
+      hoverMouse(second, 'mousedown');
+      await vi.advanceTimersByTimeAsync(50);
+      hoverMouse(second, 'click');
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(summary(popup)).toEqual([['OnPress', true, 'trigger-press']]);
+      expect(popup.requests[0]?.payload.triggerId).toBe(second.id);
+
+      // The suppression is one click's: the next press on the trigger closes its menu.
+      held.commit = true;
+      popup.setReference(second);
+      popup.setOpen(true, 'trigger-press', second.id, 'mousedown');
+      hoverPointer(second, 'pointerdown', 'mouse');
+      hoverMouse(second, 'mousedown');
+      hoverMouse(second, 'click');
+      await vi.advanceTimersByTimeAsync(50);
+      expect(summary(popup).at(-1)).toEqual(['OnPress', false, 'trigger-press']);
+    });
+  }
 
   // TIP-PTR-18 (TooltipTrigger.tsx:177-184): the tooltip is open by hover, so a nested trigger closes it.
   it('port: a nested trigger entered while the hover open awaits the commit closes the tooltip with trigger-hover', async () => {
@@ -5166,6 +6580,594 @@ describe('port: a trigger request in flight (Server)', () => {
     expect(presses(popup)).toEqual([true, true]);
   });
 
+  // The owner's list of 2026-12-24, 1 e (ADR 04 Amendments 2026-12-24, "a close asked for counts as closed for the trigger"): Enter, Escape
+  // and a press on the trigger. The press read the popup as open while the Escape's close was on its way, and closed it once more.
+  it.each([
+    ['pressed on the open popup', true],
+    ['pressed while its open was on its way', false],
+  ])('port: a press on the trigger behind an Escape C# has not answered opens the popup again, and the next one closes it: an Escape %s', (_, committed) => {
+    const options = { commit: committed };
+    const popup = harness(options);
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    press(button);
+    options.commit = false;
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    if (!committed) {
+      // C# commits the open, with the close still to run.
+      options.commit = true;
+      popup.setOpen(true, 'trigger-press', button.id, 'click');
+      options.commit = false;
+    }
+    press(button);
+    press(button);
+
+    expect([summary(popup).filter(([method]) => method === 'OnRequest'), presses(popup)]).toEqual([[['OnRequest', false, 'escape-key']], [true, true, false]]);
+  });
+
+  // The second independent review of 2026-12-23: `l`, Escape, a press on a Combobox's Trigger, ArrowDown, Enter. The close's relay
+  // ended the count of the press asked for after it, so the arrow and the Enter met a closed list and the form submitted.
+  it('port: a press whose open C# has still to run stays the opening one when the close asked for before it commits', () => {
+    const options = { commit: true, channelAnswers: true };
+    const popup = harness(options);
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    const session = getSession(popup.token)!;
+    popup.setOpen(true, 'input-change');
+    options.commit = false;
+    press(button);
+    options.commit = true;
+    const whileOpen = openingTriggerOf(session);
+    popup.setOpen(false, 'escape-key');
+    const behindClose = openingTriggerOf(session);
+    popup.setOpen(true, 'trigger-press');
+
+    expect([presses(popup).at(-1), whileOpen, behindClose, openingTriggerOf(session)]).toEqual([true, null, button, null]);
+  });
+
+  // The same with the dismissal's own close (2026-12-24): C# moves its answered counter for that close, which the page took for a
+  // refusal of the press behind it. The arrow and the Enter behind the press then met a closed list, and an Escape closed nothing.
+  it('port: C#\'s answer to an Escape leaves the press made behind it the opening one', async () => {
+    const options = { commit: true, channelAnswers: true, deferred: true };
+    const popup = harness(options);
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    const session = getSession(popup.token)!;
+    popup.setOpen(true, 'trigger-press', button.id);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    options.commit = false;
+    press(button);
+    options.commit = true;
+    popup.runRequests();
+    await Promise.resolve();
+
+    expect([popup.open, presses(popup).at(-1), openingTriggerOf(session)]).toEqual([false, true, button]);
+  });
+
+  // ADR 04 Amendments 2026-12-25, "a Tab in a popup that is about to close": the look for keys behind the press ended the hold in the next
+  // frame, as the popup had not come yet. The Tab then met the guard beside the trigger, which leads into the popup, and the focus came back
+  // to the trigger with the close.
+  it.each([
+    ['Shift+Tab waits', { key: 'Tab', shiftKey: true }, false, true],
+    ['a Tab that would meet the guard beside the trigger waits', { key: 'Tab' }, true, true],
+    ['a Tab that meets no guard goes on at once', { key: 'Tab' }, false, false],
+  ])('port: on Server, behind an Escape that takes the press on the trigger back, %s', async (_, key, guarded, waits) => {
+    const popup = harness({ commit: false, deferred: true });
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    button.setAttribute('data-base-ui-click-trigger', '');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    if (guarded) {
+      element('span').setAttribute('data-base-ui-focus-guard', '');
+    }
+    button.focus();
+    press(button);
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(50);
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...key });
+    button.dispatchEvent(event);
+
+    expect([popup.requests.map(({ method }) => method), event.defaultPrevented]).toEqual([['OnPress', 'OnRequest'], waits]);
+  });
+
+  // ADR 04 Amendments 2026-12-24, "a close asked for counts as closed for the trigger": Enter chooses, Enter opens the list again, Escape,
+  // a press on the trigger, ArrowDown, Enter. The page still gets an update of the choice's close, which says nothing about the Escape's.
+  it.each([
+    ['with its close', false],
+    ['ahead of its close', true],
+  ])('port: an update of the closed popup from before the open leaves the press behind an Escape the opening one, also once C# answers that Escape %s', (_, ahead) => {
+    const options = { commit: false, channelAnswers: true };
+    const popup = harness(options);
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    const session = getSession(popup.token)!;
+    press(button);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    press(button);
+    popup.updateSession({ session: { ran: 1 } });
+    const behindEach = [openingTriggerOf(session)];
+    options.commit = true;
+    if (ahead) {
+      popup.updateSession({ session: { ran: 1, answered: 1 } });
+      behindEach.push(openingTriggerOf(session));
+    }
+    popup.coalesce(() => {
+      popup.setOpen(false, 'escape-key');
+      popup.updateSession({ session: { ran: 1, answered: 1 } });
+    });
+
+    behindEach.push(openingTriggerOf(session));
+
+    expect([presses(popup), behindEach]).toEqual([[true, true], behindEach.map(() => button)]);
+  });
+
+  // Enter, a press on the page, a press on the trigger of a Select, ArrowDown, Enter: the trigger's focus closes an aligned list (SEL-FOC-07) in
+  // C#, ahead of the close the first press asked for.
+  it('port: a close C# makes itself is not the one asked for before a press, whose answer leaves that press the opening one', () => {
+    const options = { commit: true, channelAnswers: true };
+    const popup = harness(options);
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    const session = getSession(popup.token)!;
+    popup.setOpen(true, 'trigger-press', button.id);
+    options.commit = false;
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    press(button);
+    options.commit = true;
+    popup.setOpen(false, 'none');
+    const behindOwn = openingTriggerOf(session);
+    popup.coalesce(() => {
+      popup.setOpen(false, 'escape-key');
+      popup.updateSession({ session: { answered: 1 } });
+    });
+
+    expect([presses(popup).at(-1), behindOwn, openingTriggerOf(session)]).toEqual([true, button, button]);
+  });
+
+  // ADR 04 Amendments 2026-12-29, "the keys behind a second press on the trigger": the first press closes the popup, the second one opens it.
+  function pressedTwice(): { popup: PopupHarness; session: NonNullable<ReturnType<typeof getSession>>; button: HTMLElement; closes: () => void } {
+    const options = { commit: true, channelAnswers: true };
+    const popup = harness(options);
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    popup.setOpen(true, 'trigger-press', button.id);
+    options.commit = false;
+    press(button);
+    press(button);
+    expect(presses(popup)).toEqual([false, true]);
+    options.commit = true;
+    const [first] = popup.requests.filter(({ method }) => method === 'OnPress');
+    const closes = (): void => popup.coalesce(() => {
+      popup.setOpen(false, 'trigger-press');
+      popup.updateSession({ session: { ran: first!.payload.request as number } });
+    });
+    return { popup, session: getSession(popup.token)!, button, closes };
+  }
+
+  it('port: on Server the second of two presses on the trigger is the opening one, before and behind the close of the first', () => {
+    const { session, button, closes } = pressedTwice();
+    const before = openingTriggerOf(session);
+    closes();
+    expect([before, openingTriggerOf(session)]).toEqual([button, button]);
+  });
+
+  it('port: on Server the close of the first of two presses does not answer a close asked for behind the second', () => {
+    const { session, closes } = pressedTwice();
+    expect(claimSessionClose(session)).not.toBeNull();
+    closes();
+    expect(isSessionCloseInFlight(session)).toBe(true);
+  });
+
+  it('port: an Escape behind a press that opens the popup again is sent while the close before that press awaits C#', () => {
+    const popup = harness({ commit: false });
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    const escape = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    press(button);
+    escape();
+    // A second one closes nothing more.
+    escape();
+    press(button);
+    escape();
+    escape();
+
+    expect(popup.requests.map(({ method, payload }) => [method, payload.open])).toEqual([
+      ['OnPress', true],
+      ['OnRequest', false],
+      ['OnPress', true],
+      ['OnRequest', false],
+    ]);
+  });
+
+  // ADR 04 Amendments 2026-12-24, "what comes behind a close of a Combobox": the input holds the press, which then toggles the popup it
+  // finds, and not the one the page showed as it was made.
+  it.each([
+    ['opens the popup that has closed since', true, false, true],
+    ['closes the popup that has opened since', false, true, false],
+  ])('port: a press on the trigger that waited at the input %s', (_, before, after, asks) => {
+    const options = { commit: true };
+    const popup = harness(options);
+    popup.attachSession();
+    const input = element('input');
+    popup.attachTrigger(input);
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    if (before) {
+      popup.setOpen(true, 'trigger-press', button.id);
+    }
+    const waiting: (() => void)[] = [];
+    const stop = setPressGate(input, (press) => waiting.push(press) === 1);
+    press(button);
+    const early = presses(popup);
+    if (after) {
+      popup.setOpen(true, 'trigger-press', button.id, 'click');
+    } else {
+      popup.setOpen(false, 'focus-out');
+    }
+    waiting[0]!();
+    const late = presses(popup);
+    stop();
+    press(button);
+
+    expect([early, late, presses(popup).length]).toEqual([[], [asks], 2]);
+  });
+
+  it('port: a popup is about to close for the focus that left its input, also once it is back, until its focus manager takes the note', () => {
+    const popup = harness();
+    popup.attachSession();
+    const input = element('input');
+    popup.attachTrigger(input);
+    const closes: boolean[] = [awaitsCloseAt(input)];
+    noteReferenceFocusOut(input, new FocusEvent('focusout', { relatedTarget: element('button') }), { awaitsOpen: true, stands: true });
+    closes.push(awaitsCloseAt(input));
+    input.focus();
+    closes.push(awaitsCloseAt(input));
+    const note = takeReferenceFocusOut(input);
+    closes.push(awaitsCloseAt(input));
+
+    expect([closes, note?.returned]).toEqual([[false, true, true, false], true]);
+  });
+
+  // `l` ArrowDown Enter `x` Tab in an Autocomplete, 2026-12-23: the letter that waited for the Enter opens the popup once the focus has
+  // left, and a late word of the close before it dropped the note that closes it, so the list stayed open.
+  it('port: the note of a focus that left an input outlasts an earlier popup, while the open its text asked for is on its way', () => {
+    const popup = harness();
+    popup.attachSession();
+    const input = element('input');
+    popup.attachTrigger(input);
+    // The focus manager of the popup that has just closed.
+    manageReferenceFocusOut(input, 1);
+    const noted = (awaitsOpen: boolean) => {
+      noteReferenceFocusOut(input, new FocusEvent('focusout', { relatedTarget: element('button') }), { awaitsOpen });
+      popup.updateSession({});
+    };
+
+    noted(false);
+    const managed = takeReferenceFocusOut(input);
+    noted(true);
+    const awaited = takeReferenceFocusOut(input);
+    noted(true);
+    dropAwaitedFocusOut(input);
+    const declined = takeReferenceFocusOut(input);
+    manageReferenceFocusOut(input, -1);
+    noted(false);
+
+    expect([managed, awaited?.event.type, declined, takeReferenceFocusOut(input)]).toEqual([undefined, 'focusout', undefined, undefined]);
+  });
+
+  // The release-readiness work of 2026-12-17: a request that was lost with the connection gets no answer. Once C# answers a
+  // question sent after it, the page goes by the committed state again, as after a canceled request. Until then the request may
+  // still arrive: a server seconds behind opens the popup late, and the page must treat it as opening all the while.
+  describe('a request lost with the connection, and one a slow server has not taken yet', () => {
+    const escape = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    const pressed = () => {
+      const popup = harness({ channelAnswers: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const button = element('button');
+      popup.attachTrigger(button, { trigger: { click: {} } });
+      const session = getSession(popup.token)!;
+      const declined = vi.fn();
+      session.events.on(OPEN_DECLINED_EVENT, declined);
+      return { popup, button, session, declined };
+    };
+
+    it('port: a lost press counts as declined once C# answers a later question, so the next press opens the popup', async () => {
+      const { popup, button, session, declined } = pressed();
+      popup.line.set('down');
+      press(button);
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect([declined.mock.calls.length, openingTriggerOf(session)]).toEqual([0, button]);
+
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect([declined.mock.calls.length, openingTriggerOf(session), session.dataRef.current.openEvent]).toEqual([1, null, undefined]);
+
+      press(button);
+      expect([presses(popup), popup.open]).toEqual([[true, true], true]);
+    });
+
+    it('port: two lost presses on the trigger of an open popup leave no close ahead of the next open', async () => {
+      const { popup, button, session } = pressed();
+      popup.setOpen(true, 'trigger-press', button.id);
+      popup.line.set('down');
+      press(button);
+      press(button);
+      await vi.advanceTimersByTimeAsync(14_000);
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      // A Tab out of the popup, whose close another module claims, and a press that opens it again.
+      claimSessionClose(session, 'focus-out');
+      popup.setOpen(false, 'focus-out');
+      press(button);
+
+      expect([popup.open, isSessionCloseInFlight(session)]).toEqual([true, false]);
+    });
+
+    it('port: a press a slow server takes half a minute later is no lost one: an Escape meanwhile closes the popup it opens', async () => {
+      const { popup, button, session, declined } = pressed();
+      popup.line.set('slow');
+      press(button);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect([declined.mock.calls.length, openingTriggerOf(session)]).toEqual([0, button]);
+
+      escape();
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect([popup.changes.map((change) => change.open), popup.open, declined.mock.calls.length]).toEqual([[true, false], false, 0]);
+    });
+
+    it('port: a list\'s open lost with the connection is declined, and one a slow server has not taken yet is not', async () => {
+      for (const state of ['down', 'slow'] as const) {
+        const popup = harness({ commit: false });
+        popup.attachSession();
+        const input = element('input');
+        popup.attachTrigger(input);
+        const session = getSession(popup.token)!;
+        const fake = createFakeTwin();
+        const channel = createTwinChannel(fake.twin);
+        fake.line.set(state);
+
+        requestListOpen(session, input, channel, () => channel.report('OnListOpen', {}));
+        await vi.advanceTimersByTimeAsync(14_000);
+        expect(openingTriggerOf(session)).toBe(input);
+
+        fake.line.set('up');
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect([state, openingTriggerOf(session)]).toEqual([state, state === 'down' ? null : input]);
+        popup.dispose();
+      }
+    });
+
+    // The keys held for a typed text's open go on waiting for it: an arrow's own request before it was lost, the text was not.
+    it('port: a lost open of a list does not decline the open a typed text has asked for since', async () => {
+      const popup = harness({ commit: false });
+      popup.attachSession();
+      const input = element('input');
+      popup.attachTrigger(input);
+      const session = getSession(popup.token)!;
+      const declined = vi.fn();
+      session.events.on(OPEN_DECLINED_EVENT, declined);
+      const fake = createFakeTwin();
+      const channel = createTwinChannel(fake.twin);
+
+      fake.line.set('down');
+      requestListOpen(session, input, channel, () => channel.report('OnListOpen', {}));
+      fake.line.set('up');
+      expectTypedOpen(session, input);
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect([declined.mock.calls.length, openingTriggerOf(session)]).toEqual([0, input]);
+    });
+
+    it('port: a close lost with the connection is asked for again by a later Escape, and a slow one is not asked for twice', async () => {
+      for (const state of ['down', 'slow'] as const) {
+        const popup = harness({ open: true });
+        popup.attachSession({ session: { dismiss: {} } });
+        popup.attachFloating(element('div'));
+        popup.line.set(state);
+        escape();
+        await vi.advanceTimersByTimeAsync(14_000);
+        escape();
+        expect(popup.requests).toHaveLength(1);
+
+        popup.line.set('up');
+        await vi.advanceTimersByTimeAsync(1_000);
+        escape();
+        expect([state, popup.requests.length, popup.changes.length, popup.open]).toEqual([state, state === 'down' ? 2 : 1, 1, false]);
+        popup.dispose();
+      }
+    });
+
+    // The third review, 2026-12-17: the person pressed beside the popup, came back to it and worked on; it closed seconds later.
+    for (const [what, to, reasons] of [
+      ['is sent once the loss is known', null, ['escape-key', 'outside-press']],
+      ['is not sent when the focus is back in the popup', 'popup', ['escape-key']],
+      ['is not sent when the focus is back on a trigger, as on a Combobox\'s input', 'trigger', ['escape-key']],
+      ['is not sent when the focus is in a popup inside it', 'inner', ['escape-key']],
+    ] as const) {
+      it(`port: a press outside dropped behind a close that was lost ${what}`, { tags: to ? ['coverage'] : [] }, async () => {
+        const popup = harness({ open: true });
+        popup.attachSession({ session: { dismiss: { outsidePress: true } } });
+        const trigger = element('input');
+        popup.attachTrigger(trigger);
+        const floating = element('div');
+        const field = document.createElement('input');
+        floating.append(field);
+        popup.attachFloating(floating);
+        const outside = element('button');
+        field.focus();
+        popup.line.set('down');
+        escape();
+        outside.focus();
+        outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, composed: true, pointerType: 'mouse', buttons: 1 }));
+        const inner = harness({ open: true });
+        inner.attachSession({ session: { parentToken: popup.token } });
+        const innerFloating = element('div');
+        const innerField = document.createElement('input');
+        innerFloating.append(innerField);
+        inner.attachFloating(innerFloating);
+        if (to !== null) {
+          ({ popup: field, trigger, inner: innerField })[to].focus();
+        }
+        popup.line.set('up');
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect([popup.requests.map((request) => (request.payload as { reason: string }).reason), popup.open]).toEqual([reasons, to !== null]);
+      });
+    }
+
+    it('port: an Escape dropped behind a close that was lost is sent once the loss is known, with the focus in the popup', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = element('div');
+      const field = document.createElement('input');
+      floating.append(field);
+      popup.attachFloating(floating);
+      field.focus();
+      const session = getSession(popup.token)!;
+      const fake = createFakeTwin();
+      const channel = createTwinChannel(fake.twin);
+      fake.line.set('down');
+      claimSessionClose(session, 'focus-out');
+      awaitSessionAnswer(session, channel, channel.report('OnFocusOutClose', {}));
+      escape();
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect([popup.changes.map((change) => change.details.reason), popup.open]).toEqual([['escape-key'], false]);
+    });
+
+    it('port: a module\'s claim of a close ends once the close is known to be lost and tells the module, and not before', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession();
+      const session = getSession(popup.token)!;
+      const lost = vi.fn();
+      const fake = createFakeTwin();
+      const channel = createTwinChannel(fake.twin);
+      fake.line.set('down');
+
+      expect(claimSessionClose(session, 'focus-out', lost)).not.toBeNull();
+      awaitSessionAnswer(session, channel, channel.report('OnFocusOutClose', {}));
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect([claimSessionClose(session), lost.mock.calls.length]).toEqual([null, 0]);
+
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(claimSessionClose(session)).not.toBeNull();
+    });
+
+    it('port: a request C# answered is not declined later', { tags: ['coverage'] }, async () => {
+      const popup = harness();
+      popup.attachSession();
+      const button = element('button');
+      popup.attachTrigger(button, { trigger: { click: {} } });
+      const session = getSession(popup.token)!;
+      const declined = vi.fn();
+      session.events.on('opendeclined', declined);
+
+      press(button);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(popup.open).toBe(true);
+      expect(session.dataRef.current.openEvent?.type).toBe('click');
+      expect(declined).not.toHaveBeenCalled();
+    });
+
+    it('port: the wait for an answer ends with the answer, with the session, and never starts on WebAssembly', { tags: ['coverage'] }, () => {
+      const answered = harness();
+      answered.attachSession();
+      const button = element('button');
+      answered.attachTrigger(button, { trigger: { click: {} } });
+      press(button);
+      expect([answered.open, vi.getTimerCount()]).toEqual([true, 0]);
+
+      const left = harness({ commit: false });
+      const session = left.attachSession();
+      const other = element('button');
+      const trigger = left.attachTrigger(other, { trigger: { click: {} } });
+      press(other);
+      trigger.dispose();
+      session.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+
+      const synchronous = harness({ synchronous: true, commit: false });
+      synchronous.attachSession();
+      const wasm = element('button');
+      synchronous.attachTrigger(wasm, { trigger: { click: {} } });
+      press(wasm);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('port: the wait for a close ends when C# answers it', { tags: ['coverage'] }, () => {
+      const popup = harness({ open: true });
+      popup.attachSession();
+      const settle = claimSessionClose(getSession(popup.token)!)!;
+
+      settle(false);
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('port: an update that answers nothing does not put off the end of a lost press', async () => {
+      const { popup, button, declined } = pressed();
+      popup.line.set('down');
+      press(button);
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(3_000);
+      popup.updateSession({});
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(declined).toHaveBeenCalledTimes(1);
+    });
+
+    it('port: a popup whose move to another trigger was lost goes back to the trigger it is open for', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession();
+      const [first, second] = [element('button'), element('button')];
+      const hover = { trigger: { hover: { mouseOnly: false, move: false, delay: 0 } } };
+      popup.attachTrigger(first, hover);
+      popup.attachTrigger(second, hover);
+      popup.setReference(first);
+      const session = getSession(popup.token)!;
+      popup.line.set('down');
+
+      second.dispatchEvent(new MouseEvent('mouseenter', { relatedTarget: first }));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(session.domReferenceElement).toBe(second);
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(session.domReferenceElement).toBe(first);
+    });
+
+    it('port: a close C# took whose answer was lost ends after further questions', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      popup.attachFloating(element('div'));
+      const session = getSession(popup.token)!;
+      popup.line.set('down');
+      escape();
+      popup.line.set('up');
+      // The answered counter moves before the store runs; the answer itself is lost.
+      popup.updateSession({ session: { dismiss: {}, answered: 1 } });
+      expect(isSessionCloseInFlight(session)).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(15_000);
+
+      expect(isSessionCloseInFlight(session)).toBe(false);
+    });
+  });
+
   // NAV-PTR-05, NAV-PTR-07 (ADR 04 Amendments 2026-12-02): NavigationMenu's `toggle: isActiveItem` (`toggleActive`) is read
   // in the browser. Two triggers of one session, as a navigation menu's, with its click role.
   const toggleActiveClick = { toggleActive: true, patientClick: true };
@@ -5216,6 +7218,79 @@ describe('port: a trigger request in flight (Server)', () => {
     expect(popup.open).toBe(false);
   });
 
+  // ComboboxTrigger.tsx:196-199 (CMB-PTR-02): the press makes the trigger the floating root's reference before useClick reads
+  // it, so it closes a popup whose reference is another element (the input), which an ordinary trigger's press keeps open.
+  it('port: with takesReference, a press closes an open popup whose reference is another element', () => {
+    const pressWith = (click: { event: 'mousedown'; takesReference?: boolean }) => {
+      const popup = harness({ open: true });
+      popup.attachSession();
+      const input = element('input');
+      const button = element('button');
+      popup.attachTrigger(input, { trigger: {} });
+      popup.attachTrigger(button, { trigger: { click } });
+      popup.setReference(input);
+      hoverPointer(button, 'pointerdown', 'mouse');
+      hoverMouse(button, 'mousedown');
+      hoverMouse(button, 'click');
+      vi.advanceTimersToNextFrame();
+      return presses(popup);
+    };
+
+    expect(pressWith({ event: 'mousedown' })).toEqual([true]);
+    expect(pressWith({ event: 'mousedown', takesReference: true })).toEqual([false]);
+  });
+
+  // The press takes the reference on its mousedown, so a click without one (a script's `click()`, a key on the trigger) meets
+  // the input as the reference and leaves the popup open, as a click on any inactive trigger does (useClick.ts:100-105).
+  it('port: with takesReference, a click without a mousedown keeps an open popup whose reference is another element', { tags: ['coverage'] }, () => {
+    const popup = harness({ open: true });
+    popup.attachSession();
+    const input = element('input');
+    const button = element('button');
+    popup.attachTrigger(input, { trigger: {} });
+    popup.attachTrigger(button, { trigger: { click: { event: 'mousedown', takesReference: true } } });
+    popup.setReference(input);
+
+    button.click();
+
+    expect(presses(popup)).toEqual([true]);
+    expect(popup.open).toBe(true);
+  });
+
+  // Base UI's open has rendered by the second press, and the reference is the input again (useFloatingRootContext.ts). On Server the open was on its
+  // way still, named the trigger, and a second Enter, which clicks, closed the list. A mousedown takes the reference, and closes it.
+  const pressTwiceOnTheWay = (again: (button: HTMLElement) => void): unknown[] => {
+    const popup = harness();
+    popup.attachSession();
+    const input = element('input');
+    const button = element('button');
+    popup.attachTrigger(input, { trigger: {} });
+    popup.attachTrigger(button, { trigger: { click: { event: 'mousedown', takesReference: true } } });
+    popup.setReference(input);
+    popup.line.set('slow');
+    button.click();
+    again(button);
+    const asked = presses(popup);
+    popup.line.set('up');
+    expect(popup.open).toBe(asked.at(-1));
+    return asked;
+  };
+
+  it('port: on Server a second click of a key on a trigger with takesReference leaves the popup open while its open is on the way', () => {
+    expect(pressTwiceOnTheWay((button) => button.click())).toEqual([true, true]);
+  });
+
+  it('port: on Server a press of the mouse on a trigger with takesReference closes the popup whose open is on the way', { tags: ['coverage'] }, () => {
+    const press = (button: HTMLElement): void => {
+      hoverPointer(button, 'pointerdown', 'mouse');
+      hoverMouse(button, 'mousedown');
+      hoverMouse(button, 'click');
+      vi.advanceTimersToNextFrame();
+    };
+
+    expect(pressTwiceOnTheWay(press)).toEqual([true, false]);
+  });
+
   // Two answers that reach the session in one update: the earlier one, a canceled reopen's, must still remove its mark.
   it('port: answers that reach the session in one update end every request they answer, the collapsed reopen an earlier one marked included', () => {
     const popup = harness({ onOpenChange: (open, details) => (open ? details.cancel() : undefined) });
@@ -5264,6 +7339,29 @@ describe('port: a trigger request in flight (Server)', () => {
     press(button);
 
     expect(presses(popup)).toEqual([true, true]);
+  });
+
+  it('port: a press whose invocation fails opens nothing: the next Escape is the outer popup\'s, and a Tab goes on at once', async () => {
+    const outer = harness({ open: true });
+    outer.attachSession({ session: { dismiss: {} } });
+    const outerPopup = element('div');
+    outerPopup.setAttribute('data-open', '');
+    outer.attachFloating(outerPopup);
+    const popup = harness({ reject: true });
+    popup.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
+    const button = document.createElement('button');
+    button.setAttribute('data-base-ui-click-trigger', '');
+    outerPopup.append(button);
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    button.focus();
+
+    press(button);
+    await vi.advanceTimersByTimeAsync(20);
+    const keys = ['Tab', 'Escape'].map((key) => new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    keys.forEach((event) => button.dispatchEvent(event));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect([keys[0]!.defaultPrevented, popup.open, outer.open]).toEqual([false, false, false]);
   });
 });
 
@@ -6749,6 +8847,508 @@ describe('setSessionPositionReference', () => {
 
 // The platform flags (ADR 04 Amendments 2026-11-04, design point 4, settled by the orchestrator 2026-11-04; MNU-A11Y-01):
 // C# reads the VoiceOver hint and macOS once per circuit or runtime, for the attributes it renders that depend on them.
+// ADR 04 Amendments 2026-12-24, "the keys behind a popup's Close": in Base UI the popup is closed by the next key, which meets what the focus went back
+// to. On Server it met the Close of the popup that was about to go.
+describe("the keys behind a click in a popup, on Server", () => {
+  const clicked = async (label: string) => {
+    const popup = harness({ channelAnswers: true });
+    popup.attachSession();
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    popup.setOpen(true, 'trigger-press', button.id);
+    const floating = element('div');
+    floating.setAttribute('data-open', '');
+    floating.innerHTML = '<button _bl_7="">Close</button><button>Other</button><button id="own">Own</button>';
+    popup.attachFloating(floating, { closeParts: '7 #own' });
+    const pressed = Array.from(floating.children).find((child) => child.textContent === label) as HTMLElement;
+    pressed.focus();
+    popup.line.set('slow');
+    pressed.click();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const heard: string[] = [];
+    document.body.addEventListener('keydown', ({ key, target }) => heard.push(`${key} on ${(target as Element).textContent || 'the trigger'}`), { once: true });
+    const key = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    pressed.dispatchEvent(key);
+    return { popup, button, floating, heard, held: key.defaultPrevented };
+  };
+
+  it.each(['Close', 'Own'])('port: wait for the close behind a click on %s, and act where the focus has gone', async (label) => {
+    const { popup, button, floating, heard, held } = await clicked(label);
+    expect([held, heard]).toEqual([true, []]);
+
+    popup.setOpen(false, 'close-press');
+    popup.line.set('up');
+    floating.remove();
+    button.focus();
+    await vi.waitFor(() => expect(heard).toEqual(['Enter on the trigger']));
+  });
+
+  it('port: go on in the popup behind a click on Close the application refuses', async () => {
+    const { popup, heard } = await clicked('Close');
+    popup.line.set('up');
+    await vi.waitFor(() => expect(heard).toEqual(['Enter on Close']));
+  });
+
+  it('port: act at once behind a click on another button', async () => {
+    const { heard, held } = await clicked('Other');
+    expect([held, heard]).toEqual([false, ['Enter on Other']]);
+  });
+
+  // The application's answer to the click took the popup away, and the answer to the question behind it never comes.
+  it.each([null, 'Enter'])('port: end once the popup a click on Close took away has let go of its handles, with %s pressed meanwhile', async (behind) => {
+    vi.useFakeTimers();
+    const popup = harness({ channelAnswers: true });
+    popup.attachSession();
+    popup.setOpen(true, 'none');
+    const floating = element('div');
+    floating.setAttribute('data-open', '');
+    floating.innerHTML = '<button _bl_7="">Close</button>';
+    popup.attachFloating(floating, { closeParts: '7' });
+    const close = floating.firstElementChild as HTMLElement;
+    const heard: string[] = [];
+    document.body.addEventListener('keydown', ({ key, target }) => heard.push(`${key} on ${(target as Element).localName}`));
+    const keyOn = (target: Element, key: string): boolean => !target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    close.focus();
+    popup.line.set('down');
+    close.click();
+    await vi.advanceTimersByTimeAsync(30);
+    popup.line.set('up');
+    if (behind !== null) {
+      expect(keyOn(close, behind)).toBe(true);
+    }
+    await vi.advanceTimersByTimeAsync(70);
+    floating.remove();
+    popup.dispose();
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(heard).toEqual(behind === null ? [] : ['Enter on body']);
+    expect(keyOn(document.body, 'End')).toBe(false);
+  });
+
+  // The popup does not know what the application opened it with, a button of its own. The focus is back there a frame or two before the keys run.
+  it.each(['taken away', 'closed'])('port: run before the next key on the button the application opened the popup with, which has the focus back once the popup is %s', async (how) => {
+    vi.useFakeTimers();
+    const opener = element('button');
+    const popup = harness({ channelAnswers: true });
+    popup.attachSession();
+    popup.setOpen(true, 'none');
+    const floating = element('div');
+    floating.setAttribute('data-open', '');
+    floating.innerHTML = '<button _bl_7="">Close</button>';
+    popup.attachFloating(floating, { closeParts: '7' });
+    const close = floating.firstElementChild as HTMLElement;
+    const heard: string[] = [];
+    opener.addEventListener('keydown', ({ key }) => heard.push(key));
+    const keyOn = (target: Element, key: string): boolean => !target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    close.focus();
+    popup.line.set('down');
+    close.click();
+    expect(keyOn(close, 'End')).toBe(true);
+    popup.line.set('up');
+    if (how === 'closed') {
+      popup.setOpen(false, 'close-press');
+      floating.removeAttribute('data-open');
+      floating.setAttribute('data-ending-style', '');
+      await vi.advanceTimersByTimeAsync(100);
+      floating.hidden = true;
+    } else {
+      floating.remove();
+      popup.dispose();
+    }
+    opener.focus();
+    keyOn(opener, 'Home');
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(heard).toEqual(['End', 'Home']);
+    expect(keyOn(opener, 'End')).toBe(false);
+  });
+});
+
+// ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": on a Mac, Option+Tab moves the focus too, except in Firefox, and in Safari it is
+// the key that reaches a button. It dropped the choice that waited before it.
+// ADR 04 Amendments 2026-12-24, "a key that is run again on a checkbox is the checkbox's".
+describe('a key that waited, run on a control that takes no text', () => {
+  const inputOf = (type: string) => Object.assign(document.createElement('input'), { type });
+  const keys = (...names: string[]) => names.map((name) => new KeyboardEvent('keydown', { key: name, code: name === ' ' ? 'Space' : name }));
+  let edits: string[] = [];
+
+  // Chromium's edit command writes into the field that had the caret last, which jsdom has no command for.
+  beforeEach(() => {
+    edits = [];
+    Object.assign(document, {
+      queryCommandSupported: () => true,
+      execCommand: (command: string) => {
+        edits.push(command);
+        return true;
+      },
+    });
+  });
+  afterEach(() => {
+    delete (document as Partial<Document>).execCommand;
+    delete (document as Partial<Document>).queryCommandSupported;
+    document.body.replaceChildren();
+  });
+
+  it.each(['checkbox', 'radio', 'range', 'color', 'file', 'button', 'submit', 'reset', 'image'])('port: on a %s a letter, Backspace, Delete and Home edit no field', async (type) => {
+    const control = inputOf(type);
+    document.body.append(control);
+    control.focus();
+
+    runKeysAtFocus(document, keys('a', 'Backspace', 'Delete', 'Home'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(edits).toEqual([]);
+  });
+
+  it.each([
+    ['checkbox', ' ', 1],
+    ['radio', ' ', 1],
+    ['checkbox', 'Enter', 0],
+    ['submit', ' ', 1],
+    ['submit', 'Enter', 1],
+  ])('port: a %s hears %o as from the keyboard: %i click', async (type, name, clicks) => {
+    const control = inputOf(type);
+    const heard = vi.fn((event: Event) => event.preventDefault());
+    control.addEventListener('click', heard);
+    document.body.append(control);
+    control.focus();
+
+    runKeysAtFocus(document, keys(name));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect([heard.mock.calls.length, edits]).toEqual([clicks, []]);
+  });
+
+  const run = async (from: string, ...names: string[]): Promise<void> => {
+    document.getElementById(from)!.focus();
+    runKeysAtFocus(document, keys(...names));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  it.each(['Enter', ' '])('port: %o opens a summary\'s details, once', async (name) => {
+    document.body.innerHTML = '<details><summary id="more" tabindex="0">More</summary>x</details>';
+    const clicked = vi.fn();
+    document.getElementById('more')!.addEventListener('click', clicked);
+
+    await run('more', name);
+
+    expect([clicked.mock.calls.length, document.querySelector('details')!.open]).toEqual([1, true]);
+  });
+
+  it('port: Enter and Space do nothing on a summary that opens no details', { tags: ['coverage'] }, async () => {
+    document.body.innerHTML = '<details><summary>More</summary><summary id="second" tabindex="0">x</summary></details>';
+    const clicked = vi.fn();
+    document.getElementById('second')!.addEventListener('click', clicked);
+
+    await run('second', 'Enter', ' ');
+
+    expect(clicked).not.toHaveBeenCalled();
+  });
+
+  // `setSelectionRange` throws in an input without a selection, and `setRangeText` too, where the browser has no edit command.
+  it.each(['email', 'number', 'date'])('port: Home, End and an edit in a field of type %s keep the keys behind them', async (type) => {
+    delete (document as Partial<Document>).execCommand;
+    const field = inputOf(type);
+    const heard: string[] = [];
+    field.addEventListener('keydown', ({ key }) => heard.push(key));
+    document.body.append(field);
+    field.id = 'field';
+
+    await run('field', 'Home', 'End', 'x', 'Backspace', 'ArrowLeft', 'Escape');
+
+    expect(heard).toEqual(['Home', 'End', 'x', 'Backspace', 'ArrowLeft', 'Escape']);
+  });
+
+  it.each(['email', 'number'])('port: Home, End and the arrows move the caret of a field of type %s through the browser\'s selection', async (type) => {
+    const modify = vi.fn();
+    const spy = vi.spyOn(document, 'getSelection').mockReturnValue({ modify } as unknown as Selection);
+    const field = inputOf(type);
+    document.body.append(field);
+    field.id = 'field';
+
+    await run('field', 'Home', 'End', 'ArrowLeft', 'ArrowRight');
+    spy.mockRestore();
+
+    expect(modify.mock.calls).toEqual([
+      ['move', 'backward', 'lineboundary'],
+      ['move', 'forward', 'lineboundary'],
+      ['move', 'left', 'character'],
+      ['move', 'right', 'character'],
+    ]);
+  });
+
+  // What Chromium does with these keys, measured on 2026-12-29: the focus, a click, then `input` and `change`.
+  it.each([
+    ['one', 'ArrowDown', 'three'],
+    ['one', 'ArrowRight', 'three'],
+    ['three', 'ArrowDown', 'one'],
+    ['one', 'ArrowUp', 'three'],
+    ['three', 'ArrowLeft', 'one'],
+  ])('port: from the radio %s of a group %s chooses %s, past a disabled one, another group and another form', async (from, name, to) => {
+    document.body.innerHTML = `<input type="radio" name="a" id="one"><input type="radio" name="a" id="two" disabled><input type="radio" name="b" id="other">
+      <form><input type="radio" name="a" id="inForm"></form><input type="radio" name="a" id="three">`;
+    const heard: string[] = [];
+    for (const type of ['focus', 'click', 'input', 'change']) {
+      document.getElementById(to)!.addEventListener(type, () => heard.push(type));
+    }
+
+    await run(from, name);
+
+    expect([document.activeElement!.id, [...document.querySelectorAll('input:checked')].map(({ id }) => id), heard]).toEqual([to, [to], ['focus', 'click', 'input', 'change']]);
+  });
+
+  /** Runs a key in another engine's page: the platform is read as the module loads. */
+  const runIn = async (flags: Partial<Record<'webkit' | 'gecko' | 'blink', boolean>>, id: string, name: string): Promise<void> => {
+    vi.resetModules();
+    vi.doMock('./platform', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./platform')>();
+      return { ...actual, platform: { ...actual.platform, engine: { webkit: false, gecko: false, blink: false, ...flags } } };
+    });
+    const { runKeysAtFocus: runThere } = await import('./interactions');
+    vi.doUnmock('./platform');
+    document.getElementById(id)!.focus();
+    runThere(document, [new KeyboardEvent('keydown', { key: name })]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  // Measured with real keys on 2026-12-30.
+  it.each([
+    ['Chromium', { blink: true }, 'ArrowLeft', 'three'],
+    ['Chromium', { blink: true }, 'ArrowRight', 'one'],
+    ['Chromium', { blink: true }, 'ArrowDown', 'three'],
+    ['Firefox', { gecko: true }, 'ArrowLeft', 'three'],
+    ['Firefox', { gecko: true }, 'ArrowRight', 'one'],
+    ['Safari', { webkit: true }, 'ArrowLeft', 'one'],
+    ['Safari', { webkit: true }, 'ArrowRight', 'three'],
+  ])('port: right to left in %s (%o), %s chooses the radio %s, from the second one of three', async (_, flags, name, to) => {
+    document.body.innerHTML = '<div style="direction: rtl"><input type="radio" name="a" id="one"><input type="radio" name="a" id="two" checked><input type="radio" name="a" id="three"></div>';
+
+    await runIn(flags, 'two', name);
+
+    expect([document.activeElement!.id, document.querySelector('input:checked')!.id]).toEqual([to, to]);
+  });
+
+  // A slider with `step="any"` has no step of its own, except in Firefox, where it is 1. Measured with real keys on 2026-12-30.
+  it.each([
+    ['Chromium', { blink: true }, 'PageUp', 'ltr', '0.3'],
+    ['Chromium', { blink: true }, 'PageDown', 'ltr', '0.1'],
+    ['Chromium', { blink: true }, 'ArrowUp', 'ltr', '0.21'],
+    ['Chromium', { blink: true }, 'ArrowLeft', 'ltr', '0.19'],
+    ['Chromium', { blink: true }, 'ArrowRight', 'rtl', '0.19'],
+    ['Firefox', { gecko: true }, 'PageUp', 'ltr', '1'],
+    ['Firefox', { gecko: true }, 'PageDown', 'ltr', '0'],
+    ['Firefox', { gecko: true }, 'ArrowUp', 'ltr', '1'],
+    ['Firefox', { gecko: true }, 'ArrowRight', 'rtl', '0'],
+    ['Safari', { webkit: true }, 'PageUp', 'ltr', '0.3'],
+    ['Safari', { webkit: true }, 'ArrowDown', 'ltr', '0.19'],
+    ['Safari', { webkit: true }, 'ArrowRight', 'rtl', '0.21'],
+  ])('port: on a slider without a step in %s (%o), %s in a page %s takes 0.2 of 0 to 1 to %s', async (_, flags, name, direction, expected) => {
+    document.body.innerHTML = `<input id="field" type="range" min="0" max="1" step="any" value="0.2" style="direction: ${direction}">`;
+
+    await runIn(flags, 'field', name);
+
+    expect((document.getElementById('field') as HTMLInputElement).value).toBe(expected);
+  });
+
+  // A fraction: Firefox goes to the next number it counts from `min`, or from the value in the markup. Measured with real keys on 2026-12-30.
+  it.each([
+    ['Chromium', { blink: true }, 'min="1"', '1.5', 'ArrowUp', '2.5'],
+    ['Safari', { webkit: true }, 'min="1"', '1.5', 'ArrowUp', '2.5'],
+    ['Firefox', { gecko: true }, 'min="1"', '1.5', 'ArrowUp', '2'],
+    ['Chromium', { blink: true }, 'min="1"', '1.5', 'ArrowDown', '1'],
+    ['Firefox', { gecko: true }, 'min="1"', '1.5', 'ArrowDown', '1'],
+    ['Chromium', { blink: true }, '', '1.5', 'ArrowUp', '2.5'],
+    ['Firefox', { gecko: true }, '', '1.5', 'ArrowUp', '2.5'],
+    ['Firefox', { gecko: true }, 'min="0" max="1"', '0.2', 'ArrowUp', '1'],
+    ['Chromium', { blink: true }, '', '1.1', 'ArrowDown', '0.1'],
+    ['Firefox', { gecko: true }, '', '0.1', 'ArrowUp', '1.1'],
+    ['Firefox', { gecko: true }, 'min="0"', '0.1', 'ArrowDown', '0'],
+    ['Chromium', { blink: true }, 'max="5.5"', '8', 'ArrowDown', '5.5'],
+    ['Firefox', { gecko: true }, 'max="5.5"', '8', 'ArrowDown', '5'],
+    ['Safari', { webkit: true }, 'min="1"', '0.1', 'ArrowUp', '1'],
+    // 2.01 - 0.01 and 4.1 - 0.1 are a little less than 2 and 4 in binary fractions.
+    ['Chromium', { blink: true }, 'min="0.01" max="2.01"', '1.01', 'ArrowUp', '2.01'],
+    ['Firefox', { gecko: true }, 'min="0.01" max="2.01"', '1.01', 'ArrowUp', '2.01'],
+    ['Safari', { webkit: true }, 'min="0.1" max="4.1"', '3.1', 'ArrowUp', '4.1'],
+    ['Firefox', { gecko: true }, 'min="0.01"', '2.01', 'ArrowUp', '3.01'],
+    ['Firefox', { gecko: true }, 'min="0.01"', '2.01', 'ArrowDown', '1.01'],
+  ])('port: a number without a step in %s (%o, %s) goes from %s, with %s, to %s', async (_, flags, attributes, value, name, expected) => {
+    document.body.innerHTML = `<input id="field" type="number" step="any" ${attributes} value="${value}">`;
+
+    await runIn(flags, 'field', name);
+
+    expect((document.getElementById('field') as HTMLInputElement).value).toBe(expected);
+  });
+
+  it('port: an arrow leaves the only radio of a group as it is', { tags: ['coverage'] }, async () => {
+    document.body.innerHTML = '<input type="radio" name="a" id="one"><input type="radio" name="b" id="two">';
+
+    await run('one', 'ArrowDown', 'ArrowUp');
+
+    expect([document.activeElement!.id, document.querySelector('input:checked')]).toEqual(['one', null]);
+  });
+
+  it.each([
+    ['number', '', '1', 'ArrowUp', '2'],
+    ['number', '', '1', 'ArrowDown', '0'],
+    ['number', 'max="1"', '1', 'ArrowUp', null],
+    ['number', 'readonly', '1', 'ArrowUp', null],
+    // Every Blazor InputNumber has no step of its own. The three browsers agree on a whole number, and on an empty field.
+    ['number', 'step="any"', '5', 'ArrowUp', '6'],
+    ['number', 'step="any"', '5', 'ArrowDown', '4'],
+    ['number', 'step="any"', '0', 'ArrowDown', '-1'],
+    ['number', 'step="any"', '', 'ArrowUp', '1'],
+    ['number', 'step="any"', '', 'ArrowDown', '-1'],
+    ['number', 'step="any" max="5"', '5', 'ArrowUp', null],
+    ['number', 'step="any" min="0"', '0', 'ArrowDown', null],
+    ['number', 'step="any" min="3"', '', 'ArrowUp', '3'],
+    ['number', 'step="any" max="2"', '5', 'ArrowDown', '2'],
+    ['number', 'step="any" max="2"', '5', 'ArrowUp', null],
+    ['number', 'step="any" readonly', '5', 'ArrowUp', null],
+    ['range', '', '50', 'ArrowUp', '51'],
+    ['range', '', '50', 'ArrowRight', '51'],
+    ['range', 'step="7"', '49', 'ArrowLeft', '42'],
+    ['range', '', '50', 'Home', '0'],
+    ['range', '', '50', 'End', '100'],
+    ['range', '', '100', 'End', null],
+    ['range', '', '50', 'PageUp', '60'],
+    ['range', 'max="5"', '2', 'PageDown', '1'],
+    // The arrow is the month's there, which no script can tell the field.
+    ['date', '', '2026-05-10', 'ArrowUp', null],
+  ])('port: in a %s input (%s) at %s, %s gives %s', async (type, attributes, value, name, expected) => {
+    document.body.innerHTML = `<input id="field" type="${type}" ${attributes} value="${value}">`;
+    const field = document.getElementById('field') as HTMLInputElement;
+    const heard: string[] = [];
+    for (const event of ['input', 'change']) {
+      field.addEventListener(event, () => heard.push(`${event} ${field.value}`));
+    }
+
+    await run('field', name);
+
+    expect([field.value, heard]).toEqual(expected === null ? [value, []] : [expected, [`input ${expected}`, `change ${expected}`]]);
+  });
+});
+
+// Measured on 2026-12-30: `execCommand` fires a `beforeinput` in WebKit 27.2, and none in Chromium 156 and Firefox 157.
+describe('the edit of a key that waited', () => {
+  const EDITS: Readonly<Record<string, string>> = { insertText: 'insertText', delete: 'deleteContentBackward', forwardDelete: 'deleteContentForward' };
+  let ended = new AbortController();
+  beforeEach(() => {
+    ended = new AbortController();
+  });
+  afterEach(() => {
+    ended.abort();
+    delete (document as Partial<Document>).execCommand;
+    delete (document as Partial<Document>).queryCommandSupported;
+    document.body.replaceChildren();
+  });
+
+  async function fieldIn(engine: 'blink' | 'gecko' | 'webkit') {
+    vi.resetModules();
+    vi.doMock('./platform', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./platform')>();
+      return { ...actual, platform: { ...actual.platform, engine: { ...actual.platform.engine, webkit: false, blink: false, gecko: false, [engine]: true } } };
+    });
+    const { keptKeyOf, keptTextOf, runKeyBehindEscape } = await import('./interactions');
+    vi.doUnmock('./platform');
+    Object.assign(document, {
+      queryCommandSupported: () => true,
+      execCommand: (command: string, _: boolean, data: string | null = null) => {
+        const field = document.activeElement as HTMLInputElement;
+        const init = { inputType: EDITS[command]!, data, bubbles: true, cancelable: true };
+        if (field.readOnly || (engine === 'webkit' && !field.dispatchEvent(new InputEvent('beforeinput', init)))) {
+          return false;
+        }
+        const caret = field.selectionStart!;
+        field.setRangeText(data ?? '', command === 'delete' ? caret - 1 : caret, command === 'forwardDelete' ? caret + 1 : caret, 'end');
+        return field.dispatchEvent(new InputEvent('input', { ...init, cancelable: false }));
+      },
+    });
+    const field = document.createElement('input');
+    field.value = 'abc';
+    document.body.append(field);
+    field.focus();
+    field.setSelectionRange(2, 2);
+    const heard: string[] = [];
+    for (const type of ['beforeinput', 'input']) {
+      document.body.addEventListener(type, (event) => heard.push(`${type} ${(event as InputEvent).inputType} ${(event as InputEvent).data} ${field.value}`), { signal: ended.signal });
+    }
+    return {
+      field,
+      heard,
+      run: (...names: string[]) => names.forEach((name) => runKeyBehindEscape(document, keptKeyOf(new KeyboardEvent('keydown', { key: name })))),
+      insert: (text: string) => runKeyBehindEscape(document, keptTextOf(text).key),
+    };
+  }
+
+  it.each(['blink', 'gecko', 'webkit'] as const)('port: a field hears of it as of typing, with one beforeinput ahead of it, in %s', async (engine) => {
+    const { field, heard, run, insert } = await fieldIn(engine);
+
+    run('x', 'Backspace', 'Delete');
+    insert('yz');
+
+    expect([field.value, heard]).toEqual([
+      'abyz',
+      [
+        'beforeinput insertText x abc',
+        'input insertText x abxc',
+        'beforeinput deleteContentBackward null abxc',
+        'input deleteContentBackward null abc',
+        'beforeinput deleteContentForward null abc',
+        'input deleteContentForward null ab',
+        'beforeinput insertText yz ab',
+        'input insertText yz abyz',
+      ],
+    ]);
+  });
+
+  it.each(['blink', 'gecko', 'webkit'] as const)('port: a listener that prevents the beforeinput stops it, in %s', async (engine) => {
+    const { field, run, insert } = await fieldIn(engine);
+    field.addEventListener('beforeinput', (event) => event.preventDefault());
+
+    run('x', 'Backspace', 'Delete');
+    insert('yz');
+
+    expect(field.value).toBe('abc');
+  });
+
+  it('port: a read-only field hears of none', { tags: ['coverage'] }, async () => {
+    const { field, heard, run, insert } = await fieldIn('blink');
+    field.readOnly = true;
+
+    run('x', 'Backspace');
+    insert('yz');
+
+    expect([field.value, heard]).toEqual(['abc', []]);
+  });
+});
+
+describe('behindEscapeKindOf', () => {
+  it.each([
+    ['Safari on a Mac', { mac: true, webkit: true }, 'keep'],
+    ['Chrome on a Mac', { mac: true, blink: true }, 'keep'],
+    ['Firefox on a Mac', { mac: true, gecko: true }, 'leave'],
+    ['Chrome on Windows', { windows: true, blink: true }, 'leave'],
+  ] as const)('port: Option+Tab in %s: %o, %s', async (_, flags, kind) => {
+    vi.resetModules();
+    vi.doMock('./platform', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./platform')>();
+      const { platform } = actual;
+      return { ...actual, platform: { ...platform, engine: { ...platform.engine, webkit: false, blink: false, gecko: false, ...flags }, os: { ...platform.os, mac: false, windows: false, ...flags } } };
+    });
+    const { behindEscapeKindOf } = await import('./interactions');
+    vi.doUnmock('./platform');
+    const kindOf = (init: KeyboardEventInit) => behindEscapeKindOf(new KeyboardEvent('keydown', { key: 'Tab', ...init }));
+    expect([kindOf({ altKey: true }), kindOf({ altKey: true, shiftKey: true }), kindOf({}), kindOf({ altKey: true, ctrlKey: true })]).toEqual([kind, kind, 'keep', 'leave']);
+  });
+
+  it("port: the browser's autofill, whose keydown has no key, passes by the keys that wait", async () => {
+    const { behindEscapeKindOf } = await import('./interactions');
+
+    expect(behindEscapeKindOf(new Event('keydown') as KeyboardEvent)).toBe('pass');
+  });
+});
+
 describe('readPlatformFlags', () => {
   it('port: the flags are the platform module\'s VoiceOver hint and macOS, as JSON', async () => {
     const { readPlatformFlags } = (await import('./interactions')) as unknown as { readPlatformFlags(): string };
@@ -7234,6 +9834,20 @@ describe('Menu', () => {
       expect(outside.menu.changes.at(-1)?.details.event?.type).toBe('mouseup');
     });
 
+    // 2026-12-24: the release of a press elsewhere took back the open of a list that still held an Enter, and the item with it.
+    it('port: a release that cancels the open waits behind the keys the opening list holds', () => {
+      const tree = releaseTree();
+      const kept: (() => void)[] = [];
+      getSession(tree.menu.token)!.dataRef.current[LIST_KEPT_KEYS_KEY] = (_to: Element | null, close: () => void) => kept.push(close) > 0;
+      mouse(tree.trigger, 'mousedown');
+      tree.menu.setOpen(true, 'trigger-press', tree.trigger.id);
+      const mark = tree.menu.changes.length;
+      mouse(tree.outside, 'mouseup', { clientX: 300, clientY: 300 });
+      expect([changesSince(tree.menu, mark), kept.length]).toEqual([[], 1]);
+      kept[0]!();
+      expect(changesSince(tree.menu, mark)).toEqual([[false, 'cancel-open']]);
+    });
+
     it('port: after the trigger\'s hover open, a release outside the trigger, its bounds and the tree cancels the open', () => {
       const tree = releaseTree();
       tree.menu.setOpen(true, 'trigger-hover', tree.trigger.id, 'mouseenter');
@@ -7363,6 +9977,66 @@ describe('a bar trigger\'s blur before its menu\'s initial focus (issue 367)', (
     expect(closes(file.popup)).toEqual(['trigger-focus']);
   });
 
+  // ADR 04 Amendments 2026-12-26, "the focus of a bar's trigger behind a close": Base UI's bar has no open menu then, and the focus on its
+  // trigger opens none. On Server the menu that closes is open until C# answers.
+  it.each(['file', 'edit'] as const)('port: on Server the focus on the %s trigger of a bar whose open menu is closing opens nothing', async (name) => {
+    const menus = bar();
+    noteInitialFocusArmed(menus.file.session());
+    menus.outside.focus();
+    await vi.advanceTimersByTimeAsync(0);
+    menus.file.popup.setOpen(true, 'trigger-focus', menus.file.button.id, 'focusin');
+    const asked = [menus.file.popup.requests.length, menus.edit.popup.requests.length];
+    expect(claimSessionClose(menus.file.session())).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(20);
+
+    menus[name].button.focus();
+    await vi.advanceTimersByTimeAsync(20);
+    expect([menus.file.popup.requests.length, menus.edit.popup.requests.length]).toEqual(asked);
+  });
+
+  it('port: on Server a Tab made again behind the key that closes a menu of a bar opens none on the next trigger', async () => {
+    const { file, edit } = bar();
+    setNextTabStop(() => edit.button);
+    noteInitialFocusArmed(file.session());
+    noteCloseRequest(file.session());
+    expect(claimSessionClose(file.session())).not.toBeNull();
+    runKeyBehindEscape(document, { key: 'Tab', code: 'Tab', location: 0, repeat: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false });
+    await vi.advanceTimersByTimeAsync(20);
+    setNextTabStop(() => null);
+    expect([document.activeElement?.id, edit.popup.requests.length]).toEqual([edit.button.id, 0]);
+  });
+
+  // ADR 04 Amendments 2026-12-26, "a Tab back into a popup that is about to close".
+  it.each([
+    ['Shift+Tab', 'Tab', true],
+    ['Tab', 'Shift+Tab', false],
+  ])('port: on Server a %s right behind the %s that left a popup goes on once the popup has closed', async (_, __, backwards) => {
+    const { file, edit, outside } = bar();
+    setNextTabStop((from, back) => (from === outside && back === backwards ? file.button : null));
+    outside.focus();
+    expect(claimSessionClose(file.session())).not.toBeNull();
+    holdTabBackBehindLeave(file.session(), outside, backwards);
+    const key = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: backwards, bubbles: true, cancelable: true });
+    outside.dispatchEvent(key);
+    await vi.advanceTimersByTimeAsync(50);
+    expect([key.defaultPrevented, document.activeElement]).toEqual([true, outside]);
+    file.popup.setOpen(false, 'focus-out');
+    file.positioner.remove();
+    await vi.advanceTimersByTimeAsync(50);
+    setNextTabStop(() => null);
+    expect([document.activeElement?.id, edit.popup.requests.length]).toEqual([file.button.id, 0]);
+  });
+
+  it('port: the focus on a bar\'s trigger in the task of its menu\'s close opens the menu again', { tags: ['coverage'] }, async () => {
+    const { file, edit } = bar();
+    noteInitialFocusArmed(file.session());
+    noteCloseRequest(file.session());
+    expect(claimSessionClose(file.session())).not.toBeNull();
+    edit.button.focus();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(edit.popup.changes.map(({ open, details }) => [open, details.reason])).toEqual([[true, 'trigger-focus']]);
+  });
+
   it('port: a held bar trigger blur is dropped at the arm when focus is then on a sibling trigger of the bar or in the popup', async () => {
     const sibling = bar();
     sibling.edit.button.focus();
@@ -7387,6 +10061,22 @@ describe('a bar trigger\'s blur before its menu\'s initial focus (issue 367)', (
     await vi.advanceTimersByTimeAsync(0);
     expect(inside.file.popup.open).toBe(true);
     expect(closes(inside.file.popup)).toEqual([]);
+  });
+
+  // ADR 04 Amendments 2026-12-31, "a press right behind the focus of a bar's menu": the blur is judged a task later, and on a busy page a press comes
+  // before that task.
+  it.each([
+    ['a press takes', () => (document.activeElement as HTMLElement).blur()],
+    ['another control takes', () => element('button', 'elsewhere').focus()],
+  ])('port: a bar trigger\'s blur into its menu closes nothing when %s the focus from the menu in the same moment', async (_, leave) => {
+    const { file } = bar();
+    noteInitialFocusArmed(file.session());
+    file.item.focus();
+    leave();
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(closes(file.popup)).toEqual([]);
+    expect(file.popup.open).toBe(true);
   });
 
   it('port: a held bar trigger blur that a press outside caused is replayed as an outside press once the floating handle attaches', async () => {
@@ -7442,6 +10132,15 @@ describe('a bar trigger\'s blur before its menu\'s initial focus (issue 367)', (
 
     expect(file.popup.open).toBe(true);
     expect(closes(file.popup)).toEqual(['outside-press']);
+  });
+
+  // ADR 04 Amendments 2026-12-24, "the keys behind an arrow along a menu bar": the fix of issue 540 counted that open for an Escape alone, and
+  // an Enter right behind the arrow closed the menu it opened.
+  it('port: on Server the next menu of a bar opens for the keys behind the arrow that gave its trigger the focus', () => {
+    const { edit } = bar();
+    edit.popup.line.set('slow');
+    edit.button.focus();
+    expect([edit.popup.open, openingTriggerOf(edit.session())]).toEqual([false, edit.button]);
   });
 
   // PR 414's verifier: a window whose arm never comes must not outlive its trigger or its session. The session's own
@@ -7603,5 +10302,29 @@ describe('a bar trigger\'s blur before its menu\'s initial focus (issue 367)', (
 
     expect(file.popup.open).toBe(false);
     expect(closes(file.popup)).toEqual(['trigger-focus']);
+  });
+});
+
+// A pasted text is the person's clipboard: no keyboard event carries it.
+describe('a text that waited among kept keys', () => {
+  afterEach(() => document.body.replaceChildren());
+
+  it.each([
+    ['a text field', 'input', 'text', 'secret'],
+    ['a checkbox', 'input', 'checkbox', 'on'],
+    ['a button', 'button', 'button', ''],
+  ])('port: on %s that has the focus it is no key', (_, name, type, value) => {
+    const control = document.createElement(name) as HTMLInputElement;
+    control.type = type;
+    document.body.append(control);
+    control.focus();
+    const heard: string[] = [];
+    for (const event of ['keydown', 'keypress', 'keyup', 'click']) {
+      control.addEventListener(event, () => heard.push(event));
+    }
+
+    runKeyBehindEscape(document, keptTextOf('secret').key);
+
+    expect([control.value, heard]).toEqual([value, []]);
   });
 });

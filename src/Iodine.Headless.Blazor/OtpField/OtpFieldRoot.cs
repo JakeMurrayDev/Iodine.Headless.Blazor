@@ -203,7 +203,8 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     /// The callback, which receives the cleaned next value and the change details, whose reason is
     /// <see cref="EventReason.InputChange"/>, <see cref="EventReason.InputClear"/>, <see cref="EventReason.InputPaste"/> or
     /// <see cref="EventReason.Keyboard"/>. Calling <see cref="ChangeEventDetails.Cancel"/> keeps the current value: the
-    /// slots show it again and focus stays where it was. The next edit runs once this callback, awaited, has finished.
+    /// slots show it again and focus stays where it was. The next edit runs once this callback has returned or reached its
+    /// first <see langword="await"/>.
     /// </value>
     [Parameter]
     public EventCallback<ValueChangeEventArgs<string>> OnValueChange { get; set; }
@@ -885,7 +886,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
         (string digits, bool rejected) = OtpValue.NormalizeWithDetails(edit.Raw, Length, EffectiveValidationType, NormalizeValue);
         if (rejected)
         {
-            await OnValueInvalid.InvokeAsync(new OtpFieldInvalidEventArgs(edit.Raw, new GenericEventDetails(reason, edit.Event))).ConfigureAwait(true);
+            await ConsumerTasks.SynchronousPart(OnValueInvalid.InvokeAsync(new OtpFieldInvalidEventArgs(edit.Raw, new GenericEventDetails(reason, edit.Event))), this).ConfigureAwait(true);
         }
 
         if (digits.Length == 0)
@@ -1052,10 +1053,11 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
         }
     }
 
-    // OTP-EVT-08..15 (OTPFieldRoot.tsx:192-199): the completion, then AutoSubmit's revision (design point 7 (a)).
+    // OTP-EVT-08..15 (OTPFieldRoot.tsx:192-199): the completion, then AutoSubmit's revision (design point 7 (a)). The form goes at
+    // once, as in Base UI, whatever the callback still awaits; an edit behind the completion does not wait for it either.
     private async Task CompleteAsync(string completed, GenericEventDetails details)
     {
-        await OnValueComplete.InvokeAsync(new OtpFieldCompleteEventArgs(completed, details)).ConfigureAwait(true);
+        await ConsumerTasks.SynchronousPart(OnValueComplete.InvokeAsync(new OtpFieldCompleteEventArgs(completed, details)), this).ConfigureAwait(true);
         if (AutoSubmit)
         {
             submitRevision++;
@@ -1080,7 +1082,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
         (string next, bool rejected) = OtpValue.NormalizeWithDetails(report.Text, Length, EffectiveValidationType, NormalizeValue);
         if (rejected)
         {
-            await OnValueInvalid.InvokeAsync(new OtpFieldInvalidEventArgs(report.Text, new GenericEventDetails(EventReason.InputChange, report.Event))).ConfigureAwait(true);
+            await ConsumerTasks.SynchronousPart(OnValueInvalid.InvokeAsync(new OtpFieldInvalidEventArgs(report.Text, new GenericEventDetails(EventReason.InputChange, report.Event))), this).ConfigureAwait(true);
         }
 
         await SetValueAsync(next, EventReason.InputChange, report.Event, next.Length - 1, editRevision).ConfigureAwait(true);
@@ -1094,9 +1096,9 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     }
 
     // Audit F2 (SliderRoot.Enqueue is the precedent): edits and autofills run one at a time, in the order they
-    // were reported, each after the previous one's request and callbacks finished. Base UI's onValueChange is synchronous, so
-    // its next keystroke reads the committed value; here an awaited OnValueChange would otherwise let the next edit read the
-    // value from before the commit. With nothing queued the work starts at once, inside a WebAssembly dispatch too.
+    // were reported, each after the previous one's request and the synchronous part of its callbacks finished (ADR 05 Amendments
+    // 2026-12-01): work a callback awaits would hold the person's next digit. With nothing queued the work starts at once, inside
+    // a WebAssembly dispatch too.
     private Task Enqueue<T>(Func<T, Task> work, T item)
     {
         // Only the next edit awaits this one, which .NET then runs inside this one's end (MakeEditsNow). Of several awaiters it
@@ -1115,7 +1117,14 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
 
     private void OnSlotFocused(OtpFieldFocusReport report) => _ = InvokeAsync(() => HandleSlotFocus(FindSlot(report.Index) ?? (object)this, report.Index));
 
-    private void OnSlotBlurred(OtpFieldBlurReport report) => InvokeObserved(() => HandleLeaveAsync(focusOwner ?? FindSlot(report.Index) ?? (object)this));
+    // The blur validates the code the person left, so the edits that wait for a held back render are made first (MakeEditsNow). The
+    // page tells C# of a Tab or a press outside ahead of the blur; a phone keyboard's "Done" or a script is a blur alone. It does not
+    // go into the edits' line: the next digit would wait for the validator.
+    private void OnSlotBlurred(OtpFieldBlurReport report) => InvokeObserved(() =>
+    {
+        MakeEditsNow();
+        return HandleLeaveAsync(focusOwner ?? FindSlot(report.Index) ?? (object)this);
+    });
 
     // OTP-EDGE-05 (OTPFieldInput.tsx:312-321).
     private void OnPasteUnreadable(OtpFieldPasteUnreadableReport report) =>

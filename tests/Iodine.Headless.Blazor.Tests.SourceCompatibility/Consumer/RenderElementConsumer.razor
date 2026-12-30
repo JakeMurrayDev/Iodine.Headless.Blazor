@@ -1,0 +1,16 @@
+@* A part of the consumer's own: its state record, the generated projection and the mapping. *@
+<RenderElement State="state" DefaultTagName="span" Props="attributes" Enabled="true" StateAttributesMapping="Badge.Mapping" @ref="element">Badge</RenderElement>
+<RenderElement State="state" Render="Render">Link</RenderElement>
+<RenderElement State="state"><RenderFunction Context="props"><em @attributes="props.Attributes">@props.ChildContent</em></RenderFunction><ChildContent>Text</ChildContent></RenderElement>
+
+@code {
+    private readonly Badge state = new(true, 2) { Tone = "warm" };
+    private readonly Dictionary<string, object> attributes = MergeProps.MergeDictionaries(
+        new Dictionary<string, object> { ["class"] = "badge", ["title"] = "Badge" },
+        new Dictionary<string, object> { ["class"] = "mine" });
+    private RenderElement<Badge>? element;
+
+    private ElementReference? Element => element?.Element;
+
+    private RenderFragment Render => @<a href="/badge"></a>;
+}

@@ -114,6 +114,9 @@ public sealed partial class ContextMenuItem : PartBase<ContextMenuItemState>
     /// <inheritdoc />
     protected override bool UsesGeneratedId => true;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
     /// <summary>Gets a task that completes when the item's handles are attached.</summary>
     internal Task TwinsAttached => behavior?.TwinsAttached ?? Task.CompletedTask;
 

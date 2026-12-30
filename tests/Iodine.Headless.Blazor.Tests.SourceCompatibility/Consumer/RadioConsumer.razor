@@ -1,0 +1,27 @@
+<RadioGroup TValue="Plan" @bind-Value="plan" Disabled="false" ReadOnly="false" Required="true" Name="plan" Form="order" OnValueChange="HandleValueChange">
+    @foreach (Plan value in Enum.GetValues<Plan>())
+    {
+        <RadioRoot Value="value" Disabled="false" ReadOnly="false" Required="false" NativeButton="false"><RadioIndicator KeepMounted="true" /></RadioRoot>
+    }
+</RadioGroup>
+<RadioGroup DefaultValue="@("a")"><RadioRoot Value="@("a")" /></RadioGroup>
+<RadioGroup Value="@optional" ValueChanged="@((int? value) => optional = value)" ValueExpression="@(() => optional)"><RadioRoot TValue="int?" Value="1" /></RadioGroup>
+
+@code {
+    private Plan plan;
+    private int? optional;
+
+    private void HandleValueChange(ValueChangeEventArgs<Plan> args)
+    {
+        if (args.Value == Plan.Enterprise)
+        {
+            args.Details.Cancel();
+        }
+    }
+
+    private enum Plan
+    {
+        Free,
+        Enterprise,
+    }
+}

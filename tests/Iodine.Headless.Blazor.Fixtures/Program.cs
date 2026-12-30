@@ -11,7 +11,16 @@ builder.Services.AddFixtureHarness(builder.Logging);
 builder.Services.AddIodineHeadlessBlazor();
 
 builder.Services.AddRazorComponents()
-    .AddInteractiveServerComponents()
+    .AddInteractiveServerComponents(options =>
+    {
+        // Blazor keeps at most 100 disconnected circuits by default and evicts the oldest past that. A long run (the
+        // Firefox suite) leaves more than 100 behind from the tests that drop a connection, so a later test that drops
+        // and reconnects found its circuit evicted and was given a new one, with its popup closed ("filters what is
+        // typed after a reconnect when the connection dropped as a kept-mounted menu opened"; 20 of 300 repeats under
+        // load, each with a new circuit). Raised well past what one run leaves; the published production host runs
+        // this same Program.cs.
+        options.DisconnectedCircuitMaxRetained = 5_000;
+    })
     // Short keep-alive so ADR-06/2 (issue 14) can watch a circuit outlive the SignalR timeout within one test; the
     // host's JS initializer mirrors the two values on the client.
     .AddHubOptions(options =>

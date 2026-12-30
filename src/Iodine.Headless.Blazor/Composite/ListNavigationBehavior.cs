@@ -33,12 +33,15 @@ internal sealed class ListNavigationBehavior : IDisposable
 {
     private const string Vertical = "vertical";
 
-    private readonly Func<OpenChangeRequest, Task> requestOpenChange;
+    private readonly Func<OpenChangeRequest, Task<bool>> requestOpenChange;
     private readonly Func<Exception, Task> dispatchException;
     private readonly List<CompositeRootBehavior> handles = [];
     private CompositeListOptions? options;
     private CompositeHighlightRequest? highlightRequest;
+    private bool requestYields;
     private int seenAct;
+    private int answeredRevision;
+    private int selectedIndexAct;
     private bool enabled = true;
     private bool loopFocus;
     private string? orientation = Vertical;
@@ -81,12 +84,12 @@ internal sealed class ListNavigationBehavior : IDisposable
     /// <summary>Initializes a new instance of the <see cref="ListNavigationBehavior"/> class.</summary>
     /// <param name="sessionToken">The token of the popup's interactions session, which every handle joins.</param>
     /// <param name="sessionReady">A task that completes when the session's handle is attached.</param>
-    /// <param name="requestOpenChange">Runs the family's open-change sequence for a request.</param>
+    /// <param name="requestOpenChange">Runs the family's open-change sequence for a request and returns whether the store applied it.</param>
     /// <param name="dispatchException">Routes an exception of a request that ran in a decision to the part.</param>
     public ListNavigationBehavior(
         string sessionToken,
         Task sessionReady,
-        Func<OpenChangeRequest, Task> requestOpenChange,
+        Func<OpenChangeRequest, Task<bool>> requestOpenChange,
         Func<Exception, Task> dispatchException)
     {
         SessionToken = sessionToken;
@@ -195,7 +198,21 @@ internal sealed class ListNavigationBehavior : IDisposable
 
     /// <summary>Gets or sets the index of the selected item, which the list opens on.</summary>
     /// <value>The index, or <see langword="null"/>, the default, when no item is selected.</value>
-    public int? SelectedIndex { get => selectedIndex; set => Set(ref selectedIndex, value); }
+    public int? SelectedIndex
+    {
+        get => selectedIndex;
+        set
+        {
+            if (selectedIndex != value)
+            {
+                selectedIndex = value;
+
+                // Decision 6's revision rule, as for a highlight request: an index older than the user's last highlight moves nothing.
+                selectedIndexAct = seenAct;
+                options = null;
+            }
+        }
+    }
 
     /// <summary>Gets or sets a value indicating whether the items are a grid.</summary>
     /// <value><see langword="true"/> for a grid; the default is <see langword="false"/>.</value>
@@ -235,6 +252,20 @@ internal sealed class ListNavigationBehavior : IDisposable
     /// <summary>Gets the id of the highlighted item's element the module last reported.</summary>
     /// <value>The id, or <see langword="null"/> while no item is highlighted.</value>
     public string? HighlightedItemId { get; private set; }
+
+    /// <summary>
+    /// Gets the highlighted index the module shows once it has C#'s last request: that request's index while no report has
+    /// answered it and the user has not highlighted since, otherwise <see cref="HighlightedIndex"/>.
+    /// </summary>
+    /// <value>The index, or <see langword="null"/> for no highlighted item.</value>
+    // The fix of the root-a race (2026-12-21): a request equal to the last report is not the module's state while an earlier
+    // request is still on its way, so a store that skips a request equal to the module's highlight compares with this.
+    internal int? ExpectedHighlightedIndex =>
+        highlightRequest is { } request && request.Revision > answeredRevision && request.Act == seenAct ? request.Index : HighlightedIndex;
+
+    /// <summary>Gets the number of the last act of the user on the highlight that a report brought, which tells a newer highlight.</summary>
+    /// <value>The number, which grows with each act.</value>
+    internal int LastAct => seenAct;
 
     /// <summary>Gets the options every handle of the list sends.</summary>
     /// <value>The record, built again only after an option changed.</value>
@@ -288,8 +319,17 @@ internal sealed class ListNavigationBehavior : IDisposable
     /// </summary>
     /// <param name="index">The index to highlight, or <see langword="null"/> to clear the highlight.</param>
     /// <returns>A task that completes when the handles have the request.</returns>
-    public Task RequestHighlightAsync(int? index)
+    public Task RequestHighlightAsync(int? index) => RequestHighlightAsync(index, yields: false);
+
+    /// <summary>Asks the module for a highlight as <see cref="RequestHighlightAsync(int?)"/> does, which can yield to the user's.</summary>
+    /// <param name="index">The index to highlight, or <see langword="null"/> to clear the highlight.</param>
+    /// <param name="yields">
+    /// Whether a report of a later highlight of the user is taken although the module had not received the request, which it then drops.
+    /// </param>
+    /// <returns>A task that completes when the handles have the request.</returns>
+    public Task RequestHighlightAsync(int? index, bool yields)
     {
+        requestYields = yields;
         // Decision 6's revision rule (ADR 04 Amendments 2026-11-18; MNU-STA-19, issue 271): the request carries the last act
         // received, so the module drops it when the user has highlighted since.
         highlightRequest = new CompositeHighlightRequest(index, (highlightRequest?.Revision ?? 0) + 1, seenAct);
@@ -335,7 +375,8 @@ internal sealed class ListNavigationBehavior : IDisposable
     internal void Unregister(CompositeRootBehavior handle) => handles.Remove(handle);
 
     // CMP-STA-31, CMP-EVT-04 as a mirror; CMP-STA-32: a report that answers an older request than the last one sent is
-    // stale, so C#'s own request is not overwritten by a report made before the module had it.
+    // stale, so C#'s own request is not overwritten by a report made before the module had it. ADR 04 Amendments 2026-12-25, "a
+    // highlight newer than the clear of a trigger's blur": unless the request yields to a newer act, as it does in the module.
     /// <summary>Receives a handle's highlight report.</summary>
     /// <param name="report">The report.</param>
     /// <returns><see langword="true"/> when the mirror took the report.</returns>
@@ -349,11 +390,12 @@ internal sealed class ListNavigationBehavior : IDisposable
         // Decision 6: every report's act counts, a stale one's too; the highest wins, so a report lost to a disposed handle
         // is made up by the next.
         seenAct = Math.Max(seenAct, report.Act);
-        if (report.Revision < (highlightRequest?.Revision ?? 0))
+        if (highlightRequest is { } request && report.Revision < request.Revision && (!requestYields || report.Act <= request.Act))
         {
             return false;
         }
 
+        answeredRevision = Math.Max(answeredRevision, report.Revision);
         HighlightedIndex = report.Index;
         HighlightedItemId = report.ItemId;
         HighlightChanged?.Invoke(report);
@@ -363,7 +405,8 @@ internal sealed class ListNavigationBehavior : IDisposable
     // CMP-EVT-06, CMP-EVT-07, CMP-EVT-08 (Server, or a close the module asked for outside `leave`).
     /// <summary>Receives a handle's open or close request.</summary>
     /// <param name="request">The request.</param>
-    internal void OnOpenRequest(CompositeListOpenRequest request)
+    /// <param name="session">The popup's session, which answers a request that opened nothing.</param>
+    internal void OnOpenRequest(CompositeListOpenRequest request, InteractionsSessionBehavior? session)
     {
         if (disposed)
         {
@@ -371,7 +414,7 @@ internal sealed class ListNavigationBehavior : IDisposable
         }
 
         OpenChangeEventDetails details = new(ParseReason(request.Reason), request.Event, Trigger(request.TriggerId));
-        _ = ObserveAsync(requestOpenChange(new OpenChangeRequest(request.Open, details, false, null)));
+        _ = ObserveAsync(RequestAndAnswerAsync(new OpenChangeRequest(request.Open, details, false, null), session));
     }
 
     /// <summary>Receives a handle's typeahead match on the closed list.</summary>
@@ -538,6 +581,7 @@ internal sealed class ListNavigationBehavior : IDisposable
         DisabledIndices = disabledIndices,
         DeriveDisabledIndices = deriveDisabledIndices,
         SelectedIndex = selectedIndex,
+        SelectedIndexAct = selectedIndexAct,
         Grid = grid,
         KeepOpenOnCrossOrientationKey = keepOpenOnCrossOrientationKey,
         NestedReturnFocusElement = nestedReturnFocusElement,
@@ -548,6 +592,25 @@ internal sealed class ListNavigationBehavior : IDisposable
         ItemCount = itemCount,
         MountsWhileClosed = mountsWhileClosed,
     };
+
+    // FLT-KEY-02 (the scenario suite, 2026-12-15): the module counts the popup as open for Escape from an open request on. The
+    // commit's relay answers it; a request the store did not apply commits none and is answered here. The session's own state
+    // does not say which: a popup kept mounted tells it of the open a render later.
+    private async Task RequestAndAnswerAsync(OpenChangeRequest request, InteractionsSessionBehavior? session)
+    {
+        bool applied = false;
+        try
+        {
+            applied = await requestOpenChange(request);
+        }
+        finally
+        {
+            if (request.Open && !applied && session is not null)
+            {
+                await session.AnswerRunAsync(0, moveAnswered: true);
+            }
+        }
+    }
 
     private async Task ObserveAsync(Task task)
     {

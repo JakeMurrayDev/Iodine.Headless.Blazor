@@ -1,0 +1,146 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using System.Globalization
+@using Iodine.Headless.Blazor
+@implements IDisposable
+
+@* Scenario D: an order form with one field of every kind on a page that a timer renders again all the time. Every field's
+   validator writes down the value it was given, and each submission what the validators had seen by then and what it sends. *@
+<h1>Order</h1>
+<p>Updated <output aria-label="Ticks">@ticks</output> times</p>
+
+<Form OnFormSubmit="Submit" aria-label="Order">
+    <FieldRoot Name="note" Validate="@(arguments => Check("note", arguments))" class="sc-field">
+        <FieldLabel>Note</FieldLabel>
+        <Input @bind-Value="note" />
+    </FieldRoot>
+    <FieldRoot Name="gift" Validate="@(arguments => Check("gift", arguments))" class="sc-field">
+        <FieldLabel>
+            <CheckboxRoot @bind-Checked="gift" class="sc-check"><CheckboxIndicator>✓</CheckboxIndicator></CheckboxRoot>
+            Gift
+        </FieldLabel>
+    </FieldRoot>
+    <FieldRoot Name="express" Validate="@(arguments => Check("express", arguments))" class="sc-field">
+        <FieldLabel>
+            <SwitchRoot @bind-Checked="express" class="sc-switch"><SwitchThumb class="sc-thumb" /></SwitchRoot>
+            Express
+        </FieldLabel>
+    </FieldRoot>
+    <FieldRoot Name="size" Validate="@(arguments => Check("size", arguments))" class="sc-field">
+        <RadioGroup @bind-Value="size" aria-label="Size">
+            @foreach (string option in s_sizes)
+            {
+                <FieldItem @key="option">
+                    <FieldLabel><RadioRoot TValue="string" Value="option" class="sc-radio"><RadioIndicator /></RadioRoot> @option</FieldLabel>
+                </FieldItem>
+            }
+        </RadioGroup>
+    </FieldRoot>
+    <FieldRoot Name="wrap" Validate="@(arguments => Check("wrap", arguments))" class="sc-field">
+        <SelectRoot TValue="string" Items="s_wraps" @bind-Value="wrap">
+            <SelectLabel>Wrap</SelectLabel>
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectPortal>
+                <SelectPositioner>
+                    <SelectPopup class="sc sc-popup">
+                        @foreach (LabeledValue<string> option in s_wraps)
+                        {
+                            <SelectItem @key="option.Value" Value="option.Value" class="sc-item"><SelectItemText>@option.Label</SelectItemText></SelectItem>
+                        }
+                    </SelectPopup>
+                </SelectPositioner>
+            </SelectPortal>
+        </SelectRoot>
+    </FieldRoot>
+    <FieldRoot Name="tip" Validate="@(arguments => Check("tip", arguments))" class="sc-field">
+        <SliderRoot @bind-Value="tip">
+            <SliderLabel>Tip</SliderLabel>
+            <SliderControl class="sc-slider">
+                <SliderTrack class="sc-track">
+                    <SliderIndicator class="sc-range" />
+                    <SliderThumb class="sc-handle" />
+                </SliderTrack>
+            </SliderControl>
+        </SliderRoot>
+    </FieldRoot>
+    <FieldRoot Name="amount" Validate="@(arguments => Check("amount", arguments))" class="sc-field">
+        <NumberFieldRoot @bind-Value="amount">
+            <FieldLabel>Amount</FieldLabel>
+            <NumberFieldInput />
+        </NumberFieldRoot>
+    </FieldRoot>
+    <Button type="submit">Send</Button>
+</Form>
+
+<output aria-label="Checked">@string.Join("; ", judged)</output>
+<output aria-label="Sent">@string.Join("; ", sent)</output>
+
+@code {
+    private static readonly string[] s_sizes = ["small", "large"];
+    private static readonly LabeledValue<string>[] s_wraps = [new("none", "None"), new("paper", "Paper"), new("ribbon", "Ribbon")];
+
+    private readonly CancellationTokenSource stopped = new();
+    private readonly SortedDictionary<string, string> validated = new(StringComparer.Ordinal);
+    private readonly List<string> judged = [];
+    private readonly List<string> sent = [];
+    private int ticks;
+    private string? note;
+    private bool gift;
+    private bool express;
+    private string size = "small";
+    private string wrap = "none";
+    private double? tip = 5;
+    private double? amount = 1;
+
+    /// <summary>Gets or sets the time between two renders, in milliseconds.</summary>
+    [Parameter]
+    public int Interval { get; set; }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        stopped.Cancel();
+        stopped.Dispose();
+    }
+
+    /// <inheritdoc />
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _ = TickAsync(stopped.Token);
+        }
+    }
+
+    private static string Describe(IEnumerable<KeyValuePair<string, string>> values) =>
+        string.Join(" ", values.Select(static pair => $"{pair.Key}={pair.Value}"));
+
+    private static string Text(object? value) => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private async Task TickAsync(CancellationToken cancellationToken)
+    {
+        using PeriodicTimer timer = new(TimeSpan.FromMilliseconds(Interval));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                ticks++;
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private ValueTask<FieldValidationResult?> Check(string name, FieldValidationArguments arguments)
+    {
+        validated[name] = Text(arguments.Value);
+        return default;
+    }
+
+    private void Submit(FormSubmitEventArgs args)
+    {
+        judged.Add(Describe(validated));
+        sent.Add(Describe(args.Values.Select(static pair => KeyValuePair.Create(pair.Key, Text(pair.Value))).OrderBy(static pair => pair.Key, StringComparer.Ordinal)));
+    }
+}

@@ -86,6 +86,11 @@ public sealed partial class MenuEmpty : PartBase<EmptyState>
         if (elementId is not null && Element is { } element)
         {
             await PopupPortalContext.WhenMoved(Portal);
+            if (IsDisposed)
+            {
+                return;
+            }
+
             domTwin ??= new DomTwin(JSRuntime);
             liveRegion = await domTwin.AttachAsync(element, new DomOptions { LiveRegion = true });
         }

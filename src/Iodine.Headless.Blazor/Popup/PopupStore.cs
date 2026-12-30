@@ -146,7 +146,8 @@ internal class PopupStore<TState, TPayload> : PopupLifecycleStore<TState>, IPopu
             return;
         }
 
-        WritePopup(current with { OpenProp = openProp, TriggerIdControlled = triggerIdControlled, TriggerIdProp = triggerIdProp });
+        PopupStoreState<TPayload> next = current with { OpenProp = openProp, TriggerIdControlled = triggerIdControlled, TriggerIdProp = triggerIdProp };
+        Write(TState.WithPopup(ApplyBoundChange(State, next.Lifecycle), next));
     }
 
     // PSH-ALG-04 (popupStoreUtils.ts:117-178): register(element) with a non-null element.
@@ -169,6 +170,14 @@ internal class PopupStore<TState, TPayload> : PopupLifecycleStore<TState>, IPopu
         ArgumentNullException.ThrowIfNull(id);
         if (triggers.TryGetById(id, out PopupTriggerElement registered) && registered == element)
         {
+            // PSH-STA-23: Base UI reconciles in the commit of the open, so the active trigger was seen registered before it can
+            // leave. On Server the open's boundary waits for the browser, and the trigger can leave before it.
+            PopupStoreState<TPayload> state = State.Popup;
+            if (state.EffectiveOpen && string.Equals(state.EffectiveActiveTriggerId, id, StringComparison.Ordinal))
+            {
+                resolvedActiveTriggerId = id;
+            }
+
             triggers.Delete(id);
             SyncTriggerCount();
             if (disposing && reconciliationPending)
@@ -431,6 +440,25 @@ internal class PopupStore<TState, TPayload> : PopupLifecycleStore<TState>, IPopu
         }
 
         return lostId is not null && CloseOnActiveTriggerUnmount ? CloseForLostTriggerAsync(lostId) : Task.CompletedTask;
+    }
+
+    // PSH-STA-23, MNU-DIS-13; ADR 04 Amendments 2026-12-29, "an open for a trigger that has gone": on Server the page shows a removed trigger
+    // until the render reaches it, and what the person does with it there comes here. The popup would have no anchor and nothing that closes it.
+    /// <summary>Declines an open the page asks for on a trigger that has unregistered, where the popup closes with its trigger.</summary>
+    /// <param name="request">The request of the trigger.</param>
+    /// <returns>
+    /// The task of the declined request, which closes a popup another trigger opened, as the trigger's leaving after the open does; or
+    /// <see langword="null"/> for a request to run.
+    /// </returns>
+    public Task<bool>? DeclineForRemovedTrigger(OpenChangeRequest request)
+    {
+        if (!request.Open || !CloseOnActiveTriggerUnmount || request.Details.Trigger?.Id is not { } id || triggers.TryGetById(id, out _))
+        {
+            return null;
+        }
+
+        request.Details.Cancel();
+        return Popup.EffectiveOpen ? RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.None)) : Task.FromResult(false);
     }
 
     /// <summary>Writes a new shared state, unless it equals the current one member by member.</summary>

@@ -1,0 +1,12 @@
+TooltipTrigger: <button data-base-ui-tooltip-trigger data-popup-open id="id1" type="button">
+  "Open"
+<div style="display: contents">
+  TooltipPortal: <div data-base-ui-portal id="id2" style="display: none">
+    TooltipPositioner: <div data-align="center" data-open data-side="top" role="presentation" style="position: fixed; top: 0px; left: 0px; --available-width: 100vw; --available-height: 100vh; opacity: 0; pointer-events: none;">
+      TooltipPopup: <div data-align="center" data-base-ui-focusable data-open data-side="top" tabindex="-1">
+        TooltipArrow: <div aria-hidden="true" data-align="center" data-open data-side="top" data-uncentered id="id3" style="position: absolute;">
+        TooltipViewport: <div data-iodine-viewport="id4">
+          <div data-current>
+            "Text"
+TooltipTrigger: <button data-base-ui-tooltip-trigger id="id5" type="button">
+  "Closed"

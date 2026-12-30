@@ -17,6 +17,7 @@
     <Project Path="tests/Iodine.Headless.Blazor.Fixtures/Iodine.Headless.Blazor.Fixtures.csproj" />
     <Project Path="tests/Iodine.Headless.Blazor.Tests.Components/Iodine.Headless.Blazor.Tests.Components.csproj" />
     <Project Path="tests/Iodine.Headless.Blazor.Tests.Generators/Iodine.Headless.Blazor.Tests.Generators.csproj" />
+    <Project Path="tests/Iodine.Headless.Blazor.Tests.SourceCompatibility/Iodine.Headless.Blazor.Tests.SourceCompatibility.csproj" />
     <Project Path="tests/Iodine.Headless.Blazor.Tests/Iodine.Headless.Blazor.Tests.csproj" />
   </Folder>
 </Solution>

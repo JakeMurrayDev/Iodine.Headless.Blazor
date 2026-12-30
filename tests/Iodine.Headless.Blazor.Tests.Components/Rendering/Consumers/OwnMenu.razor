@@ -1,0 +1,5 @@
+@* An open menu in an app's own component. It has no parameters, so Blazor does not render it again when what encloses it
+   renders; and no trigger part, which would render for the bar's values. *@
+<MenuRoot TPayload="NoPayload" DefaultOpen="true">
+    <MenuPortal><MenuPositioner><MenuPopup><MenuItem>a</MenuItem></MenuPopup></MenuPositioner></MenuPortal>
+</MenuRoot>

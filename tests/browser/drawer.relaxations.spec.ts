@@ -1,4 +1,4 @@
-import { test, expect, delayCircuit, expectWithinLegs, legsFloor, type Page, type RenderMode } from './helpers';
+import { test, expect, delayCircuit, expectWithinLegs, legsFloor, waitForSwipeArea, type Page, type RenderMode } from './helpers';
 import { gotoPopupFixture } from './suites/popupFixture';
 
 // DRW §9's Server relaxations (docs/components/drawer.md) against ADR 01's relaxation table, measured per render mode on
@@ -250,6 +250,7 @@ test.describe('Drawer: ADR 01 relaxation rows', () => {
   // paints it at rest (sampled in each frame before its paint); the open itself is a round trip away on Server.
   perDelay('the swipe area moves the popup before it is first painted', async ({ page, mode, delay }) => {
     await gotoPopupFixture(page, mode, 'drawer-swipe-area', { parts: 'true' });
+    await waitForSwipeArea(page);
     const result = await page.getByTestId('swipe-area').evaluate((area) => new Promise<{ openMs: number; gapMs: number; restSeen: boolean }>((resolve) => {
       const fire = (type: string, y: number, time: number) => {
         const event = new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, isPrimary: true, pointerId: 1, pointerType: 'mouse', button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1, clientX: 10, clientY: y });

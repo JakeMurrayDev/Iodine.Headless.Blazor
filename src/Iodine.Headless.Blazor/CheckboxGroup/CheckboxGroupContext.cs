@@ -30,6 +30,14 @@ internal sealed class CheckboxGroupContext
     /// <value>The identities of the ticked members.</value>
     public IReadOnlyList<string> Value { get; private set; }
 
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render".
+    /// <summary>Gets the state that holds the group's value, which knows the last request while the render that brings its answer is held back.</summary>
+    public Controlled<IReadOnlyList<string>>? ValueState { get; init; }
+
+    /// <summary>Gets the value a box's request starts from.</summary>
+    /// <value>What the last request asked for while the render that brings its answer is held back; otherwise, <see cref="Value"/>.</value>
+    public IReadOnlyList<string> Latest => ValueState is { AwaitsAnswer: true } state ? state.Latest ?? [] : Value;
+
     /// <summary>Gets the identities of all members.</summary>
     /// <value>The list, or <see langword="null"/> when the group has no parent behavior.</value>
     public IReadOnlyList<string>? AllValues { get; private set; }
@@ -59,6 +67,9 @@ internal sealed class CheckboxGroupContext
     /// <summary>Gets or sets the group's flush of the value reaction it owes.</summary>
     /// <value>The group's work, or <see langword="null"/>.</value>
     public Action? ValueReaction { get; set; }
+
+    /// <summary>Gets a value indicating whether the boxes are notified to send their hidden inputs' states (<see cref="SyncBoxInputs"/>).</summary>
+    public bool SyncingInputs { get; private set; }
 
     // A deterministic measure of the registry's bookkeeping, which CheckboxGroupRegistryScalingTests reads instead of a wall
     // time (the StoreScalingTests precedent, ADR 05 Amendments 2026-12-01).
@@ -98,6 +109,21 @@ internal sealed class CheckboxGroupContext
         foreach (CheckableFieldBehavior member in members)
         {
             member.SyncInput?.Invoke();
+        }
+    }
+
+    // ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer". The member registry has the boxes in a field alone.
+    /// <summary>Sends the hidden input state of every box, the parent's and those outside a field as well.</summary>
+    public void SyncBoxInputs()
+    {
+        SyncingInputs = true;
+        try
+        {
+            Notify();
+        }
+        finally
+        {
+            SyncingInputs = false;
         }
     }
 
@@ -152,9 +178,13 @@ internal sealed class CheckboxGroupContext
     /// <param name="value">The value.</param>
     /// <param name="allValues">The identities of all members, or <see langword="null"/>.</param>
     /// <param name="disabled">The group's effective disabled state.</param>
-    public void SetState(IReadOnlyList<string> value, IReadOnlyList<string>? allValues, bool disabled)
+    /// <param name="received">
+    /// <see langword="true"/> when the group received a list from its consumer again, who may have changed it in place: the
+    /// boxes are notified even for the same lists, and each renders only when its own state changed.
+    /// </param>
+    public void SetState(IReadOnlyList<string> value, IReadOnlyList<string>? allValues, bool disabled, bool received = false)
     {
-        if (ReferenceEquals(value, Value) && ReferenceEquals(allValues, AllValues) && disabled == Disabled)
+        if (!received && ReferenceEquals(value, Value) && ReferenceEquals(allValues, AllValues) && disabled == Disabled)
         {
             return;
         }

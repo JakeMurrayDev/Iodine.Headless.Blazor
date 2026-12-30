@@ -7,9 +7,9 @@ namespace Iodine.Headless.Blazor;
 // 2026-10-27: PopupHandle<TPayload> with OpenAsync, CloseAsync and IsOpen; a <Family>Handle<TPayload> per family, created
 // with `new`). The handle is a thin pointer holder (PSH §8): the attached-store stack, the store-pointer listeners
 // (PSH-STA-34..38) and the inert fallback store, which the family creates. Diagnostics (design point 6 of M4 track 1,
-// settled by the orchestrator 2026-10-27; ADR 02 Amendments 2026-10-27): a handle has no logger of its own and writes
-// through the logger of the root it last attached to; a warning raised before any root ever attached is dropped (a dated
-// note on PSH-EDGE-02). PSH-EDGE-06's "a frame later" check runs at the attaching root's next render-batch boundary (ADR 01
+// settled by the orchestrator 2026-10-27; ADR 02 Amendments 2026-10-27 and 2026-12-20): a handle has no logger of its own and
+// writes through the logger of the root it last attached to, else through that of a trigger that uses it, else to the
+// console (issue 555; the owner's decision of 2026-12-19: always warn, a dated note on PSH-EDGE-02). PSH-EDGE-06's "a frame later" check runs at the attaching root's next render-batch boundary (ADR 01
 // Amendments 2026-10-27). The constructor is private protected: only the library's families derive from it.
 /// <summary>
 /// Connects a popup's root with triggers rendered anywhere on the page, and opens and closes the popup from code: Base UI's
@@ -24,8 +24,13 @@ namespace Iodine.Headless.Blazor;
 /// </para>
 /// <para>
 /// <see cref="OpenAsync"/> and <see cref="CloseAsync"/> act on the root that uses this handle. While no root using it is
-/// rendered, they are ignored; a root rendered again later starts closed, and a call made meanwhile is not replayed. Call
-/// them from an event handler or after a render, not while rendering.
+/// rendered, they are ignored, with a development warning; a root rendered again later starts closed, and a call made
+/// meanwhile is not replayed. Call them from an event handler or after a render, not while rendering.
+/// </para>
+/// <para>
+/// A handle belongs to the renderer of the root that uses it and is not thread-safe. From a timer or a background task, call
+/// it through the component's <c>InvokeAsync</c>. On Blazor Server, keep it in a component or a scoped service, not in a
+/// static field or a singleton, which every circuit would share.
 /// </para>
 /// </remarks>
 public abstract class PopupHandle<TPayload>
@@ -39,6 +44,7 @@ public abstract class PopupHandle<TPayload>
     private IPopupStore<TPayload>? attachedStore;
     private IPopupStore<TPayload>? fallbackStore;
     private ILogger? logger;
+    private ILogger? triggerLogger;
     private bool overlapCheckPending;
 
     /// <summary>Initializes a new instance of the <see cref="PopupHandle{TPayload}"/> class.</summary>
@@ -165,6 +171,18 @@ public abstract class PopupHandle<TPayload>
         return new Attachment(this, store);
     }
 
+    // PSH-EDGE-02 (issue 555): a trigger registers in the fallback store while no root uses the handle, so its logger is the
+    // one a warning raised before any root attached can go to.
+    /// <summary>Gives the handle the logger of a trigger that uses it, for its warnings while no root ever attached.</summary>
+    /// <param name="logger">The trigger's logger, or <see langword="null"/> to keep the one the handle has.</param>
+    internal void UseTriggerLogger(ILogger? logger)
+    {
+        if (logger is not null)
+        {
+            triggerLogger = logger;
+        }
+    }
+
     /// <summary>Adds a listener called synchronously whenever the exposed store changes.</summary>
     /// <param name="listener">The listener.</param>
     /// <returns>The subscription; disposing it removes the listener.</returns>
@@ -241,11 +259,22 @@ public abstract class PopupHandle<TPayload>
         }
     }
 
+    // The root's logger, else a trigger's, else the console (issue 555): a handle created with `new` that nothing on the page
+    // uses has no logger at all, and Base UI warns there too.
     private void Warn(string message)
     {
-        if (logger is not null && DevelopmentWarnings.IsEnabled)
+        if (!DevelopmentWarnings.IsEnabled)
         {
-            DevelopmentWarnings.Write(logger, message);
+            return;
+        }
+
+        if ((logger ?? triggerLogger) is { } target)
+        {
+            DevelopmentWarnings.Write(target, message);
+        }
+        else
+        {
+            DevelopmentWarnings.WriteToConsole(message);
         }
     }
 

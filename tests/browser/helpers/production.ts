@@ -1,6 +1,6 @@
 import { type BrowserContext, type Locator } from '@playwright/test';
 import { PRODUCTION_HOST } from './hosts';
-import { expect, restartTracing, test } from './test';
+import { expect, restartTracing, resumeClock, test } from './test';
 
 export { DEVELOPMENT_HOST, PRODUCTION_HOST } from './hosts';
 
@@ -31,6 +31,7 @@ export const productionTest = test.extend<object, { productionContext: BrowserCo
     const page = await productionContext.newPage();
     await page.clock.install();
     await use(page);
+    await resumeClock(page);
     await page.close();
   },
 });

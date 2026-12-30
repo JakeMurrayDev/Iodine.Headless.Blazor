@@ -1,0 +1,73 @@
+@* Parts given an object the consumer keeps and changes in place, then renders again (StateHasChanged). The content of each
+   part captures nothing, so only the parameter can make the part render. Blazor renders a component again whenever a
+   parameter holds an object it cannot know to be immutable, so each part must show the object's new content. *@
+@switch (Part)
+{
+    case "unmatched attribute":
+        <Button data-testid="part" title="@(title)">Save</Button>
+        break;
+    case "CheckboxGroup.Value":
+        <CheckboxGroup Value="values"><CheckboxRoot Name="b" data-testid="part" /></CheckboxGroup>
+        break;
+    case "CheckboxGroup.AllValues":
+        <CheckboxGroup DefaultValue="@s_a" AllValues="values"><CheckboxRoot Parent="true" data-testid="part" /></CheckboxGroup>
+        break;
+    case "ToggleGroup.Value":
+        <ToggleGroup Multiple="true" Value="values"><Toggle Value="b" data-testid="part" /></ToggleGroup>
+        break;
+    case "AccordionRoot.Value":
+        <AccordionRoot TValue="string" Multiple="true" Value="values">
+            <AccordionItem TValue="string" Value="@("b")" data-testid="part"><AccordionHeader TValue="string"><AccordionTrigger TValue="string">B</AccordionTrigger></AccordionHeader></AccordionItem>
+        </AccordionRoot>
+        break;
+    case "SliderRoot.Values":
+        <SliderRoot Values="numbers"><SliderValue data-testid="part" /></SliderRoot>
+        break;
+    case "ProgressValue.ValueContent":
+        <ProgressRoot Value="20"><ProgressValue data-testid="part" ValueContent="progress" /></ProgressRoot>
+        break;
+    case "MeterValue.ValueContent":
+        <MeterRoot Value="20"><MeterValue data-testid="part" ValueContent="meter" /></MeterRoot>
+        break;
+    case "SliderValue.ValueContent":
+        <SliderRoot Value="20"><SliderValue data-testid="part" ValueContent="slider" /></SliderRoot>
+        break;
+    case "SelectValue.ValueContent":
+        <SelectRoot TValue="string" Value="@("x")"><SelectTrigger><SelectValue TValue="string" data-testid="part" ValueContent="select" /></SelectTrigger></SelectRoot>
+        break;
+}
+
+@code {
+    private static readonly string[] s_a = ["a"];
+    private readonly System.Text.StringBuilder title = new("before");
+    private readonly List<string> values = ["a"];
+    private readonly List<double> numbers = [10, 20];
+    private readonly RenderFragment<ProgressValueArguments> progress;
+    private readonly RenderFragment<MeterValueArguments> meter;
+    private readonly RenderFragment<SliderValueArguments> slider;
+    private readonly RenderFragment<string> select;
+    private string label = "before";
+
+    /// <summary>Initializes a new instance of the <see cref="MutatedParameterConsumer"/> class, whose templates are created once and read a field.</summary>
+    public MutatedParameterConsumer()
+    {
+        progress = _ => builder => builder.AddContent(0, label);
+        meter = _ => builder => builder.AddContent(0, label);
+        slider = _ => builder => builder.AddContent(0, label);
+        select = _ => builder => builder.AddContent(0, label);
+    }
+
+    /// <summary>Gets or sets the part under test and the parameter it takes.</summary>
+    [Parameter]
+    public string Part { get; set; } = "";
+
+    /// <summary>Changes every object in place and renders.</summary>
+    public void Mutate()
+    {
+        title.Clear().Append("after");
+        values.Add("b");
+        numbers[1] = 90;
+        label = "after";
+        StateHasChanged();
+    }
+}

@@ -20,24 +20,73 @@
 // Decision points (ADR 04 §3, fallback run for both; names chosen by the user 2026-10-22, ADR 04 Amendments 2026-10-22):
 // `navigate`, the consumer's onKeyDown veto against key handling (EVD-EVT-26, CMP-EVT-12, RDG-API-12), and `select`,
 // the focus-driven selection (ADR 04 Amendments 2026-10-20).
-import { dispatchClickWithModifiers, findHiddenInput, isButtonElement, isElementDisabled, isValidLinkElement, markActivated, wasActivated } from './button';
+import { dispatchClickWithModifiers, findHiddenInput, hasButtonHandle, isButtonElement, isElementDisabled, isValidLinkElement, markActivated, wasActivated } from './button';
 import { decide } from './decide';
-import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, ownerDocument, platform } from './dom';
+import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isIdleRepeat, isKeyClaimed, isKeyless, noteHeldKey, noteHeldKeyRun, ownerDocument, ownerWindow, platform, wasHeldBy } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
-import { enqueueFocus } from './focus-manager';
+import { readEarlyPress } from './early-press';
+import { addPressOwner, dropHeldPress, isBehindBackdropOf, PRESSED_CONTROLS } from './held-press';
+import { addPreviouslyFocusedElement, awaitsTriggerHandle, enqueueFocus, isFocusQueued, tabbable } from './focus-manager';
 import {
+  CLICK_TRIGGER_ATTRIBUTE,
   acquireSession,
+  awaitsFocusManager,
+  awaitsInitialFocus,
+  awaitsJudgement,
+  expectTypedOpen,
   getSession,
+  isDialogSession,
+  hasMovedOn,
+  holdBehindClose,
+  hoverBehindBarChoice,
+  holdBehindEscape,
+  awaitsFieldHandle,
+  barMenuFocus,
+  endCloseTask,
+  endListOpen,
+  holdKeysBehindChoice,
+  holdKeysBehindReturn,
+  holdTabBackBehindLeave,
+  holdKeysFrom,
+  isHeldKeyRun,
+  isInPopupTree,
+  isOpenTakenBack,
+  isSessionCloseInFlight,
+  isSessionEnding,
   isTypeableElement,
+  popupsAround,
   isVirtualClick,
   isVirtualPointerEvent,
+  LIST_KEPT_KEYS_KEY,
+  LIST_MOVED_ON_KEY,
   LIST_OPEN_FOCUS_KEY,
+  LIST_QUEUED_FOCUS_KEY,
+  moveByTab,
   noteCloseRequest,
   noteListFloating,
+  FOCUS_MANAGED_EVENT,
+  onSessionChange,
+  OPEN_DECLINED_EVENT,
+  openingEventOf,
+  openingTriggerOf,
+  POPUP_INITIAL_FOCUS_KEY,
   releaseSession,
+  requestListClose,
+  requestListOpen,
+  runAheadOfHeldKeys,
+  runBeforeKeys,
+  runKeysAtFocus,
+  setEscapeKeyHolder,
+  setTypeaheadWitness,
+  subscribeCloseSettled,
+  type CloseBehindKeptKeys,
   type InteractionSession,
+  type ListMovedOn,
   type ListOpenFocus,
+  type PopupInitialFocus,
+  type SessionData,
   type SessionOpenChangeDetails,
+  noteListTrigger,
 } from './interactions';
 import { createFrameSlot, type FrameSlot } from './transitions';
 import {
@@ -48,10 +97,12 @@ import {
   resolveReference,
   type DotNetTwin,
   type TwinChannel,
+  type Delivery,
   type TwinHandle,
   type TwinOptions,
   type TwinCaptures,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1115,17 +1166,53 @@ export const ORDER_REPORT_CHUNK_CHARS = 8192;
 // Characters a part's envelope adds beyond its ids (`{"ids":[`, `],"publication":N,"part":N,"parts":N}`), with room.
 const ORDER_REPORT_ENVELOPE_CHARS = 96;
 
+/** A handle's order reports. */
+interface OrderReports {
+  /** Reports the ids in index order; the last report is made again when the connection took it. */
+  send(ids: string[]): void;
+  /** Whether C# has not taken the last report yet. */
+  underWay(): boolean;
+  /** Ends the watch over the last report. */
+  stop(): void;
+}
+
+// ADR 04 Amendments 2026-12-23: an order lost with a dropped connection left C# without the items' places for as long as they
+// did not change: a Select's list never learned which item is chosen, and held every key pressed in it for five seconds. The
+// order is the whole sequence, so C# takes it twice without harm.
+/**
+ * Creates the sender of a handle's order reports.
+ * @param channel The twin channel.
+ * @returns The sender.
+ */
+function createOrderReports(channel: TwinChannel): OrderReports {
+  let publication = 0;
+  let deliveries: Delivery[] = [];
+  let watches: Array<() => void> = [];
+  const stop = (): void => {
+    watches.forEach((end) => end());
+    watches = [];
+  };
+  const send = (ids: string[], again = false): void => {
+    stop();
+    publication += 1;
+    deliveries = reportItemOrder(channel, ids, publication, again);
+    watches = deliveries.map((delivery) => channel.whenLost(delivery, () => send(ids, true)));
+  };
+  return { send: (ids) => send(ids), underWay: () => deliveries.some((delivery) => !delivery.received), stop };
+}
+
 /**
  * Sends one publication's order: whole when its payload fits `ORDER_REPORT_CHUNK_CHARS`, else in parts, each with the
  * publication's number, its position and the number of parts, which C# joins in order before acting on the order.
  * @param channel The twin channel.
  * @param ids The ids in index order.
  * @param publication The publication's number, which grows with each report of the handle.
+ * @param again Whether the order was sent before.
+ * @returns The messages' deliveries.
  */
-function reportItemOrder(channel: TwinChannel, ids: string[], publication: number): void {
+function reportItemOrder(channel: TwinChannel, ids: string[], publication: number, again: boolean): Delivery[] {
   if (JSON.stringify({ ids }).length <= ORDER_REPORT_CHUNK_CHARS) {
-    channel.report('OnItemsChange', { ids });
-    return;
+    return [channel.report('OnItemsChange', { ids }, again)];
   }
   const parts: string[][] = [];
   let part: string[] = [];
@@ -1141,7 +1228,7 @@ function reportItemOrder(channel: TwinChannel, ids: string[], publication: numbe
     length += added;
   }
   parts.push(part);
-  parts.forEach((chunk, index) => channel.report('OnItemsChange', { ids: chunk, publication, part: index, parts: parts.length }));
+  return parts.map((chunk, index) => channel.report('OnItemsChange', { ids: chunk, publication, part: index, parts: parts.length }, again));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1176,8 +1263,14 @@ export interface CompositeItemRegistration {
   omitTabIndex?: boolean | undefined;
   /** Whether this composite root delegates button activation and disabled-press suppression for the item; absent for `false`. */
   delegateButton?: boolean | undefined;
+  /** Whether the item attaches a `button` handle of its own, which acts on its Enter and Space; absent for `false`. */
+  ownButton?: boolean | undefined;
   /** Whether a delegated button item is declared a native `<button>`; absent for `false`. */
   buttonNative?: boolean | undefined;
+  /** Whether the item opens a submenu, with a list handle of its own that attaches after this list's; absent for `false`. */
+  submenuTrigger?: boolean | undefined;
+  /** Whether a click on the item closes the popup the list is in, which C# does; absent for `false`. */
+  closesOnClick?: boolean | undefined;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1210,6 +1303,8 @@ export interface CompositeTypeaheadOptions {
   skip?: 'element' | 'attribute' | undefined;
   /** The labels by index, sent by C# (Combobox's `items`); absent for the registered items' labels. */
   labels?: ReadonlyArray<string | null> | undefined;
+  /** Whether the closed list's labels are still to come from C#; absent for `false`. */
+  awaited?: boolean | undefined;
 }
 
 /** The list navigation options every handle of one list carries. */
@@ -1264,6 +1359,11 @@ export interface CompositeListOptions {
   deriveDisabledIndices?: boolean | undefined;
   /** The selected item's index; absent when none is selected. */
   selectedIndex?: number | undefined;
+  /**
+   * The highest act C# had received when it last changed `selectedIndex`; absent for none. A change older than the module's
+   * last act moves no highlight of the open list (decision 6's revision rule, as a highlight request's `act`).
+   */
+  selectedIndexAct?: number | undefined;
   /** Whether the items are a grid; absent for `false`. */
   grid?: boolean | undefined;
   // CMP-ALG-13.
@@ -1295,7 +1395,10 @@ export interface CompositeListOptions {
 }
 
 /** The reference role: the active trigger, or the input under virtual focus, which carries `aria-activedescendant`. */
-export type CompositeReferenceOptions = Record<string, never>;
+export interface CompositeReferenceOptions {
+  /** Whether the element is the field of a menu's filter, whose own handle (`menu-filter`) decides what its keys do; absent for `false`. */
+  field?: boolean | undefined;
+}
 
 /** The trigger role: a trigger that opens the list but is not its reference. */
 export type CompositeTriggerOptions = Record<string, never>;
@@ -1427,6 +1530,8 @@ const keyboardRelay = Symbol('iodine.composite.relay');
 // MNU-KEY-24 (M5 track 12, issue 197; granted by the orchestrator 2026-11-12): a list handle publishes its edge highlight on
 // its element, as a root publishes its relay, for the menu-filter Input's `enter-list` (useMenuFilterKeyDown.ts:155-167).
 const listEdgeHighlight = Symbol('iodine.composite.list-edge');
+const listItemsResolve = Symbol('iodine.composite.list-items-resolve');
+const listActCount = Symbol('iodine.composite.list-acts');
 
 // The orchestrator's 2026-11-12 grant, for MenuFilterSubmenuRoot's navigation: a list handle publishes, on its element,
 // a highlight of a given item and a move on from a given item through its own navigation.
@@ -1436,6 +1541,26 @@ const listMoveFrom = Symbol('iodine.composite.list-move-from');
 // The audit of 2026-12-01 (Combobox F3): a reference list handle publishes, on its element, the hold of a key another
 // module's handle on the same element acts on, so that key keeps its place among the keys the list holds.
 const listKeyHold = Symbol('iodine.composite.list-key-hold');
+const typedListOpen = Symbol('iodine.composite.typed-list-open');
+const heldKeysKeep = Symbol('iodine.composite.held-keys-keep');
+const heldKeysDrop = Symbol('iodine.composite.held-keys-drop');
+const listPlacement = Symbol('iodine.composite.list-placement');
+const listPlacementEnd = Symbol('iodine.composite.list-placement-end');
+const heldKeyQuery = Symbol('iodine.composite.held-key-query');
+const ownKeysClose = Symbol('iodine.composite.own-keys-close');
+const ownKeysPointer = Symbol('iodine.composite.own-keys-pointer');
+// Issue 547: a reference list handle tells, on its element, whether it holds an Enter or a Space that runs an item.
+const heldChoiceQuery = Symbol('iodine.composite.held-choice-query');
+const heldBehindChoiceQuery = Symbol('iodine.composite.held-behind-choice-query');
+// The review of the issue 541, 544 and 545 fixes (2026-12-21): a reference list handle tells, on its element, what its list
+// shows highlighted, for an input whose text follows the highlight (Autocomplete's Mode Both or Inline).
+const shownHighlightQuery = Symbol('iodine.composite.shown-highlight-query');
+const listMatchHeard = Symbol('iodine.composite.list-match-heard');
+const submenuArrival = Symbol('iodine.composite.submenu-arrival');
+// ADR 04 Amendments 2026-12-25, "the key that opens a filterable submenu waits for its script": the trigger of a filterable submenu has the
+// trigger role here, and the `menu-filter` handle that opens the submenu attaches after it, a page's first one once the script has loaded.
+const opensByFilter = Symbol('iodine.composite.opens-by-filter');
+const filterListens = Symbol('iodine.composite.filter-listens');
 
 // The Select audit's F1 (2026-12-01; ADR 04 Amendments 2026-12-01): a list handle publishes, on its element, the clear of
 // its highlight that leaves the navigation cursor where it is, Base UI's `store.set('activeIndex', null)` (the `select`
@@ -1446,9 +1571,26 @@ interface AttachedElement extends HTMLElement {
   [attachedHandle]?: TwinHandle;
   [keyboardRelay]?: (event: KeyboardEvent) => boolean;
   [listEdgeHighlight]?: (edge: 'first' | 'last' | null, event: Event | undefined) => boolean;
+  [listItemsResolve]?: () => void;
+  [listActCount]?: () => number;
   [listItemHighlight]?: (item: Element, event: Event | undefined) => boolean;
   [listMoveFrom]?: (item: Element, event: KeyboardEvent) => boolean;
-  [listKeyHold]?: (event: KeyboardEvent, replay: () => void) => boolean;
+  [listKeyHold]?: (event: KeyboardEvent, replay: (open: boolean) => void) => boolean;
+  [typedListOpen]?: (expected: boolean | 'answered' | 'declined' | 'kept', highlightsFirst: boolean, again: boolean) => void;
+  [heldKeysKeep]?: () => void;
+  [heldKeysDrop]?: () => void;
+  [listPlacement]?: ListPlacement;
+  [listPlacementEnd]?: () => void;
+  [heldKeyQuery]?: (event: KeyboardEvent | null) => boolean;
+  [ownKeysClose]?: (close: () => void) => boolean;
+  [ownKeysPointer]?: (highlight: () => void, moved: boolean) => boolean;
+  [heldChoiceQuery]?: () => boolean;
+  [heldBehindChoiceQuery]?: () => boolean;
+  [shownHighlightQuery]?: () => number | null | 'opening';
+  [listMatchHeard]?: (report: Delivery) => void;
+  [submenuArrival]?: () => void;
+  [opensByFilter]?: true;
+  [filterListens]?: () => boolean;
   [listHighlightClear]?: (event: Event | undefined) => boolean;
 }
 
@@ -1515,7 +1657,10 @@ interface AttachedItem {
   focusableWhenDisabled: boolean;
   omitTabIndex: boolean;
   delegateButton: boolean;
+  ownButton: boolean;
   buttonNative: boolean;
+  submenuTrigger: boolean;
+  closesOnClick: boolean;
   label: string | null | undefined;
   textId: string | null;
   index: number | null;
@@ -1618,7 +1763,7 @@ function sameIndices(a: ReadonlyArray<number> | null | undefined, b: ReadonlyArr
  * @param captures The capture ids C# sends beside the element and the references, which find them inside a shadow root.
  * @returns The handle with `update(optionsJson)` and `dispose()`; the live handle when the element is already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1659,7 +1804,7 @@ function attachGroup(
   let derivedDisabledIndices: number[] = [];
   // CMP-EVT-03 (M3 track 1, E2): the id sequence last reported, so a publication that keeps it reports nothing.
   let reportedIds: string[] | null = null;
-  let publications = 0;
+  const orderReports = createOrderReports(twin);
   // CMP-STA-22's consumer-owned clause as TabsList uses it (M3 track 1, E5): what each item's last evaluation saw, the
   // highlight it saw, the items a keydown reached since their last evaluation (TabsTab.tsx's `isNavigatingRef`), and the
   // observer of the marker.
@@ -1854,8 +1999,7 @@ function attachGroup(
       return;
     }
     reportedIds = ids;
-    publications += 1;
-    reportItemOrder(twin, ids, publications);
+    orderReports.send(ids);
   });
 
   // The root's listener on each publication; a registration-only list has no highlight to adjust.
@@ -1948,7 +2092,10 @@ function attachGroup(
           focusableWhenDisabled: registration.focusableWhenDisabled ?? false,
           omitTabIndex: registration.omitTabIndex ?? false,
           delegateButton: registration.delegateButton ?? false,
+          ownButton: registration.ownButton ?? false,
           buttonNative: registration.buttonNative ?? false,
+          submenuTrigger: registration.submenuTrigger ?? false,
+          closesOnClick: registration.closesOnClick ?? false,
           label: registeredLabel(registration.label),
           textId: registration.textId ?? null,
           index: registration.index ?? null,
@@ -2135,8 +2282,11 @@ function attachGroup(
     setHighlightedIndex(nextIndex, true);
 
     // CMP-FOC-02: wait for a focus manager's return focus, which runs synchronously, to complete.
+    // A key moved it, so the focus is a visible one. Firefox gives a script's focus the visibility of the last focus a user
+    // made, so after a mouse press it was not `:focus-visible`: no focus ring, and a menubar whose menu the mouse opened did
+    // not open the next menu on an arrow key (`useFocus` opens on a visible focus alone). Chromium and WebKit go by the key.
     queueMicrotask(() => {
-      registry.elements[nextIndex]?.focus();
+      registry.elements[nextIndex]?.focus({ focusVisible: true } as FocusOptions);
     });
 
     // Option (i) of ADR 04's note of 2026-10-22, chosen by the user 2026-10-23: a key stopped here never reaches Blazor's dispatcher,
@@ -2200,6 +2350,7 @@ function attachGroup(
   };
 
   // CMP-PTR-01, CMP-API-03 (M5, implemented early).
+  let stopHoverWait: (() => void) | null = null;
   const onMouseMove = (event: MouseEvent): void => {
     if (!options.highlightItemOnHover) {
       return;
@@ -2210,7 +2361,17 @@ function attachGroup(
     }
     const disabled = item.hasAttribute('disabled') || item.getAttribute('aria-disabled') === 'true';
     if (registry.indexOf(item) !== highlightedIndex && !disabled) {
-      item.focus();
+      stopHoverWait?.();
+      stopHoverWait = twin.synchronous
+        ? null
+        : hoverBehindBarChoice(item, () => {
+            if (options.highlightItemOnHover) {
+              item.focus();
+            }
+          });
+      if (stopHoverWait === null) {
+        item.focus();
+      }
     }
   };
 
@@ -2305,6 +2466,8 @@ function attachGroup(
       }
       markerObserver?.disconnect();
       markerObserver = null;
+      stopHoverWait?.();
+      orderReports.stop();
       registry.dispose();
       items = new Map();
     },
@@ -2328,6 +2491,9 @@ function attachGroup(
 const LIST_STATE = 'iodine.composite.list';
 
 const TAB = 'Tab';
+
+// The keys of a menu's filter that go to its list.
+const FIELD_LIST_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageDown', 'PageUp', 'Enter']);
 const ESCAPE = 'Escape';
 
 /** The report of a list's highlight. */
@@ -2376,6 +2542,26 @@ export function highlightListEdge(element: Element | null | undefined, edge: 'fi
   return highlight ? highlight(edge, event) : false;
 }
 
+// ADR 04 Amendments 2026-12-24, "the keys behind a letter in a menu's filter": C# registers an item that comes back ahead of the render that
+// brings its element, and sends no update behind the render before the page has acknowledged it.
+/**
+ * Looks for the elements of the items C# registered before it rendered them, in the list whose handle is attached to the element. An
+ * update of the list does the same.
+ * @param element An element with an attached list handle, such as the list's reference.
+ */
+export function resolveListItems(element: Element): void {
+  (element as AttachedElement)[listItemsResolve]?.();
+}
+
+/**
+ * Counts the highlights the user made, by a key or the pointer, in the list whose handle is attached to the element.
+ * @param element An element with an attached list handle, such as the list's reference.
+ * @returns The count, which only grows while the list lasts; 0 without a handle.
+ */
+export function listHighlightActs(element: Element | null | undefined): number {
+  return (element as AttachedElement | null | undefined)?.[listActCount]?.() ?? 0;
+}
+
 /**
  * Highlights a given item of the list whose handle is attached to the element.
  * @param element An element with an attached list handle, such as the list's reference.
@@ -2409,12 +2595,167 @@ export function moveListHighlightFrom(element: Element | null | undefined, item:
  * attaches, after the keys before it, while the same open lasts. A close drops it.
  * @param element The element with an attached reference list handle, such as Combobox's input.
  * @param event The keydown.
- * @param replay The module's handling of the key, run at the replay.
+ * @param replay The module's handling of the key, run at the replay with whether the list opened: C# can decline the open.
  * @returns `true` when the key was held; `false` when the list is closed, attached, or has no reference handle here.
  */
-export function holdListKey(element: Element | null | undefined, event: KeyboardEvent, replay: () => void): boolean {
+export function holdListKey(element: Element | null | undefined, event: KeyboardEvent, replay: (open: boolean) => void): boolean {
   const hold = (element as AttachedElement | null | undefined)?.[listKeyHold];
   return hold ? hold(event, replay) : false;
+}
+
+/**
+ * Tells whether the list still holds a keydown handed to it (`holdListKey`): it has neither run it nor dropped it.
+ * @param element The element with an attached reference list handle.
+ * @param event The keydown.
+ * @returns Whether the list holds it.
+ */
+export function isListKeyHeld(element: Element, event: KeyboardEvent): boolean {
+  return (element as AttachedElement)[heldKeyQuery]?.(event) === true;
+}
+
+/**
+ * Tells whether the list holds any key for an open or an attach that has not come.
+ * @param element The element with an attached reference list handle.
+ * @returns Whether it holds one.
+ */
+export function listHoldsKeys(element: Element): boolean {
+  return (element as AttachedElement)[heldKeyQuery]?.(null) === true;
+}
+
+/**
+ * Tells whether the list holds an Enter or a Space that runs an item once the list is there, or a character that chooses on the closed
+ * list: a choice the person has made and the page does not show yet (issue 547). A Tab or an Escape that leaves the opening list counts too.
+ * @param element The element with an attached reference list handle, such as Select's trigger.
+ * @returns Whether it holds one.
+ */
+export function listHoldsChoice(element: Element): boolean {
+  return (element as AttachedElement)[heldChoiceQuery]?.() === true;
+}
+
+/**
+ * Tells whether the list holds keys around such a choice that are another list's: those behind it, which are the trigger's once the
+ * choice has closed the list, the ones that open a closed list behind its character, or the choice itself behind an arrow that can open a submenu.
+ * @param element The element with an attached reference list handle.
+ * @returns Whether it holds some.
+ */
+export function listHoldsBehindChoice(element: Element): boolean {
+  return (element as AttachedElement)[heldBehindChoiceQuery]?.() === true;
+}
+
+/**
+ * Hears of each letter that chose an item on the closed list of a reference, behind the report of it: a form's submission waits for
+ * that choice.
+ * @param element The reference's element.
+ * @param callback Runs behind the report, with its delivery, which C# answers behind the renders the choice made; or `null` to stop.
+ */
+export function hearListMatch(element: Element, callback: ((report: Delivery) => void) | null): void {
+  if (callback === null) {
+    delete (element as AttachedElement)[listMatchHeard];
+  } else {
+    (element as AttachedElement)[listMatchHeard] = callback;
+  }
+}
+
+/**
+ * Tells what the list of a reference shows highlighted: `'opening'` while an open the reference asked for awaits C#, or the
+ * list's attach, or keys wait for either (`holdListKey` holds a key then); otherwise the highlighted index, or `null` for none
+ * or a closed list.
+ * @param element The element with an attached reference list handle, such as Autocomplete's input.
+ * @returns What it shows; `undefined` without such a handle.
+ */
+export function listShownHighlight(element: Element): number | null | 'opening' | undefined {
+  return (element as AttachedElement)[shownHighlightQuery]?.();
+}
+
+/**
+ * Tells the list of an input that its typed text is about to open the popup, so the list holds the keys that follow; or that
+ * no such open comes. The keys held before are dropped, as a typed change clears the highlight they moved, unless C#
+ * declined the open they wait for: then they act on the closed input. A list still there from the last open has that one's
+ * items and selected item, so the keys wait until C# has answered the text too.
+ * @param element The input with an attached reference list handle.
+ * @param expected Whether the open is on its way, or C#'s answer to the text: `'answered'` with it, `'declined'` without;
+ * `'kept'` for a text that empties the open list and keeps its highlight, so the keys held stay and wait for its items too.
+ * @param highlightsFirst Whether the list then opens with its first item highlighted, which the held keys move on from.
+ * @param again Whether the list may have heard of this open already: the keys it holds for it stay.
+ */
+export function expectListOpen(element: Element, expected: boolean | 'answered' | 'declined' | 'kept', highlightsFirst = false, again = false): void {
+  (element as AttachedElement)[typedListOpen]?.(expected, highlightsFirst, again);
+}
+
+/**
+ * Tells the list of an input that an Enter, or an edit of an Autocomplete's text, waits behind the keys it holds, so the keys run
+ * although the focus leaves the input.
+ * @param element The input with an attached reference list handle.
+ */
+export function keepHeldKeys(element: Element): void {
+  (element as AttachedElement)[heldKeysKeep]?.();
+}
+
+/**
+ * Drops the keys the list of an input holds, and an Enter that waits behind them. A close that waits for that Enter, as the focus has
+ * left the input, comes at once.
+ * @param element The input with an attached reference list handle.
+ */
+export function dropListKeys(element: Element): void {
+  (element as AttachedElement)[heldKeysDrop]?.();
+}
+
+/**
+ * Lets an input put a close of its list's popup behind the keys that wait at the input itself, for the Enter among them that was
+ * pressed before the focus left.
+ * @param element The input with a reference list handle.
+ * @param wait Takes the close and tells whether it waits; `null` ends it.
+ */
+export function setCloseBehindOwnKeys(element: Element, wait: ((close: () => void) => boolean) | null): void {
+  if (wait === null) {
+    delete (element as AttachedElement)[ownKeysClose];
+  } else {
+    (element as AttachedElement)[ownKeysClose] = wait;
+  }
+}
+
+/**
+ * Lets an input put the highlight the pointer moves in its list behind the keys that wait at the input itself.
+ * @param element The input with a reference list handle.
+ * @param wait Takes what moves the highlight, and whether the pointer moved or only the items did under it, and tells whether it waits;
+ * `null` ends it.
+ */
+export function setPointerBehindOwnKeys(element: Element, wait: ((highlight: () => void, moved: boolean) => boolean) | null): void {
+  if (wait === null) {
+    delete (element as AttachedElement)[ownKeysPointer];
+  } else {
+    (element as AttachedElement)[ownKeysPointer] = wait;
+  }
+}
+
+/** The first placement of an open, which can highlight the list's first item (SEL-POS-10). */
+export interface ListPlacement {
+  /** Whether the placement is still to come: the list then holds its keys while no item is highlighted or selected. */
+  readonly awaited: () => boolean;
+  /** Whether the placement made the first item the highlighted one, and the list has not taken that yet. */
+  highlightsFirst: boolean;
+}
+
+/**
+ * Lets the first placement of an open decide where the keys of the list inside the element start.
+ * @param element An element around the list, its Positioner.
+ * @param placement The placement; `null` ends it.
+ */
+export function setListPlacement(element: Element, placement: ListPlacement | null): void {
+  if (placement === null) {
+    delete (element as AttachedElement)[listPlacement];
+  } else {
+    (element as AttachedElement)[listPlacement] = placement;
+  }
+}
+
+/**
+ * Tells the list whose floating handle is attached to the element that its open is placed, or won't be: it takes the highlight of the
+ * placement and runs the keys it held for it.
+ * @param element The list's floating element.
+ */
+export function endListPlacement(element: Element | null): void {
+  (element as AttachedElement | null)?.[listPlacementEnd]?.();
 }
 
 /**
@@ -2523,6 +2864,9 @@ function resolveById(scopeElement: Element, id: string): HTMLElement | null {
   return isHTMLElement(element) ? element : null;
 }
 
+/** The items of a popup's list. C# registers them by their ids, so a row without one is the application's own. */
+const LIST_ITEMS = '[role="option"][id], [role="gridcell"][id], [role^="menuitem"][id]';
+
 /** The floating handle's half of a list: its element, its registry and its items. */
 interface ListFloating {
   readonly element: HTMLElement;
@@ -2539,6 +2883,20 @@ interface ListFloating {
   keyDown(event: KeyboardEvent): void;
   /** Whether the list mounts while closed and its family has not applied the handle's first order report yet. */
   awaitsOrder(): boolean;
+  /** Whether C# has not taken the last order report yet, on its way or lost with the connection. */
+  orderUnderWay(): boolean;
+  /** Whether the page shows items C# has still to register. */
+  awaitsItems(): boolean;
+  /** Counts the items `awaitsItems` waits for as none of the list's: C# has had the time to register its own. */
+  passItems(): void;
+  /** Whether the list hands the key to the composite around it, a bar's arrow along the bar. */
+  relays(event: KeyboardEvent): boolean;
+  /** Whether C# registered the item as the trigger of a submenu. */
+  opensSubmenu(item: Element): boolean;
+  /** Whether a click on an item closes the popup (`CompositeItemRegistration.closesOnClick`), unless the item is disabled. */
+  closesOnClick(item: Element): boolean;
+  /** Finds the elements of registered items the document has only now (`resolveListItems`). */
+  resolveItems(): void;
 }
 
 /** A reference or trigger handle's half of a list. */
@@ -2553,7 +2911,11 @@ interface TypeaheadState {
   text: string;
   prevIndex: number | null;
   matchIndex: number | null;
+  /** The item the last letter chose on the closed list, while C# has still to answer it; `null` for none. */
+  chosen: { readonly index: number; readonly answer: Delivery } | null;
   timer: ReturnType<typeof setTimeout> | null;
+  /** When the character that started the timer was pressed. */
+  pressedAt: number;
   typing: boolean;
 }
 
@@ -2565,7 +2927,11 @@ interface ListState {
   activeIndex: number | null;
   /** `keyRef`, the navigation key recorded on the trigger. */
   key: string | null;
+  /** The keydown that began on the open list, which can have closed it by the time the trigger's handler runs. */
+  keyOnOpenList: KeyboardEvent | null;
   pointerModality: boolean;
+  /** Where the pointer moved last in the list. */
+  pointerAt: Pick<MouseEvent, 'screenX' | 'screenY'> | null;
   forceSyncFocus: boolean;
   forceScrollIntoView: boolean;
   /** `focusItemOnOpenRef`. */
@@ -2577,11 +2943,24 @@ interface ListState {
   /** The `focusItemOnOpen` option of the last sync, one of the dependencies of `keyRef`'s reset. */
   previousFocusItemOnOpen: boolean | 'auto';
   cancelQueuedFocus: (() => void) | null;
+  /** Whether the highlighted item's focus waits for its frame; one that another queued focus replaced stays set (`isFocusQueued`). */
+  focusWaits: boolean;
+  /** Whether the list mounted with the open that shows it, and not before. */
+  mountedByOpen: boolean;
+  /** While the open's own focus is to come, the acts counted at the open; `null` once it came or the open's sync ended (issue 551). */
+  openFocusActs: number | null;
   readonly focusFrame: FrameSlot;
   readonly waitFrame: FrameSlot;
+  /** The highlight whose item the list has not registered yet, and what ends the wait for it (`awaitItem`). */
+  awaitedIndex: number | null;
+  stopAwaitingItem: (() => void) | null;
   // CMP-ALG-24's dated note.
   /** Stops the wait for a hidden list to show; `null` while none runs. */
   stopWaitForShow: (() => void) | null;
+  /** Stops the wait for the batches of a close and of the open behind it (`watchReopen`); `null` while none runs. */
+  stopReopenWatch: (() => void) | null;
+  /** The list's own focus, while it waits for the same batches. */
+  focusBehindReopen: (() => void) | null;
   floating: ListFloating | null;
   references: Set<ListReference>;
   /** Every live handle of the list, the most recent last. */
@@ -2593,12 +2972,24 @@ interface ListState {
    * (MNU-STA-19, CMP-STA-32; issue 271).
    */
   acts: number;
+  /** Whether the focus went outside the list since its last highlight, into a submenu for one. */
+  focusLeft: boolean;
   /** The keys a reference held while the list's floating handle had not attached, in the order they were pressed. */
   heldKeys: HeldKey[];
   /** The open state the held keys were pressed under: a change of it drops them. */
   heldOpen: boolean;
-  /** The bound on the held keys' wait (HELD_KEYS_LIMIT_MS), running while any key is held; `null` otherwise. */
-  heldTimer: ReturnType<typeof setTimeout> | null;
+  /** Ends the bound on the held keys' wait (`boundHeldKeys`), running while any key is held; `null` otherwise. */
+  heldBound: (() => void) | null;
+  /** Ends the bound on the mark of where the user took the focus (`noteMovedOn`); `null` without one. */
+  movedOnBound: (() => void) | null;
+  /** How many of the held keys the last Enter, or Space on an item, ends: it runs an item, so leaving the list keeps them. */
+  heldForEnter: number;
+  /** Whether the keys held for a typed open start at the first item, which the list highlights by itself. */
+  heldFromFirst: boolean;
+  /** Whether the held keys wait for C#'s answer to the typed text their list opens for. */
+  heldForText: boolean;
+  /** The submenu trigger the held keys wait for, as its own list handle has not attached; `null` while they wait for none. */
+  heldForTrigger: AttachedElement | null;
   /** The initial sync of the open that waits for the list (a frame, or the batch that shows it); `null` while none waits. */
   initialSync: object | null;
   /** A virtualized list's elements padded to its item count, with the registry rebuild they were built from. */
@@ -2611,6 +3002,9 @@ interface ListState {
   readonly descendantTargets: Set<Element>;
   readonly typeahead: TypeaheadState;
   readonly onOpenChange: (details: SessionOpenChangeDetails) => void;
+  readonly onOpenDeclined: (lost?: boolean) => void;
+  /** Runs the keys that waited for the popup's focus manager. */
+  readonly onFocusManaged: () => void;
   /** The element the highlight was last written on, for an item change's comparison (itemsChangeHighlight). */
   highlightedItem: HTMLElement | null;
   /**
@@ -2651,9 +3045,15 @@ interface HeldKey {
   /** The handle's own handling of the key at the replay; `null` when the handle handled it as it was pressed. */
   run: ((event: KeyboardEvent) => void) | null;
   /** Another module's handling of the key on the same element, run after the handle's (Combobox's Enter). */
-  readonly followers: Array<() => void>;
+  readonly followers: Array<(open: boolean) => void>;
   /** Whether the key is a typeahead character, so a Space after it continues its search. */
   readonly typeahead: boolean;
+  /** Closes the list behind this key: the focus left it. */
+  closes?: () => void;
+  /** Whether the focus left the closed list behind this character, so the next one starts a search of its own. */
+  endsSearch?: boolean;
+  /** Whether the focus left the closed list with this Space held, which then opens nothing any more. */
+  opensNothing?: boolean;
 }
 
 /** One list handle as the shared logic sees it: its element, its channel and its current options. */
@@ -2970,6 +3370,11 @@ function focusAndMark(state: ListState, handle: ListHandle, item: HTMLElement): 
   if (isOpen(state, handle.session) && activeElement(doc) === item) {
     const mark: ListOpenFocus = { element: item, origin };
     data[LIST_OPEN_FOCUS_KEY] = mark;
+    // The popup's focus manager records the origin as it attaches, but the page's first popup can close before its module
+    // has loaded. A dialog its item opened then still finds the trigger to return the focus to.
+    if (previous === undefined) {
+      addPreviouslyFocusedElement(origin);
+    }
   }
 }
 
@@ -2977,20 +3382,101 @@ function focusAndMark(state: ListState, handle: ListHandle, item: HTMLElement): 
 // its render's state without an `openchange`, so the close's sync is not the only place the mark is cleared.
 function clearOpenFocus(session: InteractionSession): void {
   delete session.dataRef.current[LIST_OPEN_FOCUS_KEY];
+  delete session.dataRef.current[LIST_QUEUED_FOCUS_KEY];
+}
+
+// Where the user took the focus while the list's open awaited C#: neither the list nor its focus manager takes it from there.
+// The mark outlasts a server that is seconds behind, and the attaches that follow the open once it answers again.
+function noteMovedOn(state: ListState, handle: ListHandle, to: Element, follows = false): void {
+  const data = handle.session.dataRef.current;
+  const mark: ListMovedOn = { to, follows };
+  data[LIST_MOVED_ON_KEY] = mark;
+  state.movedOnBound?.();
+  state.movedOnBound = handle.channel.whenAnswering(() => {
+    state.movedOnBound = handle.channel.whenAnswering(() => {
+      state.movedOnBound = null;
+      if (data[LIST_MOVED_ON_KEY] === mark) {
+        delete data[LIST_MOVED_ON_KEY];
+      }
+    });
+  });
+}
+
+// Issue 551 (the owner's decision of 2026-12-19: follow Base UI): the open's item focus of a list mounted before the open is
+// queued in Base UI's commit, before the popup's initial focus, which takes its place. Where that focus was queued first (the
+// session hears the open after its render, on Server), the list's gives way to it: to a target the popup named, or to an
+// element other than the items. Asked once per open, by its first item focus; a key pressed since the open is the user's.
+function yieldsToInitialFocus(state: ListState, data: SessionData): boolean {
+  const opening = state.openFocusActs !== null && state.openFocusActs === state.acts;
+  state.openFocusActs = null;
+  const initial = data[POPUP_INITIAL_FOCUS_KEY] as PopupInitialFocus | undefined;
+  return opening && !state.mountedByOpen && initial !== undefined && (initial.custom || !elementsOf(state).includes(initial.element as HTMLElement));
+}
+
+// ADR 04 Amendments 2026-12-24, "a list that is about to close takes no focus": Base UI has closed the list by then. On Server its open can
+// come with the close on its way: the focus that would enter it waits for C#'s answer, as the popup's initial focus does
+// (`focus-manager`), and moves only if the list stays and nothing has moved it meanwhile. So does the focus of a list opened again
+// before the page has shown the end of its closing (`watchReopen`).
+function awaitsStay(state: ListState, handle: ListHandle, item: HTMLElement): boolean {
+  const { session } = handle;
+  const doc = ownerDocument(item);
+  const from = activeElement(doc);
+  if (contains(state.floating?.element ?? null, from)) {
+    return false;
+  }
+  // C#'s close came before the frame.
+  if (!isOpen(state, session)) {
+    return true;
+  }
+  const land = (): void => {
+    if (item.isConnected && isOpen(state, session) && activeElement(doc) === from && !hasMovedOn(session)) {
+      focusAndMark(state, handle, item);
+    }
+  };
+  if (isSessionCloseInFlight(session)) {
+    const stop = subscribeCloseSettled(session, () => {
+      if (!isSessionCloseInFlight(session)) {
+        stop();
+        land();
+      }
+    });
+    return true;
+  }
+  if (state.stopReopenWatch !== null) {
+    state.focusBehindReopen = land;
+    return true;
+  }
+  // ADR 04 Amendments 2026-12-25, "a list opened again as its closing ends": the popup is still `hidden`, and its `transitions` handle
+  // shows it in an observer of the open's batch. On WebAssembly the session hears the open in the same task, before that observer.
+  if (closest(item, '[hidden]') !== null) {
+    queueMicrotask(land);
+    return true;
+  }
+  return false;
 }
 
 // useListNavigation.ts:330-371 `focusItem`: the queued focus of CMP-ALG-23/ALG-31 and the scroll of CMP-STA-34.
 function focusItem(state: ListState, handle: ListHandle): void {
   state.focusFrame.cancel();
   const virtual = handle.list().virtual === true;
+  const data = handle.session.dataRef.current;
+  const replaced = state.index >= 0 && yieldsToInitialFocus(state, data);
   const runFocus = (item: HTMLElement): void => {
-    if (!virtual) {
+    if (!virtual && !replaced) {
       // Issue 433: the gate focuses the item itself, so it can mark only a focus that landed; `enqueueFocus` then focuses
       // nothing more.
       const shouldFocus = (): boolean => {
-        focusAndMark(state, handle, item);
+        state.focusWaits = false;
+        delete data[LIST_QUEUED_FOCUS_KEY];
+        if (!hasMovedOn(handle.session) && !awaitsStay(state, handle, item)) {
+          focusAndMark(state, handle, item);
+        }
         return false;
       };
+      state.focusWaits = true;
+      if (state.mountedByOpen) {
+        data[LIST_QUEUED_FOCUS_KEY] = true;
+      }
       state.cancelQueuedFocus = enqueueFocus(item, { sync: state.forceSyncFocus, preventScroll: true, shouldFocus });
     }
   };
@@ -3030,6 +3516,7 @@ function commitHighlight(state: ListState, handle: ListHandle, next: number | nu
     return;
   }
   state.activeIndex = next;
+  state.focusLeft = false;
   // Decision 6's revision rule (ADR 04 Amendments 2026-11-18; MNU-STA-19, issue 271): a highlight an event commits is an act,
   // counted here, where it takes effect, since its report can wait for the registry (below); every report carries the
   // count, and C# stamps the highest it received on its next highlight request.
@@ -3082,12 +3569,12 @@ function navigateTo(state: ListState, handle: ListHandle, event?: Event): void {
 // commit. While the session stays open, the wait ends with the batch that shows the list: C# renders the attributes that
 // hide it on the list or an ancestor (a closed Positioner's `hidden`), so an attribute change there is where visibility
 // can change. The observer runs in the microtask after the batch, before paint; a close or a later wait stops it.
-function waitForShow(state: ListState, handle: ListHandle, element: Element, then: () => void): void {
+function waitForShow(state: ListState, handle: ListHandle, element: Element, shown: () => boolean, then: () => void): void {
   state.stopWaitForShow?.();
   const observer = new MutationObserver(() => {
     if (!isOpen(state, handle.session) || state.floating?.element !== element) {
       stop();
-    } else if (isElementVisible(element)) {
+    } else if (shown()) {
       stop();
       then();
     }
@@ -3109,6 +3596,7 @@ function waitForShow(state: ListState, handle: ListHandle, element: Element, the
 // useListNavigation.ts:407-477 for one value of `activeIndex`: the item focus while open, and the initial sync.
 function syncActiveIndex(state: ListState, handle: ListHandle, activeIndex: number | null): void {
   const list = handle.list();
+  endAwaitingItem(state);
   if (!enabledOf(list)) {
     return;
   }
@@ -3137,11 +3625,16 @@ function syncActiveIndex(state: ListState, handle: ListHandle, activeIndex: numb
       // The keys held for the list replay after this sync, as Base UI's keys follow the open's commit; while it waits for
       // the list, the replay waits with it.
       const sync = {};
+      let waited = state.initialSync !== null;
       state.initialSync = sync;
       const done = (): void => {
         if (state.initialSync === sync) {
           state.initialSync = null;
-          replayHeldKeys(state, handle.session);
+          // A sync that waited for nothing is followed by its caller's replay. A key that ran inside it, the arrow that leaves for
+          // the trigger, had the open's first highlight and its queued focus made again.
+          if (waited) {
+            replayHeldKeys(state, handle.session);
+          }
         }
       };
       const waitForListPopulated = (): void => {
@@ -3162,13 +3655,15 @@ function syncActiveIndex(state: ListState, handle: ListHandle, activeIndex: numb
           runs += 1;
           return;
         }
-        // The search below skips invisible items, so a hidden list waits for the batch that shows it (waitForShow).
-        if (!isOpen(state, handle.session)) {
+        // The search below skips invisible items, so a hidden list waits for the batch that shows it (waitForShow). A selected
+        // index that arrived during a wait has the highlight, as it has when it is there from the start.
+        if (!isOpen(state, handle.session) || selectedIndexOf(handle.list()) != null) {
           done();
           return;
         }
-        if (state.floating && !isElementVisible(state.floating.element)) {
-          waitForShow(state, handle, state.floating.element, waitForListPopulated);
+        const list = state.floating?.element;
+        if (list && !isElementVisible(list)) {
+          waitForShow(state, handle, list, () => isElementVisible(list), waitForListPopulated);
           return;
         }
         const current = handle.list();
@@ -3183,12 +3678,38 @@ function syncActiveIndex(state: ListState, handle: ListHandle, activeIndex: numb
         done();
       };
       waitForListPopulated();
+      waited = true;
     }
   } else if (!isIndexOutOfListBounds(elements, activeIndex)) {
     state.index = activeIndex;
     focusItem(state, handle);
     state.forceScrollIntoView = false;
+  } else {
+    awaitItem(state, handle, activeIndex);
   }
+}
+
+/** How long the items of the render a highlight came with take to register on WebAssembly, at most. */
+const ITEM_WAIT_MS = 200;
+
+// ADR 04 Amendments 2026-12-31, "a highlight that comes before its item": Base UI's highlight and the items of its render are one commit. Here
+// the highlight can reach the list before those items have registered, on Server a round trip before. An index past the end of the items that
+// C# rendered stays unfollowed, whatever is added later.
+function awaitItem(state: ListState, handle: ListHandle, index: number): void {
+  state.awaitedIndex = index;
+  const end = (): void => endAwaitingItem(state);
+  if (handle.channel.synchronous) {
+    const timer = setTimeout(end, ITEM_WAIT_MS);
+    state.stopAwaitingItem = () => clearTimeout(timer);
+  } else {
+    state.stopAwaitingItem = handle.channel.whenAnswering(end, true);
+  }
+}
+
+function endAwaitingItem(state: ListState): void {
+  state.stopAwaitingItem?.();
+  state.stopAwaitingItem = null;
+  state.awaitedIndex = null;
 }
 
 // The effects that follow an open change or the floating element's mount or unmount (useListNavigation.ts:374-547).
@@ -3205,24 +3726,43 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
   handle.session.dataRef.current.orientation = orientationOf(list);
   // :378-387, CMP-STA-38: Base UI's effect runs when `open` or `focusItemOnOpen` changes, so a sync while the list stays
   // closed (a close's unmount that lands after the next opening key) keeps the key and the trigger's focus-on-open value.
+  // The value a menu's earlier open had can go with that unmount: the key belongs to the open that awaits C#. So does what a virtual click
+  // that asked for it says of the first item, when the close commits behind it.
   const focusItemOnOpen = focusItemOnOpenOf(list);
   if (open !== state.previousOpen || focusItemOnOpen !== state.previousFocusItemOnOpen) {
-    if (!open) {
+    if (!open && (open !== state.previousOpen || openingTriggerOf(handle.session) === null)) {
       state.key = null;
     }
     if (!open || focusItemOnOpen !== 'auto') {
-      state.focusItemOnOpen = focusItemOnOpen;
+      state.focusItemOnOpen = open ? focusItemOnOpen && !isFocusOnOpenOver(handle, focusItemOnOpen) : focusItemOnOpenBehindClick(handle.session, list);
     }
   }
   state.previousFocusItemOnOpen = focusItemOnOpen;
+  const movedOn = handle.session.dataRef.current[LIST_MOVED_ON_KEY] as ListMovedOn | undefined;
+  if (movedOn && open !== state.previousOpen) {
+    if (!open) {
+      // The popup is on the page until the close's batch, and its focus manager reads the mark until then.
+      movedOn.closed = true;
+    } else if (movedOn.closed) {
+      delete handle.session.dataRef.current[LIST_MOVED_ON_KEY];
+    }
+  }
   if (!open) {
     clearOpenFocus(handle.session);
     // A close ends a wait to show (CMP-ALG-24's dated note), so the open it belonged to runs no search later.
     state.stopWaitForShow?.();
+    state.stopReopenWatch?.();
   }
   // A close or an unmount ends the initial sync that waited for the list, and the held keys' wait for it.
   if (!open || !mounted) {
     state.initialSync = null;
+  }
+  // Base UI's open focuses what it queued last: the item of a list that mounts with the open, the popup's initial focus
+  // over a list that was there before (FLT-FOC-06's notes of 2026-11-30 and 2026-12-17).
+  state.mountedByOpen = open && (!state.previousMounted || (state.previousOpen && state.mountedByOpen));
+  if (open && !state.previousOpen) {
+    state.openFocusActs = state.acts;
+    watchReopen(state, handle);
   }
   if (enabledOf(list)) {
     // :389-403, CMP-STA-33
@@ -3246,7 +3786,9 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
   // after the pointer leaves the child.
   if (enabledOf(list) && !mounted && list.virtual !== true && state.previousMounted) {
     const parentId = handle.session.node.parentId;
-    const parent = parentId ? getSession(parentId)?.floatingElement : null;
+    const around = parentId ? getSession(parentId) : undefined;
+    // Base UI's Dialog joins no popup tree, so a list in a dialog has no parent there (the scenario suite, 2026-12-15).
+    const parent = around && !isDialogSession(around) ? around.floatingElement : null;
     const nodes = handle.session.tree.nodesRef.current;
     const focused = activeElement(ownerDocument(handle.session.domReferenceElement ?? parent ?? null));
     const treeContainsFocus = nodes.some((node) => node.context?.elements?.floating != null && contains(node.context.elements.floating, focused));
@@ -3257,8 +3799,27 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
   // :505-508
   state.previousOpen = open;
   state.previousMounted = mounted;
+  // An initial sync that waits for the list brings the open's focus later; otherwise the open's sync has brought it.
+  if (state.initialSync === null) {
+    state.openFocusActs = null;
+  }
   writeHighlight(state, handle);
   typeaheadOnOpenOrSelectedChange(state, handle);
+}
+
+// ADR 04 Amendments 2026-12-25, "a list's keys before its script": the click that opened the popup came before `checkVirtualMouse` could hear it.
+function focusItemOnOpenBehindClick(session: InteractionSession, list: CompositeListOptions): boolean | 'auto' {
+  const opener = openingEventOf(session);
+  const given = focusItemOnOpenOf(list);
+  return given === 'auto' && opener?.type === 'click' && isVirtualClick(opener as MouseEvent) ? list.virtual !== true : given;
+}
+
+// ADR 04 Amendments 2026-12-26, "a mouse press that opens a filtered menu again": such a menu, the one list under virtual focus that gives the
+// value, says that the keyboard opened it. On Server it takes that back a round trip after the close, and the press behind the close has opened
+// it by then.
+function isFocusOnOpenOver(handle: ListHandle, given: boolean | 'auto'): boolean {
+  const opener = given === true && handle.list().virtual === true && !handle.channel.synchronous ? openingEventOf(handle.session) : undefined;
+  return (opener?.type === 'click' || opener?.type === 'mousedown') && !isVirtualClick(opener as MouseEvent);
 }
 
 function createListState(session: InteractionSession, list: CompositeListOptions): ListState {
@@ -3269,37 +3830,61 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     staleHighlight: false,
     staleMoves: [],
     key: null,
+    keyOnOpenList: null,
     pointerModality: true,
+    pointerAt: null,
     forceSyncFocus: false,
     forceScrollIntoView: false,
-    focusItemOnOpen: focusItemOnOpenOf(list),
+    focusItemOnOpen: focusItemOnOpenBehindClick(session, list),
     emittingOpen: null,
     previousOpen: session.open,
     previousMounted: false,
     previousFocusItemOnOpen: focusItemOnOpenOf(list),
     cancelQueuedFocus: null,
+    focusWaits: false,
+    mountedByOpen: false,
+    openFocusActs: null,
     focusFrame: createFrameSlot(),
     waitFrame: createFrameSlot(),
+    awaitedIndex: null,
+    stopAwaitingItem: null,
     stopWaitForShow: null,
+    stopReopenWatch: null,
+    focusBehindReopen: null,
     floating: null,
     references: new Set(),
     handles: new Set(),
     appliedRevision: 0,
     acts: 0,
+    focusLeft: false,
     heldKeys: [],
     heldOpen: session.open,
-    heldTimer: null,
+    heldBound: null,
+    movedOnBound: null,
+    heldForEnter: 0,
+    heldFromFirst: false,
+    heldForText: false,
+    heldForTrigger: null,
     initialSync: null,
     paddedElements: null,
     reportedIndex: null,
     reportedElement: null,
     descendantTargets: new Set(),
-    typeahead: { text: '', prevIndex: selectedIndexOf(list) ?? -1, matchIndex: null, timer: null, typing: false },
+    typeahead: { text: '', prevIndex: selectedIndexOf(list) ?? -1, matchIndex: null, chosen: null, timer: null, pressedAt: 0, typing: false },
     // FLT-STA-02: the session emits before it applies the state, so the effects read the emitted value.
     onOpenChange: (details) => {
-      // The held keys belong to the open state they were pressed under.
-      if (details.open !== state.heldOpen) {
-        dropHeldKeys(state);
+      // The held keys belong to the open state they were pressed under. A close that comes while C# has a typed text still to
+      // answer is an earlier text's, and the keys are for the open that text asks for (the review of 2026-12-17). So are those
+      // behind a press that opens the list again, whose earlier close commits now (ADR 04 Amendments 2026-12-24).
+      const earlier = !details.open && (state.heldForText || ((session.open || details.closes === true) && openingTriggerOf(session) !== null));
+      if (details.open !== state.heldOpen && !earlier) {
+        if (!details.open && !session.open && details.closes !== true) {
+          // A controlled `Open` the application left closed: no popup closed, the open was refused, as by a cancel. A popup C#
+          // opened and closed again before the page heard of either did close, and its keys go with it.
+          queueMicrotask(() => state.onOpenDeclined());
+        } else {
+          dropHeldKeys(state);
+        }
       }
       const handle = currentHandle(state);
       if (!handle) {
@@ -3311,10 +3896,37 @@ function createListState(session: InteractionSession, list: CompositeListOptions
       } finally {
         state.emittingOpen = null;
       }
+      // The keys pressed while the open awaited C#: a list that was mounted all along is ready with the session's update.
+      if (details.open && (state.heldKeys.length > 0 || placementOf(state, handle) !== null)) {
+        if (state.heldKeys.length > 0) {
+          boundHeldKeys(state, handle);
+        }
+        queueMicrotask(() => {
+          takePlacement(state, handle);
+          replayHeldKeys(state, handle.session);
+        });
+      }
     },
+    // The second review of the fixes, 2026-12-16: an application can refuse one open and allow the next. The keys pressed for
+    // the refused one act on the closed trigger or input, as they do in Base UI.
+    // Not for an open lost with the connection: seconds later they would open the list and choose an item unseen.
+    onOpenDeclined: (lost = false) => {
+      if (state.heldOpen) {
+        const held = state.heldKeys;
+        dropHeldKeys(state);
+        state.heldOpen = false;
+        if (!lost) {
+          runKeys(state, session, held, false);
+        }
+      }
+    },
+    onFocusManaged: () => queueMicrotask(() => replayHeldKeys(state, session)),
   };
   session.events.on('openchange', state.onOpenChange);
+  session.events.on(FOCUS_MANAGED_EVENT, state.onFocusManaged);
+  session.events.on(OPEN_DECLINED_EVENT, state.onOpenDeclined);
   (session.dataRef.current as ListData)[LIST_STATE] = state;
+  session.dataRef.current[LIST_KEPT_KEYS_KEY] = ((to, close) => closeBehindKeptKeys(state, to, close)) satisfies CloseBehindKeptKeys;
   return state;
 }
 
@@ -3323,8 +3935,12 @@ function releaseListState(state: ListState, session: InteractionSession): void {
     return;
   }
   session.events.off('openchange', state.onOpenChange);
+  session.events.off(FOCUS_MANAGED_EVENT, state.onFocusManaged);
+  session.events.off(OPEN_DECLINED_EVENT, state.onOpenDeclined);
   state.focusFrame.cancel();
   state.waitFrame.cancel();
+  endAwaitingItem(state);
+  state.movedOnBound?.();
   dropHeldKeys(state);
   dropStaleMoves(state);
   if (state.typeahead.timer !== null) {
@@ -3333,6 +3949,7 @@ function releaseListState(state: ListState, session: InteractionSession): void {
   state.descendantTargets.clear();
   if ((session.dataRef.current as ListData)[LIST_STATE] === state) {
     delete (session.dataRef.current as ListData)[LIST_STATE];
+    delete session.dataRef.current[LIST_KEPT_KEYS_KEY];
   }
 }
 
@@ -3413,7 +4030,7 @@ function typeaheadOnOpenOrSelectedChange(state: ListState, handle: ListHandle): 
 function typeaheadKeyDown(state: ListState, handle: ListHandle, event: KeyboardEvent): void {
   const list = handle.list();
   const options = list.typeahead;
-  if (!options) {
+  if (!options || (options.awaited === true && options.labels == null)) {
     return;
   }
   const t = state.typeahead;
@@ -3469,7 +4086,7 @@ function typeaheadKeyDown(state: ListState, handle: ListHandle, event: KeyboardE
     setTyping(state, true);
   }
 
-  const selectedIndex = selectedIndexOf(list);
+  const selectedIndex = t.chosen?.answer.received === false ? t.chosen.index : selectedIndexOf(list);
   const isNewSession = t.text === '';
   if (isNewSession) {
     t.prevIndex = selectedIndex ?? state.activeIndex ?? -1;
@@ -3488,10 +4105,14 @@ function typeaheadKeyDown(state: ListState, handle: ListHandle, event: KeyboardE
   if (t.timer !== null) {
     clearTimeout(t.timer);
   }
+  // A character the list held has used up some of its time.
+  t.pressedAt = pressedAtOf(event);
+  const now = performance.now();
+  const heldMs = wasHeldBy(event, now) ? now - t.pressedAt : 0;
   t.timer = setTimeout(() => {
     t.timer = null;
     endTypeaheadSearch(state);
-  }, options.resetMs);
+  }, Math.max(0, options.resetMs - heldMs));
 
   const prevIndex = isNewSession ? (selectedIndex ?? state.activeIndex ?? -1) : t.prevIndex;
   const startIndex = (prevIndex ?? 0) + 1;
@@ -3516,7 +4137,25 @@ function onTypeaheadMatch(state: ListState, handle: ListHandle, index: number, e
     return;
   }
   const payload: CompositeListMatchReport = { index, event: eventInfo(event) };
-  handle.channel.report(LIST_MATCH_REPORT, payload);
+  const report = handle.channel.report(LIST_MATCH_REPORT, payload);
+  (handle.element as AttachedElement)[listMatchHeard]?.(report);
+  rememberChoice(state, handle, index, report);
+}
+
+// ADR 04 Amendments 2026-12-29, "a new search behind a choice on a closed list": in Base UI the letter's item is the selected one by the
+// next key. On Server its index is a round trip away, and comes ahead of C#'s answer to the letter: until then the next search starts behind
+// the letter's item, and from then on from C#'s, as an application can refuse the choice or make another.
+function rememberChoice(state: ListState, handle: ListHandle, index: number, answer: Delivery): void {
+  if (handle.channel.synchronous) {
+    return;
+  }
+  const chosen = { index, answer };
+  state.typeahead.chosen = chosen;
+  handle.channel.whenLost(answer, () => {
+    if (state.typeahead.chosen === chosen) {
+      state.typeahead.chosen = null;
+    }
+  });
 }
 
 // useTypeahead.ts:205-221: focus leaving the reference and the floating element ends the session.
@@ -3527,10 +4166,21 @@ function typeaheadFocusOut(state: ListState, handle: ListHandle, event: FocusEve
   if (contains(reference, next) || contains(floating, next)) {
     return;
   }
-  // The review of 2026-12-01: a closed list's held characters belong to the focused reference; once focus leaves it, a late
-  // attach must not change the value behind the user's back. An open list's keys end with its close.
-  if (!state.heldOpen) {
-    dropHeldKeys(state);
+  // The popup is on the page before its list's handle says which element it is: until then it is in a portal of its own.
+  const elsewhere = next !== null && (floating !== null || next.closest(`[${PORTAL}]`) === (reference?.closest(`[${PORTAL}]`) ?? null));
+  // In Base UI a closed list's characters have chosen by the time the focus leaves (ADR 04 Amendments 2026-12-24, "a submission waits
+  // for the value a Select posts"). An open list's keys end with its close, and, as Enter is one of
+  // them (the scenario suite's review, 2026-12-16), with a focus that goes elsewhere: before the open's answer no popup can have
+  // taken it, and later a focus that goes nowhere is the page around a modal popup turning inert.
+  if (!state.heldOpen && handle.list().virtual !== true) {
+    keepHeldCharacters(state);
+  } else if (!state.heldOpen || openingTriggerOf(handle.session) !== null || elsewhere) {
+    if (handle.list().virtual === true || next === null) {
+      // An input's popup closes by its focus manager, which hears of every focus that leaves the input.
+      leaveHeldKeys(state);
+    } else if (!closeBehindKeptKeys(state, next, () => requestFocusOutClose(handle, event))) {
+      dropHeldKeys(state);
+    }
   }
   if (handle.list().typeahead) {
     endTypeaheadSearch(state);
@@ -3561,14 +4211,35 @@ function stopDispatch(dispatch: KeyDispatch): void {
   stopEvent(dispatch.event);
 }
 
-function requestOpen(handle: ListHandle, open: boolean, reason: 'list-navigation' | 'focus-out', event: KeyboardEvent, trigger: Element | null): void {
+function requestFocusOutClose(handle: ListHandle, event: KeyboardEvent | FocusEvent): Delivery {
+  noteCloseRequest(handle.session);
+  return requestListClose(handle.session, handle.channel, 'focus-out', () => requestOpen(handle, false, 'focus-out', event, null)!);
+}
+
+// ADR 04 Amendments 2026-12-26, "the keys behind a Shift+Tab out of a list": the list is open until C# answers, and the next key met it so on
+// the trigger. One more Tab goes on from there at once, as the browser's own, unless it meets a focus guard that nothing listens to yet.
+function holdKeysBehindShiftTab(state: ListState, handle: ListHandle, close: Delivery): void {
+  if (!handle.channel.synchronous) {
+    const trigger = referenceElementOf(state, handle.session) ?? openingTriggerOf(handle.session);
+    const awaitsGuard = (backwards: boolean): boolean => awaitsTriggerHandle((backwards ? trigger?.previousElementSibling : trigger?.nextElementSibling) ?? null, trigger);
+    const hold = holdKeysBehindReturn(handle.session, () => !close.received, ({ key, shiftKey }) => key !== TAB || awaitsGuard(shiftKey));
+    handle.channel.whenLost(close, hold.drop);
+  }
+}
+
+function requestOpen(handle: ListHandle, open: boolean, reason: 'list-navigation' | 'focus-out', event: KeyboardEvent | FocusEvent, trigger: Element | null): Delivery | null {
   const payload: CompositeListOpenRequestReport = {
     open,
     reason,
     event: eventInfo(event),
     triggerId: trigger?.id || null,
   };
-  handle.channel.report(LIST_OPEN_REQUEST_REPORT, payload);
+  const send = () => handle.channel.report(LIST_OPEN_REQUEST_REPORT, payload);
+  if (open && trigger !== null) {
+    requestListOpen(handle.session, trigger, handle.channel, send);
+    return null;
+  }
+  return send();
 }
 
 // `commonOnKeyDown` (useListNavigation.ts:550-683).
@@ -3616,10 +4287,17 @@ function commonKeyDown(state: ListState, handle: ListHandle, dispatch: KeyDispat
     // Issue 457 (MBR §16 Q4): the return element's focus can reopen a bar menu in this task, a reopen React's batching
     // collapses, so the session hears of the close request first, as on the Shift+Tab path (issue 372).
     noteCloseRequest(handle.session);
-    requestOpen(handle, false, 'list-navigation', event, null);
+    const close = requestOpen(handle, false, 'list-navigation', event, null)!;
     const returnElement = handle.returnFocusElement() ?? referenceElementOf(state, handle.session);
     if (isHTMLElement(returnElement)) {
       returnElement.focus();
+    }
+    if (!handle.channel.synchronous) {
+      // On Server the submenu is open until C# answers: the key that opens it again met it so, and was lost.
+      const parentOrientation = parentOrientationOf(handle);
+      const reopens = ({ key }: KeyboardEvent): boolean => key === 'Enter' || key === ' ' || isCrossOrientationOpenKey(key, parentOrientation, rtl);
+      const hold = holdKeysBehindReturn(handle.session, () => !close.received, reopens);
+      handle.channel.whenLost(close, hold.drop);
     }
     return;
   }
@@ -3717,8 +4395,9 @@ function commonKeyDown(state: ListState, handle: ListHandle, dispatch: KeyDispat
 function triggerKeyDown(state: ListState, handle: ListHandle, dispatch: KeyDispatch): void {
   const event = dispatch.event;
   const list = handle.list();
-  const currentTarget = handle.element;
-  const currentOpen = isOpen(state, handle.session);
+  const currentTarget: AttachedElement = handle.element;
+  // ADR 04 Amendments 2026-12-25, "an arrow behind the key that closes a filterable submenu": the arrow is the parent menu's.
+  const currentOpen = isOpen(state, handle.session) && currentTarget[filterListens]?.() !== true;
   state.pointerModality = false;
 
   const orientation = orientationOf(list);
@@ -3740,8 +4419,10 @@ function triggerKeyDown(state: ListState, handle: ListHandle, dispatch: KeyDispa
     return;
   }
 
-  // CMP-KEY-21: the key the open's initial highlight reads.
-  if (isNavigationKey) {
+  // CMP-KEY-21: the key the open's initial highlight reads. ADR 04 Amendments 2026-12-25, "the key that closed a list": an Enter that chose
+  // on WebAssembly has closed the list by now, and opens none.
+  const closedTheList = !currentOpen && state.keyOnOpenList === event;
+  if (isNavigationKey && !closedTheList) {
     const isParentMainKey = isMainOrientationKey(event.key, parentOrientation);
     state.key = list.nested && isParentMainKey ? null : event.key;
   }
@@ -3810,15 +4491,12 @@ function isKeptNavigationKey(event: KeyboardEvent, list: CompositeListOptions, r
 // open's initial highlight, while the same open state lasts.
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The most keys a list holds; a key past it drops them all, as a key the list cannot hold does. */
+/** The most keys a list holds before the repeats of a key that types nothing no longer join them. */
 const MAX_HELD_KEYS = 64;
 
-// The review of 2026-12-01: an attach or an order report that never comes (lost, or a list no render shows) must not hold
-// the keys for ever. Past this bound, counted from the first key held, the held keys run as they would have without the
-// hold: against the list as it is. ADR 01 measures the attach at up to 1,246 ms at 150 ms one way; the bound leaves room
-// for slower circuits and ends only a wait that has gone wrong.
-/** The longest the held keys wait for their list, in milliseconds. */
-const HELD_KEYS_LIMIT_MS = 5_000;
+// The marker of the focus guards a portal renders beside the trigger.
+const FOCUS_GUARD = 'data-base-ui-focus-guard';
+const PORTAL = 'data-base-ui-portal';
 
 // Keys pressed alone to modify the next one: they neither join the held keys nor drop them (Shift before a capital).
 const MODIFIER_ONLY_KEYS: ReadonlySet<string> = new Set([...MODIFIER_KEYS, 'AltGraph', 'CapsLock', 'Dead']);
@@ -3829,64 +4507,449 @@ function isTypeaheadCharacter(event: KeyboardEvent): boolean {
 }
 
 /**
- * The open state under which a reference holds the list's keys, or `null` while it holds none: the list is open and its
- * floating handle has not attached; or the list mounts while closed (Select), its typeahead reads the registered items'
- * labels, and its floating handle has not attached or its family has not applied the first order (the selected index the
- * search starts from).
+ * The open state under which the list's handles hold its keys, or `null` while they hold none: an open this trigger asked
+ * for awaits C# (any part's, for a virtual list, whose input keeps the focus, and for the popup, which shows and takes the
+ * focus before the open arrives when it was kept mounted); the list is open and its floating handle has not attached, or,
+ * for a list that mounts while closed (Select), its family has not applied the first order, whose selected index the keys
+ * start from; or such a list is closed in the same state and its typeahead reads the registered items' labels. Nothing is
+ * held for an open that Escape took back: the next key is the closed trigger's.
  */
 function holdingOpenOf(state: ListState, handle: ListHandle): boolean | null {
+  if (isOpenTakenBack(handle.session)) {
+    return null;
+  }
+  const opening = openingTriggerOf(handle.session);
+  if (opening !== null && (opening === handle.element || handle.element === state.floating?.element || handle.list().virtual === true)) {
+    return true;
+  }
+  if (state.heldForTrigger !== null) {
+    return state.heldOpen;
+  }
+  const waits = state.floating === null || state.floating.awaitsOrder() || (state.heldForText && state.heldKeys.length > 0);
   if (isOpen(state, handle.session)) {
-    return state.floating === null ? true : null;
+    return waits || awaitsPositioner(state, handle) || state.floating!.awaitsItems() || awaitsPopupFocus(state, handle) || state.stopReopenWatch !== null || isLeftClosed(state.floating!.element) || placementOf(state, handle)?.awaited() === true ? true : null;
   }
   const list = handle.list();
   if (list.mountsWhileClosed !== true || list.typeahead == null || list.typeahead.labels != null) {
     return null;
   }
-  return state.floating === null || state.floating.awaitsOrder() ? false : null;
+  return waits ? false : null;
 }
+
+// ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches": Base UI's popup has the
+// focus from the open's commit. Until then the trigger has it, which acts on some of the popup's keys and not on others, and a bar on
+// Home and End. A highlighted item takes the focus itself, and a submenu's trigger keeps it.
+const awaitsPopupFocus = (state: ListState, handle: ListHandle): boolean =>
+  state.activeIndex === null && handle.element !== state.floating?.element && handle.list().virtual !== true && awaitsFocusManager(handle.session, handle.list().nested === true);
+
+// The trigger of a bar's menu that opened again in place keeps the focus, and of its keys only an ArrowDown and a character reach the list.
+const isTriggersKey = (state: ListState, handle: ListHandle, event: KeyboardEvent): boolean =>
+  state.heldKeys.length === 0 && event.key !== 'ArrowDown' && event.target === handle.element && handle.element !== state.floating?.element && barMenuFocus(handle.session) === 'trigger';
 
 // What the list makes of a key while it holds them: a navigation key of the open list (stopped, as its navigation stops
 // it), a typeahead character (stopped while open, as useTypeahead.ts:156-160 stops it, and left to the element while
 // closed), a Space that continues a held search (stopped, :143-146), and, once a closed list holds a key, the arrow that
-// opens it, so the open follows the search; `null` for a key the list does not act on.
+// opens it, so the open follows the search, with the Home and End behind it; `null` for a key the list does not act on.
 function heldKindOf(state: ListState, handle: ListHandle, event: KeyboardEvent, open: boolean): { readonly typeahead: boolean; readonly prevent: boolean } | null {
   const list = handle.list();
   const navigates = enabledOf(list);
   // A typed character is the input's own on a typeable reference (Combobox's input), never the typeahead's.
-  if (list.typeahead != null && !isTypeableElement(handle.element) && isTypeaheadCharacter(event)) {
+  // A list that opens has a typeahead where its closed trigger has none (a Select of several values).
+  if ((open || list.typeahead != null) && !isTypeableElement(handle.element) && isTypeaheadCharacter(event)) {
     if (event.key !== ' ') {
       return { typeahead: true, prevent: open };
     }
-    return state.heldKeys.at(-1)?.typeahead === true ? { typeahead: true, prevent: true } : null;
+    return continuesHeldSearch(state, handle, event) ? { typeahead: true, prevent: true } : null;
   }
   if (!navigates || event.ctrlKey || event.metaKey || event.altKey) {
     return null;
   }
+  if (open && isTriggersKey(state, handle, event)) {
+    return null;
+  }
   if (open) {
-    return isKeptNavigationKey(event, list, handle.element) ? { typeahead: false, prevent: true } : null;
+    // A list that takes the focus hears every arrow on its highlighted item, which may open a submenu or leave for the next
+    // menu of a bar; an input keeps the arrows that move its caret.
+    const kept = isKeptNavigationKey(event, list, handle.element) || (list.virtual !== true && event.key.startsWith('Arrow'));
+    return kept ? { typeahead: false, prevent: true } : null;
   }
   const opens = state.heldKeys.length > 0 && !list.nested && list.openOnArrowKeyDown !== false && isMainOrientationKey(event.key, list.triggerOrientation ?? orientationOf(list));
-  return opens ? { typeahead: false, prevent: true } : null;
+  // On the closed trigger Home and End do nothing; behind the key that opens the list they are the list's.
+  const movesInList = isEdgeKey(event) && canOpenBehindCharacters(state);
+  return opens || movesInList ? { typeahead: false, prevent: true } : null;
+}
+
+// Whether a Space comes behind a held character, within the reset time of its search.
+function continuesHeldSearch(state: ListState, handle: ListHandle, event: KeyboardEvent): boolean {
+  const last = state.heldKeys.at(-1);
+  if (event.key !== ' ' || last?.typeahead !== true) {
+    return false;
+  }
+  const resetMs = handle.list().typeahead?.resetMs;
+  return resetMs == null || pressedAtOf(event) - pressedAtOf(last.event) < resetMs;
+}
+
+// Whether a closed list holds keys. The first is always a character, which chooses once the list has its items.
+const holdsClosed = (state: ListState): boolean => !state.heldOpen && state.heldKeys.length > 0;
+
+const isEdgeKey = ({ key }: KeyboardEvent): boolean => key === HOME || key === END;
+
+// Whether one of them, behind the characters, opens it.
+const opensBehindCharacters = (state: ListState): boolean => holdsClosed(state) && state.heldKeys.some(({ event, typeahead }) => !typeahead && !isEdgeKey(event));
+
+// Whether one of them can. A Space opens it where the letters before it match nothing: only the items tell.
+const canOpenBehindCharacters = (state: ListState): boolean => opensBehindCharacters(state) || (holdsClosed(state) && state.heldKeys.some(({ event }) => event.key === ' '));
+
+// Whether a key a closed list held is a Space whose search has ended by its turn, as its letters matched nothing: it is the trigger's own
+// then, and opens the list. Only the items tell. On another element than a native button each Space opens it, as in Base UI (runKeys).
+const opensAsTrigger = (state: ListState, { handle, event, typeahead, opensNothing }: HeldKey): boolean =>
+  typeahead && event.key === ' ' && !state.heldOpen && state.typeahead.text === '' && opensNothing !== true && isButtonElement(handle.element);
+
+// ADR 04 Amendments 2026-12-24, "what opens a closed list waits for the letters before it": in Base UI the letters have chosen, and the list
+// opens on that item. The keys that follow act on the open list, and an Escape or a Tab leaves it.
+function holdBehindCharacters(state: ListState, handle: ListHandle, event: KeyboardEvent, activates: boolean): boolean {
+  if (!holdsClosed(state) || event.target !== handle.element || holdingOpenOf(state, handle) !== false) {
+    return false;
+  }
+  // A Space behind a character continues its search, and a Tab or an Escape there leaves the closed list as it is. An Escape behind such a
+  // Space waits all the same: it closes the list where the Space opens it.
+  const opens = activates && !continuesHeldSearch(state, handle, event);
+  const leaves = event.key === 'Escape' ? canOpenBehindCharacters(state) : event.key === TAB && opensBehindCharacters(state);
+  if (!opens && !leaves) {
+    return false;
+  }
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.key === ' ') {
+    preventSpaceClick(handle.element, event);
+  }
+  const run = (held: KeyboardEvent): void => {
+    if (state.heldOpen && state.floating !== null) {
+      replayOnHighlight(state, held);
+    } else {
+      replayOn(handle.element, state, held);
+    }
+  };
+  pushHeldKey(state, { handle, event, run, followers: [], typeahead: false });
+  return true;
+}
+
+// Whether a key the open list cannot hold drops the keys it holds, as their replay would follow it: one that closes the list
+// or leaves it, and on an input a typed character, which changes the items the keys would move over, and an arrow that is not the list's,
+// which can leave the input for a chip. Enter is the input's own, and waits there for the query. Another key, such as PageDown, does nothing
+// to a list in Base UI either: nor do Home and End in an input, which move the caret alone (ComboboxInput.tsx:335-349), nor a shortcut, and
+// what that does to the text the text itself tells (the review of 2026-12-23: the Enter behind the dropped keys met no highlight and submitted
+// the form).
+// Issue 541: a deletion is left to the text it makes, which the input tells of (expectListOpen): one that empties the input
+// keeps the highlight under autoHighlight, so the keys before it keep their place.
+function dropsHeldKeys(event: KeyboardEvent, list: CompositeListOptions): boolean {
+  if (list.virtual === true) {
+    const changes = event.key === 'Escape' || event.key === TAB || Array.from(event.key).length === 1 || event.key.startsWith('Arrow');
+    return changes && !event.ctrlKey && !event.metaKey && !event.altKey && !isComposingKey(event);
+  }
+  return event.key === TAB || event.key === 'Escape';
+}
+
+// Issue 540: in Base UI the keys pressed after the one that opens a list meet the open list in order, so an Escape behind them
+// closes what they left, such as the next menu of a bar an arrow switched to. Behind the keys an open list holds, an Escape
+// waits with them, wherever it is pressed: the popup's dismissal asks first (setEscapeKeyHolder), as it hears the trigger's
+// keydown before the list does. It is stopped until it runs, as a new keydown where the focus is then; the keys behind it
+// wait for its close (holdBehindEscape). With no key held, it takes the open back at once, as before.
+function holdEscapeBehindKeys(state: ListState, event: KeyboardEvent): boolean {
+  return event.key === 'Escape' && holdBehindKeys(state, event);
+}
+
+// Holds an Escape or a Tab behind the keys an open list holds.
+function holdBehindKeys(state: ListState, event: KeyboardEvent): boolean {
+  const last = state.heldKeys.at(-1);
+  return last !== undefined && holdForList(state, last.handle, event);
+}
+
+// Holds an Escape or a Tab for the open list.
+function holdForList(state: ListState, handle: ListHandle, event: KeyboardEvent): boolean {
+  if (
+    !state.heldOpen ||
+    isComposingKey(event) ||
+    replayedKeys.get(event)?.list === state ||
+    handle.list().virtual === true ||
+    state.heldKeys.some((held) => held.event === event)
+  ) {
+    return false;
+  }
+  if (event.key === TAB) {
+    event.preventDefault();
+  }
+  event.stopImmediatePropagation();
+  const run = (held: KeyboardEvent): void => {
+    if (state.floating === null) {
+      replayOn(handle.element, state, held);
+    } else {
+      // The focus that comes back from a bar's menu opens it again: a menu that a press opened gives its popup the focus a moment later.
+      if (held.key === TAB && state.activeIndex === null && barMenuFocus(handle.session) === 'popup') {
+        enqueueFocus(state.floating.element, { sync: true, preventScroll: true });
+      }
+      replayOnHighlight(state, held);
+    }
+  };
+  pushHeldKey(state, { handle, event, run, followers: [], typeahead: false });
+  return true;
 }
 
 // Drops the held keys and their bound.
 function dropHeldKeys(state: ListState): void {
   state.heldKeys = [];
-  if (state.heldTimer !== null) {
-    clearTimeout(state.heldTimer);
-    state.heldTimer = null;
+  state.heldForEnter = 0;
+  state.heldBound?.();
+  state.heldBound = null;
+  if (state.heldForTrigger !== null) {
+    delete state.heldForTrigger[submenuArrival];
+    state.heldForTrigger = null;
   }
 }
 
+// Drops the keys a closed list holds as the focus leaves it, but not the characters before the key that opens it: those choose.
+function keepHeldCharacters(state: ListState): void {
+  const opens = state.heldKeys.findIndex((key) => !key.typeahead);
+  if (opens !== -1) {
+    state.heldKeys.length = opens;
+  }
+  for (const key of state.heldKeys) {
+    key.opensNothing = true;
+  }
+  const last = state.heldKeys.at(-1);
+  if (last === undefined) {
+    dropHeldKeys(state);
+  } else {
+    last.endsSearch = true;
+  }
+}
+
+// Drops the held keys as the focus leaves the list, but not those an Enter closed.
+function leaveHeldKeys(state: ListState): void {
+  if (state.heldForEnter === 0) {
+    dropHeldKeys(state);
+  } else {
+    state.heldKeys.length = Math.min(state.heldKeys.length, state.heldForEnter);
+  }
+}
+
+// The focus left a list that still has to run an Enter pressed before: in Base UI the item ran first, and then the list closed.
+// The list closes behind that key, once, whoever asks, and takes no focus from where the person is.
+function closeBehindKeptKeys(state: ListState, to: Element | null, close: () => void): boolean {
+  // The keys that wait at the input come behind the list's own, and can hand it an Enter to hold.
+  const behindOwn = (): void => {
+    if (!closeBehindKeptKeys(state, null, close)) {
+      close();
+    }
+  };
+  const waiting = Array.from(state.handles).find((handle) => (handle.element as AttachedElement)[ownKeysClose]?.(behindOwn) === true);
+  if (waiting !== undefined) {
+    if (to !== null) {
+      noteMovedOn(state, waiting, to, true);
+    }
+    return true;
+  }
+  if (state.heldForEnter === 0) {
+    return false;
+  }
+  leaveHeldKeys(state);
+  const last = state.heldKeys.at(-1)!;
+  if (last.closes === undefined) {
+    last.closes = close;
+    last.followers.push(() => close());
+  }
+  if (to !== null) {
+    noteMovedOn(state, last.handle, to, true);
+  }
+  return true;
+}
+
+// C# attaches the handles of an open's parts one after another, the list's before those of the submenu triggers in it. A key
+// that opens the submenu reached nothing there, and the next ones ran on the parent menu. C# names the triggers: an item of
+// the application can carry their attributes too.
+// The submenu trigger a key is about to open, when it does not listen yet.
+function silentSubmenuTrigger(state: ListState, event: KeyboardEvent): AttachedElement | null {
+  const item: AttachedElement | null | undefined = elementsOf(state)[state.activeIndex ?? -1];
+  const opens = event.key === 'Enter' || event.key === ' ' || event.key.startsWith('Arrow');
+  return opens && item && !listensAsSubmenuTrigger(item) && state.floating?.opensSubmenu(item) ? item : null;
+}
+
+const listensAsSubmenuTrigger = (trigger: AttachedElement): boolean => trigger[listKeyHold] !== undefined && (trigger[opensByFilter] !== true || trigger[filterListens] !== undefined);
+
+/**
+ * Tells the parent menu's list that the handle which opens a filterable submenu from its trigger listens, so the keys held for it go on.
+ * @param trigger The submenu's trigger.
+ * @param closing Whether a key has closed the submenu, which its session hears of later on Server.
+ * @returns Takes it back.
+ */
+export function noteFilterTriggerListens(trigger: HTMLElement, closing: () => boolean): () => void {
+  const element: AttachedElement = trigger;
+  element[filterListens] = closing;
+  if (listensAsSubmenuTrigger(element)) {
+    element[submenuArrival]?.();
+  }
+  return () => {
+    delete element[filterListens];
+  };
+}
+
+// Holds the list's keys until that trigger listens, then goes on with them.
+function holdForTrigger(state: ListState, session: InteractionSession, trigger: AttachedElement): void {
+  state.heldForTrigger = trigger;
+  trigger[submenuArrival] = () => {
+    const held = state.heldKeys;
+    dropHeldKeys(state);
+    if (state.heldOpen === isOpen(state, session)) {
+      runKeys(state, session, held, false);
+    }
+  };
+}
+
 // Holds one more key; the first starts the bound on the wait.
-function pushHeldKey(state: ListState, key: HeldKey): void {
+// What the person presses always joins. The repeats of a key held down come by themselves, and past the limit they are left out (`false`).
+function pushHeldKey(state: ListState, key: HeldKey): boolean {
+  if (state.heldKeys.length >= MAX_HELD_KEYS && isIdleRepeat(key.event)) {
+    return false;
+  }
+  noteHeldKey(key.event);
   state.heldKeys.push(key);
-  if (state.heldTimer === null) {
-    const session = key.handle.session;
-    state.heldTimer = setTimeout(() => {
-      state.heldTimer = null;
-      runHeldKeys(state, session, true);
-    }, HELD_KEYS_LIMIT_MS);
+  setEscapeKeyHolder(key.handle.session, (event) => holdEscapeBehindKeys(state, event));
+  if (state.heldBound === null) {
+    boundHeldKeys(state, key.handle);
+    awaitsShow(state, key.handle.session);
+  }
+  return true;
+}
+
+// Holds the keys again that a run of them has not come to, with where their last Enter or Space is: a key that leaves the list closes it behind that one.
+function holdAgain(state: ListState, keys: readonly HeldKey[]): void {
+  for (const key of keys) {
+    if (pushHeldKey(state, key) && activatesItem(key.event)) {
+      state.heldForEnter = state.heldKeys.length;
+    }
+  }
+}
+
+// The review of 2026-12-01: an attach or an order report that never comes (lost, or a list no render shows) must not hold
+// the keys for ever. Past the bound of five seconds, counted from the first key held or from the open when it came later, the
+// held keys run as they would have without the hold: against the list as it is. Not on an open list whose family never applied
+// the items' order (ADR 04 Amendments 2026-12-23): it does not know the chosen item, and they chose one counted from its top; a
+// closed list waits for an order the connection took, which is sent again. ADR 01 measures the attach at up to 1,246 ms
+// at 150 ms one way; the bound ends only a wait that has gone wrong, so a server that is seconds behind puts it off (the second
+// review of the lost answers, 2026-12-17). An open that awaits C# has a bound of its own: the keys wait as long as it does.
+function boundHeldKeys(state: ListState, handle: ListHandle): void {
+  state.heldBound?.();
+  const awaitsItems = state.heldOpen && state.floating?.awaitsItems() === true;
+  state.heldBound = handle.channel.whenAnswering(() => {
+    state.heldBound = null;
+    if (awaitsItems) {
+      state.floating?.passItems();
+      replayHeldKeys(state, handle.session);
+      if (state.heldKeys.length > 0 && state.heldBound === null) {
+        boundHeldKeys(state, handle);
+      }
+      return;
+    }
+    const orderComes = !state.heldOpen && state.floating !== null && state.floating.awaitsOrder() && state.floating.orderUnderWay();
+    if (state.heldForText || orderComes || (state.heldOpen && openingTriggerOf(handle.session) !== null)) {
+      boundHeldKeys(state, handle);
+    } else {
+      runHeldKeys(state, handle.session, true);
+    }
+  }, awaitsItems);
+}
+
+// Whether the page still has the list as its last close left it: the batch of the open takes a Positioner's `hidden` and
+// `data-closed` away together. A list the application's CSS hides, one without items for example, waits for nothing.
+function isLeftClosed(element: Element): boolean {
+  return closest(element, '[hidden][data-closed]') !== null;
+}
+
+// ADR 04 Amendments 2026-12-24, "a list that is about to close takes no focus": or it still has the list of the open before. A close and
+// the open behind it can reach the module ahead of their batches, and the end of the closing hides the list and takes the focus out of
+// it. The keys wait until the page has shown both, or, where one batch held both, until C# has ended the closing.
+function watchReopen(state: ListState, handle: ListHandle): void {
+  state.stopReopenWatch?.();
+  const { session } = handle;
+  const element = state.floating?.element;
+  if (element === undefined || handle.channel.synchronous || !isSessionEnding(session) || closest(element, '[data-open], [data-closed]') === null) {
+    return;
+  }
+  let closed = false;
+  const check = (): void => {
+    const shows = closest(element, '[data-open]') !== null && closest(element, '[hidden]') === null;
+    closed ||= !shows;
+    if (state.floating?.element !== element || !isSessionEnding(session) || (closed && shows)) {
+      const focus = state.focusBehindReopen;
+      stop();
+      focus?.();
+      replayHeldKeys(state, session);
+    }
+  };
+  const observer = new MutationObserver(check);
+  const unsubscribe = onSessionChange(session, check);
+  const stop = (): void => {
+    observer.disconnect();
+    unsubscribe();
+    state.stopReopenWatch = null;
+    state.focusBehindReopen = null;
+  };
+  for (let node: Element | null = element; node !== null; node = node.parentElement) {
+    observer.observe(node, { attributes: true, attributeFilter: ['data-open', 'hidden'] });
+  }
+  state.stopReopenWatch = stop;
+  check();
+}
+
+// An open reaches the module before the batch that shows a list kept mounted, and no key reaches its items before that: the
+// held keys run once it shows. The initial sync's own wait for the same batch ends with their replay too.
+function awaitsShow(state: ListState, session: InteractionSession): boolean {
+  const { floating } = state;
+  if (floating === null || !state.heldOpen || !isOpen(state, session) || (state.stopReopenWatch === null && !isLeftClosed(floating.element))) {
+    return false;
+  }
+  if (state.stopReopenWatch === null && state.stopWaitForShow === null) {
+    waitForShow(state, state.heldKeys[0]!.handle, floating.element, () => !isLeftClosed(floating.element), () => replayHeldKeys(state, session));
+  }
+  return true;
+}
+
+// SEL-POS-10 (ADR 04 Amendments 2026-12-24, "a Select's first highlight comes with its placement"): the placement of the Positioner around
+// the list, where no item is highlighted or selected.
+function placementOf(state: ListState, handle: ListHandle): ListPlacement | null {
+  return state.activeIndex !== null || selectedIndexOf(handle.list()) !== null ? null : placementAround(state);
+}
+
+function placementAround(state: ListState): ListPlacement | null {
+  for (let element: AttachedElement | null = state.floating?.element ?? null; element !== null; element = element.parentElement) {
+    if (element[listPlacement] !== undefined) {
+      return element[listPlacement];
+    }
+  }
+  return null;
+}
+
+// ADR 04 Amendments 2026-12-25, "a list's keys before its script": whether the script of a Select has still to come. Its Positioner hears the
+// clicks on the items, places the list and makes the first highlight. Only a Select's list mounts while closed.
+function awaitsPositioner(state: ListState, handle: ListHandle): boolean {
+  return handle.list().mountsWhileClosed === true && state.floating !== null && placementAround(state) === null;
+}
+
+// Highlights the first item for a placement that did so. It can come before the session's open, after the open's initial highlight
+// began to wait for the items, and before the list knows its items and which one is chosen.
+function takePlacement(state: ListState, handle: ListHandle): void {
+  const { floating } = state;
+  if (floating === null || !isOpen(state, handle.session) || state.initialSync !== null || floating.awaitsOrder()) {
+    return;
+  }
+  const placement = placementAround(state);
+  if (placement?.highlightsFirst !== true) {
+    return;
+  }
+  const settled = state.activeIndex !== null || selectedIndexOf(handle.list()) !== null;
+  // Base UI looks for the first item at the placement (SelectPopup.tsx:396-403): one that comes to an empty list later is not highlighted.
+  if (settled || highlightListEdge(floating.element, 'first', undefined) || floating.element.querySelector(LIST_ITEMS) === null) {
+    placement.highlightsFirst = false;
   }
 }
 
@@ -3924,24 +4987,25 @@ function holdKey(state: ListState, handle: ListHandle, dispatch: KeyDispatch, ru
   const existing = state.heldKeys.find((held) => held.event === event);
   if (existing) {
     existing.run = run;
+    // The other module reports the keys that are its own (Combobox's Enter); this one is the list's.
+    dispatch.stopped ||= heldKindOf(state, handle, event, open)?.prevent === true;
     return true;
   }
   if (MODIFIER_ONLY_KEYS.has(event.key)) {
     return false;
   }
   const kind = heldKindOf(state, handle, event, open);
+  if (kind === null && open && holdEscapeBehindKeys(state, event)) {
+    return true;
+  }
   if (kind === null) {
-    // On the open list a key the list cannot hold drops the held keys, as their replay would follow it (a character typed
-    // into Combobox's input changes the items they would move over); Enter is the element's and its other modules'
-    // (Combobox's input holds it itself) and leaves them in place. A closed list's held characters only wait for its
-    // items, so they survive the keys the list leaves alone, such as the Tab that moves on; an open drops them.
-    if (open && event.key !== 'Enter') {
+    // A closed list's held characters only wait for its items, so they survive the keys the list leaves alone, such as the
+    // Tab that moves on; an open drops them.
+    if (open && event.key === TAB) {
+      leaveHeldKeys(state);
+    } else if (open && dropsHeldKeys(event, handle.list())) {
       dropHeldKeys(state);
     }
-    return false;
-  }
-  if (state.heldKeys.length >= MAX_HELD_KEYS) {
-    dropHeldKeys(state);
     return false;
   }
   const proceeds = kind.typeahead ? typeaheadProceeds(dispatch, handle, event) : proceed(dispatch, handle);
@@ -3951,12 +5015,18 @@ function holdKey(state: ListState, handle: ListHandle, dispatch: KeyDispatch, ru
   if (kind.prevent) {
     stopDispatch(dispatch);
   }
-  pushHeldKey(state, { handle, event, run, followers: [], typeahead: kind.typeahead });
+  if (event.key === ' ') {
+    preventSpaceClick(handle.element, event);
+  }
+  if (pushHeldKey(state, { handle, event, run, followers: [], typeahead: kind.typeahead }) && open && activatesItem(event)) {
+    // A Space behind letters that match nothing is the item's: only the items tell.
+    state.heldForEnter = state.heldKeys.length;
+  }
   return true;
 }
 
 // The hold of a key another module acts on (holdListKey), on the open list only.
-function holdFollowedKey(state: ListState, handle: ListHandle, event: KeyboardEvent, replay: () => void): boolean {
+function holdFollowedKey(state: ListState, handle: ListHandle, event: KeyboardEvent, replay: (open: boolean) => void): boolean {
   if (isComposingKey(event) || holdingOpenOf(state, handle) !== true) {
     return false;
   }
@@ -3964,21 +5034,325 @@ function holdFollowedKey(state: ListState, handle: ListHandle, event: KeyboardEv
   const existing = state.heldKeys.find((held) => held.event === event);
   if (existing) {
     existing.followers.push(replay);
-  } else if (state.heldKeys.length < MAX_HELD_KEYS) {
-    pushHeldKey(state, { handle, event, run: null, followers: [replay], typeahead: false });
   } else {
-    dropHeldKeys(state);
-    return false;
+    pushHeldKey(state, { handle, event, run: null, followers: [replay], typeahead: false });
   }
   stopEvent(event);
   return true;
 }
 
+// The keydowns a list sent again for held ones, which it does not hold a second time. Another list does: a submenu that one
+// of them opened has the rest, as it has them in Base UI's commit.
+const replayedKeys = new WeakMap<KeyboardEvent, { readonly list: ListState; readonly pressedAt: number }>();
+
+// When a key was pressed: for a key sent again, when the held one was.
+function pressedAtOf(event: KeyboardEvent): number {
+  return replayedKeys.get(event)?.pressedAt ?? event.timeStamp;
+}
+
+// Runs a held key on the highlighted item, or on the list when it has none, as a new keydown: the item's own listeners, the
+// list's and the consumer's hear it as they would have heard the held one.
+function replayOnHighlight(state: ListState, event: KeyboardEvent): void {
+  const target = elementsOf(state)[state.activeIndex ?? -1] ?? state.floating?.element;
+  if (target) {
+    replayOn(target, state, event);
+  }
+}
+
+function replayOn(target: HTMLElement, state: ListState, event: KeyboardEvent): void {
+  const { key, code, location, repeat, shiftKey } = event;
+  const again = new (ownerWindow(target).KeyboardEvent)('keydown', { key, code, location, repeat, shiftKey, bubbles: true, cancelable: true, composed: true });
+  replayedKeys.set(again, { list: state, pressedAt: pressedAtOf(event) });
+  noteHeldKeyRun(again, event);
+  endCloseTask();
+  const runs = target.dispatchEvent(again);
+  if (runs && key === TAB) {
+    moveByTab(target, shiftKey);
+  } else if (runs && key === 'Enter' && (isButtonElement(target) || isValidLinkElement(target))) {
+    // Enter on a native button or a link is the browser's own click, which a dispatched key does not make.
+    target.click();
+  } else if (runs && key === ' ' && isButtonElement(target)) {
+    // So is a Space's, whose keyup the hold prevented (preventSpaceClick). An item prevents the keydown: it acts on that.
+    target.click();
+  } else if (key === ' ' && !wasActivated(again) && !elementsOf(state).includes(target)) {
+    releaseSpace(target, event);
+  }
+}
+
+// The keyup of a held Space on a trigger that is no native button: `button.ts` prevents the keydown there, and makes the click on this one.
+function releaseSpace(target: HTMLElement, event: KeyboardEvent): void {
+  if (hasButtonHandle(target)) {
+    const { key, code, location, shiftKey } = event;
+    const up = new (ownerWindow(target).KeyboardEvent)('keyup', { key, code, location, shiftKey, bubbles: true, cancelable: true, composed: true });
+    // The person can still have the key down: what waits for that keyup leaves this one alone.
+    runAheadOfHeldKeys(up);
+    target.dispatchEvent(up);
+  }
+}
+
+// A trigger's Space click comes with the keyup: a native button's own, which a browser may make although the keydown was
+// prevented (useButton.ts prevents that keyup too), and the one `button.ts` makes on any other element. The keyup goes to
+// the document, as the focus may have moved by then. The next press of Space has a keyup of its own: the one of a key held
+// for a second time can have come before. A Space can run while the person still has it down: the events it runs with pass here.
+function preventSpaceClick(button: Element, held: KeyboardEvent): void {
+  const doc = ownerDocument(button);
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key !== ' ' || (event.type === 'keydown' && (event.repeat || replayedKeys.has(event))) || (isHeldKeyRun(event) && !isHeldKeyRun(held))) {
+      return;
+    }
+    doc.removeEventListener('keyup', onKey, true);
+    doc.removeEventListener('keydown', onKey, true);
+    if (event.type === 'keyup') {
+      event.preventDefault();
+    }
+  };
+  doc.addEventListener('keyup', onKey, true);
+  doc.addEventListener('keydown', onKey, true);
+}
+
+// Puts the highlight and the focus where the held keys of an open list start, as they are in Base UI's commit: C#'s highlight
+// can have arrived with the focus still queued behind it, and an arrow key on a list without a focused item starts at its edge.
+function settleHighlight(state: ListState, handle: ListHandle): void {
+  const index = state.activeIndex ?? selectedIndexOf(handle.list());
+  if (index === null || isIndexOutOfListBounds(elementsOf(state), index)) {
+    return;
+  }
+  state.index = index;
+  state.forceSyncFocus = true;
+  if (index === state.activeIndex) {
+    focusItem(state, handle);
+  } else {
+    navigateTo(state, handle);
+  }
+}
+
+const isPlain = ({ ctrlKey, metaKey, altKey }: KeyboardEvent): boolean => !ctrlKey && !metaKey && !altKey;
+const activatesItem = (event: KeyboardEvent): boolean => (event.key === 'Enter' || event.key === ' ') && isPlain(event);
+
+// Where the Enter or the Space is that chooses, among the keys the list holds; -1 without one. A Space behind letters does where they match
+// nothing.
+function choiceAt(state: ListState): number {
+  const at = state.heldKeys.findIndex(({ event, typeahead }) => !typeahead && activatesItem(event));
+  return at === -1 && state.heldOpen ? state.heldKeys.map(({ event }) => activatesItem(event)).lastIndexOf(true) : at;
+}
+
+// Whether the opening list holds a key that leaves it: a press behind it comes to the closed list.
+const holdsLeave = (state: ListState): boolean => state.heldOpen && state.heldKeys.some(({ event }) => event.key === TAB || event.key === 'Escape');
+
+// Whether an arrow before that one can open a submenu, which gets the Enter.
+function choosesInSubmenu(state: ListState, { list }: ListHandle): boolean {
+  const at = choiceAt(state);
+  return at !== -1 && state.heldKeys.slice(0, at).some(({ event }) => isCrossOrientationOpenKey(event.key, orientationOf(list()), list().rtl === true));
+}
+
+// Whether the list holds a key behind that one that can choose in its turn: a letter on the closed trigger, or another Enter.
+function choosesBehindEnter(state: ListState): boolean {
+  const at = choiceAt(state);
+  return at !== -1 && state.heldKeys.slice(at + 1).some(({ event }) => event.key === 'Enter' || Array.from(event.key).length === 1);
+}
+
+// Base UI's Tab meets the open list, closes it and moves on from the trigger; Shift+Tab stays there. Left alone, the list
+// opened behind it and took the focus back, or the browser left the focus on the popup's focus guard beside the trigger.
+function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardEvent): boolean {
+  const trigger = referenceElementOf(state, handle.session) ?? openingTriggerOf(handle.session);
+  if (!isHTMLElement(trigger)) {
+    return false;
+  }
+  const focusedIn = event.shiftKey ? barMenuFocus(handle.session) : null;
+  if (focusedIn === 'popup') {
+    // The focus that comes back from a bar's menu opens it again, so the key waits for the menu to have it.
+    return holdForList(state, handle, event);
+  }
+  if (focusedIn === 'trigger') {
+    // The browser moves the focus on from the trigger.
+    requestFocusOutClose(handle, event);
+    return false;
+  }
+  // Behind a Shift+Tab that waits for the list, a Tab comes in its turn.
+  if (state.heldKeys.some((held) => held.event.key === TAB) && holdBehindKeys(state, event)) {
+    return true;
+  }
+  const popup = state.floating?.element ?? handle.session.floatingElement;
+  const order = tabbable(ownerDocument(trigger).body);
+  const at = order.indexOf(trigger);
+  // A trigger with a negative tabindex is in no such order: the Tab goes on from its place in the page.
+  const behind = at === -1 ? order.filter((element) => (trigger.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) : order.slice(at + 1);
+  const next = event.shiftKey ? trigger : behind.find((element) => !element.hasAttribute(FOCUS_GUARD) && !contains(popup, element));
+  // The item has still to run, and the close behind it returns the focus to the trigger. Taking it there now would close a Select
+  // first. Taking it out of the parent menu would close that one and its submenu, and the browser's own Tab out of the last control
+  // of a dialog would close the list.
+  const stays = event.shiftKey || next === undefined || handle.list().nested === true;
+  // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": there it comes in its turn, and so it does behind a key that chooses
+  // after the item, on the trigger. Going ahead, it took that key with it to the next control. Behind a Tab that waits it is the next control's.
+  if (state.heldForEnter > 0 && (stays || choosesInSubmenu(state, handle) || choosesBehindEnter(state) || holdsLeave(state)) && holdBehindKeys(state, event)) {
+    return true;
+  }
+  const close = (): void => {
+    const delivery = requestFocusOutClose(handle, event);
+    if (event.shiftKey) {
+      holdKeysBehindShiftTab(state, handle, delivery);
+    }
+  };
+  const waits = closeBehindKeptKeys(state, null, close);
+  if (!waits) {
+    dropHeldKeys(state);
+    close();
+  }
+  if (waits && stays) {
+    stopEvent(event);
+    return true;
+  }
+  if (next === undefined) {
+    // The last control of the page: the browser's Tab goes on from the trigger.
+    trigger.focus();
+    return false;
+  }
+  stopEvent(event);
+  next.focus();
+  if (!event.shiftKey) {
+    noteMovedOn(state, handle, next, waits);
+    if (!waits && !handle.channel.synchronous) {
+      holdTabBackBehindLeave(handle.session, next, true);
+    }
+  }
+  return true;
+}
+
+// An open list's item takes the focus in the next frame. A key within that frame, as the held keys after the one that opened a
+// submenu are, still comes to the trigger or the popup, where it would start at the top of the list, or in the parent menu:
+// the focus goes ahead of it instead, and the key runs on the highlighted item.
+function followsFocusIntoList(state: ListState, handle: ListHandle, event: KeyboardEvent, activates: boolean): boolean {
+  const { element, list } = handle;
+  if (list().virtual === true || !state.focusWaits || !isFocusQueued() || state.floating === null || !isOpen(state, handle.session)) {
+    return false;
+  }
+  // Or it still comes to the item the highlight has left.
+  const item = element === state.floating.element ? itemOfEvent(state, event) : null;
+  if (event.target !== element && (item === null || event.target !== item || item === elementsOf(state)[state.activeIndex ?? -1])) {
+    return false;
+  }
+  // On Server the open comes at any time, also right ahead of a Tab: the browser took the focus on from the trigger, and the item took it back.
+  const leaves = event.key === TAB && !handle.channel.synchronous && isPlain(event);
+  if (!leaves && !activates && heldKindOf(state, handle, event, true) === null) {
+    return false;
+  }
+  if (leaves && !event.shiftKey) {
+    // Without a next control on the page the key stays the browser's, on from the trigger.
+    settleHighlight(state, handle);
+    return leaveOpeningList(state, handle, event);
+  }
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.key === ' ') {
+    preventSpaceClick(element, event);
+  }
+  settleHighlight(state, handle);
+  replayOnHighlight(state, event);
+  return true;
+}
+
+// ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches": the manager moves the focus
+// in the frame after it attached. A key of that time ran on the trigger, and a bar's trigger has no use for an ArrowUp.
+function goesAheadOfFocus(state: ListState, handle: ListHandle, event: KeyboardEvent, activates: boolean): boolean {
+  const { element, list, session } = handle;
+  if (state.activeIndex !== null || state.floating === null || event.target !== element || list().virtual === true || !isOpen(state, session) || !awaitsInitialFocus(session, list().nested === true)) {
+    return false;
+  }
+  if (!activates && heldKindOf(state, handle, event, true) === null) {
+    return false;
+  }
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.key === ' ') {
+    preventSpaceClick(element, event);
+  }
+  replayOnHighlight(state, event);
+  return true;
+}
+
+// The review of the scenario suite, 2026-12-16: Base UI's list has the focus, and its selected item the highlight, in the
+// open's commit. On Server the next keys come before that: on the trigger, whose Enter would close the list again, or in a
+// Select's list that shows a round trip before its selected index, where Enter would choose an item at the top.
+/**
+ * Holds a keydown before any listener of its target hears it, while the list holds keys: Enter or Space on the trigger that
+ * opened the list, and every key the list or its items act on, on the list itself. It runs again on the highlighted item.
+ * The trigger's other keys are `holdKey`'s.
+ * @returns `true` when the key was held.
+ */
+function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEvent, isFloating: boolean): boolean {
+  if (isKeyless(event) || replayedKeys.get(event)?.list === state || isComposingKey(event) || !enabledOf(handle.list())) {
+    return false;
+  }
+  // A Space held down is one press on a trigger, which makes its click as the key comes up.
+  if (event.repeat && event.key === ' ' && event.target === handle.element && !isFloating && state.heldKeys.at(-1)?.event.key === ' ') {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return true;
+  }
+  const activates = activatesItem(event);
+  let trigger: AttachedElement | null = null;
+  if (holdingOpenOf(state, handle) !== true) {
+    if (followsFocusIntoList(state, handle, event, activates) || (!isFloating && (holdBehindCharacters(state, handle, event, activates) || goesAheadOfFocus(state, handle, event, activates)))) {
+      return true;
+    }
+    trigger = isFloating && isOpen(state, handle.session) ? silentSubmenuTrigger(state, event) : null;
+    if (trigger === null || event.target !== trigger) {
+      return false;
+    }
+  }
+  let typeahead = false;
+  beginHolding(state, true);
+  if (event.key === TAB && handle.list().virtual !== true && (isFloating || event.target === handle.element)) {
+    return leaveOpeningList(state, handle, event);
+  }
+  if (isFloating) {
+    const kind = heldKindOf(state, handle, event, true);
+    if (event.target !== handle.element && !itemOfEvent(state, event)) {
+      return false;
+    }
+    if (kind === null && holdEscapeBehindKeys(state, event)) {
+      return true;
+    }
+    if (kind === null && !activates) {
+      if (dropsHeldKeys(event, handle.list())) {
+        dropHeldKeys(state);
+      }
+      return false;
+    }
+    typeahead = kind?.typeahead === true;
+  } else {
+    const { element, list } = handle;
+    const continuesSearch = continuesHeldSearch(state, handle, event);
+    const isReference = element === referenceElementOf(state, handle.session) || element === openingTriggerOf(handle.session);
+    if (!activates || continuesSearch || list().virtual === true || event.target !== element || !isReference || isTypeableElement(element) || isTriggersKey(state, handle, event)) {
+      return false;
+    }
+  }
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (!isFloating && event.key === ' ') {
+    preventSpaceClick(handle.element, event);
+  }
+  if (pushHeldKey(state, { handle, event, run: (held) => (state.heldOpen ? replayOnHighlight(state, held) : replayOn(handle.element, state, held)), followers: [], typeahead }) && activates) {
+    state.heldForEnter = state.heldKeys.length;
+  }
+  if (trigger !== null) {
+    holdForTrigger(state, handle.session, trigger);
+  }
+  return true;
+}
+
 // The held keys' replay once the list attached: in order, while the open state they were pressed under lasts, after the
 // open's initial highlight (a wait for the list ends with the replay), and with useTypeahead's reset timer applied
-// between the characters as it ran while they were held.
+// between the keys as it ran while they were held.
 function replayHeldKeys(state: ListState, session: InteractionSession): void {
-  runHeldKeys(state, session, false);
+  if (!state.heldOpen && state.heldKeys[0]?.handle.channel.synchronous === true) {
+    // On WebAssembly Blazor calls from a render, and renders what a letter chooses in it behind the call: the key behind the letter opened
+    // the list without that item's index.
+    queueMicrotask(() => runHeldKeys(state, session, false));
+  } else {
+    runHeldKeys(state, session, false);
+  }
 }
 
 // The replay, or, `expired`, the bound's: then the keys run against the list as it is, attached or not, as they would have
@@ -3987,35 +5361,164 @@ function runHeldKeys(state: ListState, session: InteractionSession, expired: boo
   if (state.heldKeys.length === 0) {
     return;
   }
-  if (!expired && (state.floating === null || state.initialSync !== null || (!state.heldOpen && state.floating.awaitsOrder()))) {
+  if (!expired && (state.floating === null || state.initialSync !== null || state.heldForTrigger !== null || state.heldForText || state.floating.awaitsOrder() || (state.heldOpen && (openingTriggerOf(session) !== null || state.floating.awaitsItems())))) {
+    return;
+  }
+  const first = state.heldKeys[0]!.handle;
+  if (!expired && (awaitsShow(state, session) || (state.heldOpen && isOpen(state, session) && (awaitsPositioner(state, first) || awaitsPopupFocus(state, first) || placementOf(state, first)?.awaited() === true)))) {
     return;
   }
   const held = state.heldKeys;
+  // The keys after one on a submenu's trigger are the submenu's: run here, they chose an item of this menu.
+  const forSubmenu = state.heldForTrigger !== null;
+  const unordered = state.heldOpen && state.floating?.awaitsOrder() === true;
   dropHeldKeys(state);
-  if (state.heldOpen !== isOpen(state, session)) {
+  if (forSubmenu || unordered || state.heldOpen !== isOpen(state, session)) {
     return;
   }
-  let previous: KeyboardEvent | null = null;
-  for (const key of held) {
+  if (state.heldOpen && state.floating !== null) {
+    const { element, list } = held[0]!.handle;
+    takePlacement(state, held[0]!.handle);
+    if (list().virtual !== true) {
+      settleHighlight(state, held[0]!.handle);
+    } else if (state.heldFromFirst && state.activeIndex === null) {
+      highlightListEdge(element, 'first', undefined);
+    }
+    state.heldFromFirst = false;
+  }
+  runKeys(state, session, held, expired);
+}
+
+function runKeys(state: ListState, session: InteractionSession, held: readonly HeldKey[], expired: boolean): void {
+  // ADR 04 Amendments 2026-12-30, "a press elsewhere while keys wait behind a close": what the person did last, behind all of the keys. The ones
+  // that wait for a close would run on what was pressed, and a Tab would take the focus from it. A press from before the popup was there closes
+  // the list once the popup judges it.
+  const leave = held.at(-1)?.closes ?? (awaitsJudgement(session) ? () => {} : undefined);
+  for (const [position, key] of held.entries()) {
     if (!state.handles.has(key.handle)) {
       continue;
     }
-    if (key.typeahead) {
-      const resetMs = key.handle.list().typeahead?.resetMs;
-      if (previous !== null && resetMs != null && key.event.timeStamp - previous.timeStamp >= resetMs) {
-        endTypeaheadSearch(state);
-      }
-      previous = key.event;
+    if (leave !== undefined && key.event.key === TAB) {
+      leave();
+      return;
     }
-    key.run?.(key.event);
+    const trigger = expired ? null : silentSubmenuTrigger(state, key.event);
+    if (trigger !== null) {
+      holdAgain(state, held.slice(position));
+      holdForTrigger(state, session, trigger);
+      return;
+    }
+    const resetMs = key.handle.list().typeahead?.resetMs;
+    if (state.typeahead.timer !== null && resetMs != null && pressedAtOf(key.event) - state.typeahead.pressedAt >= resetMs) {
+      endTypeaheadSearch(state);
+    }
+    const doc = ownerDocument(key.handle.element);
+    const before = state.floating ? activeElement(ownerDocument(state.floating.element)) : null;
+    // Asked before the key runs: the arrow towards the previous menu of a bar closes its own menu first.
+    const relayed = state.floating?.relays(key.event) === true;
+    if (opensAsTrigger(state, key)) {
+      replayOn(key.handle.element, state, key.event);
+    } else {
+      const run = (): void => key.run?.(key.event);
+      if (state.heldOpen && isAnsweredLater(key.event) && position < held.length - 1) {
+        const item = elementsOf(state)[state.activeIndex ?? -1];
+        runBeforeKeys(doc, run);
+        if (item && key.handle.channel.synchronous && !key.typeahead && activatesItem(key.event) && isOpen(state, session) && state.floating?.closesOnClick(item) === true) {
+          // The keys run in a call of C#'s, and Blazor hears of the click once that is over.
+          awaitItemPress(key.handle);
+        }
+      } else {
+        run();
+      }
+      if (key.typeahead && key.event.key === ' ' && !state.heldOpen && key.opensNothing !== true && !isButtonElement(key.handle.element)) {
+        // On any other trigger the Space opens the list as it comes up, also where it went on with a search.
+        releaseSpace(key.handle.element, key.event);
+      }
+    }
     for (const follower of key.followers) {
-      follower();
+      follower(state.heldOpen);
+    }
+    if (key.endsSearch === true) {
+      endTypeaheadSearch(state);
+    }
+    const rest = held.slice(position + 1);
+    if ((isAnsweredLater(key.event) || key.event.key === TAB) && holdBehindEscape(doc, leave === undefined ? rest.map(({ event }) => event) : [])) {
+      if (rest.length > 0) {
+        leave?.();
+      }
+      return;
+    }
+    if (key.event.key === TAB && isOutside(state, activeElement(doc))) {
+      // The keys behind a Tab are the next control's.
+      runKeysAtFocus(doc, rest.map(({ event }) => event));
+      return;
+    }
+    if (!state.heldOpen && openingTriggerOf(session) !== null) {
+      // The key asked for the open, again after C# declined one: the rest wait for it.
+      beginHolding(state, true);
+      holdAgain(state, rest);
+      return;
+    }
+    if (!state.heldOpen && isOpen(state, session)) {
+      // On WebAssembly the key has opened the list inside its event.
+      beginHolding(state, true);
+      holdAgain(state, rest);
+      replayHeldKeys(state, session);
+      return;
+    }
+    if (relayed) {
+      // The bar moves its focus a microtask later, to the trigger of the next menu, which opens as it takes it.
+      queueMicrotask(() => {
+        if (!runKeysWhereFocusWent(state, rest, before) && state.heldOpen === isOpen(state, session)) {
+          runKeys(state, session, rest, expired);
+        }
+      });
+      return;
+    }
+    if (runKeysWhereFocusWent(state, rest, before)) {
+      return;
     }
     // A replayed key can end the open state the rest were pressed under (WebAssembly's close inside the keydown).
-    if ((!expired && state.floating === null) || state.heldOpen !== isOpen(state, session)) {
+    if ((!expired && state.heldOpen && state.floating === null) || state.heldOpen !== isOpen(state, session)) {
       return;
     }
   }
+}
+
+// The keys behind an Escape, or behind an Enter or Space that chose an item, wait for the close it asked for.
+const isAnsweredLater = ({ key }: KeyboardEvent): boolean => key === 'Escape' || key === 'Enter' || key === ' ';
+
+// The keys after one that took the focus out of the list, into a submenu, back to the parent menu or to the next menu of a
+// bar, are that list's. Where the focus finds no list they are dropped: they were not meant for this one.
+function runKeysWhereFocusWent(state: ListState, keys: readonly HeldKey[], before: Element | null): boolean {
+  const doc = before?.ownerDocument;
+  const now = doc ? activeElement(doc) : null;
+  if (!doc || !state.heldOpen || now === before || !isOutside(state, now)) {
+    return false;
+  }
+  for (const [position, { event }] of keys.entries()) {
+    const focused = activeElement(doc) as AttachedElement | null;
+    if (!isHTMLElement(focused) || !(focused[listKeyHold] || focused.closest('[role="menu"]'))) {
+      break;
+    }
+    // Behind the key that closed a submenu, the one that opens it again waits for that close, with the keys after it.
+    if (holdBehindClose(doc, keys.slice(position).map((key) => key.event))) {
+      break;
+    }
+    replayOn(focused, state, event);
+    if (isAnsweredLater(event) && holdBehindEscape(doc, keys.slice(position + 1).map((key) => key.event))) {
+      break;
+    }
+  }
+  return true;
+}
+
+// Whether an element with the focus belongs neither to the open list nor to its trigger; a submenu's is the parent menu's item.
+function isOutside(state: ListState, focused: Element | null): boolean {
+  if (focused === null || focused === focused.ownerDocument.body || contains(state.floating?.element, focused)) {
+    return false;
+  }
+  return ![...state.handles].some((handle) => handle.element === focused && !handle.list().nested);
 }
 
 // The floating element's keydown (useListNavigation.ts:769-797): Shift+Tab's `leave`, then the common handling.
@@ -4042,11 +5545,14 @@ function floatingKeyDown(state: ListState, handle: ListHandle, dispatch: KeyDisp
     // this task, a reopen React's batching collapses, so the session hears of the close request first.
     noteCloseRequest(handle.session);
     const verdict = decide(handle.channel, LEAVE_POINT, event, 'run');
-    if (!handle.channel.lastDecisionWasSynchronous) {
-      requestOpen(handle, false, 'focus-out', event, null);
-    }
+    const close = handle.channel.lastDecisionWasSynchronous
+      ? null
+      : requestListClose(handle.session, handle.channel, 'focus-out', () => requestOpen(handle, false, 'focus-out', event, null)!);
     if (verdict === 'run' && isHTMLElement(returnElement)) {
       returnElement.focus();
+      if (close !== null) {
+        holdKeysBehindShiftTab(state, handle, close);
+      }
     }
     return;
   }
@@ -4119,15 +5625,73 @@ function itemFocus(state: ListState, handle: ListHandle, event: FocusEvent): voi
     return;
   }
   state.forceSyncFocus = true;
+  if (state.focusLeft && state.floating?.opensSubmenu(item) === true && state.floating.registry.indexOf(item) === state.activeIndex && isOpen(state, handle.session)) {
+    // MenuSubmenuTrigger.tsx:254-258 clears the parent's highlight as the focus enters the submenu, and the focus coming
+    // back sets it again. C# does the first, so on Server the clear can still be on its way: the return is an act it loses to.
+    // Any other item keeps its highlight, and its focus can come back from Blazor's dialog of a lost connection, no act of the person.
+    state.focusLeft = false;
+    actSequence += 1;
+    state.acts = actSequence;
+    state.reportedIndex = undefined;
+    reportHighlight(state, handle, event);
+    return;
+  }
   syncCurrentTarget(state, handle, item, event);
 }
 
 function itemClick(state: ListState, handle: ListHandle, event: MouseEvent): void {
   const item = itemOfEvent(state, event);
-  // Safari; skipped under virtual focus, which keeps the real focus on the reference.
-  if (item && handle.list().virtual !== true) {
+  // Safari; skipped under virtual focus, which keeps the real focus on the reference, and for an item whose Enter came before
+  // a Tab that has moved on.
+  if (item && handle.list().virtual !== true && !hasMovedOn(handle.session)) {
     item.focus({ preventScroll: true });
   }
+  if (item && !handle.channel.synchronous && state.floating?.closesOnClick(item) === true) {
+    awaitItemPress(handle);
+  }
+}
+
+// ADR 04 Amendments 2026-12-24, "the keys behind a choice". A menu item's click is C#'s, through Blazor, so the page cannot tell
+// when it has been answered: on Server the page asks behind it, and C# answers behind the renders it made. The keys and the presses
+// that come meanwhile wait, as in Base UI the menu has closed by then.
+function awaitItemPress(handle: ListHandle): void {
+  let delivery: Delivery | null = null;
+  const hold = holdKeysBehindChoice(handle.session, () => delivery?.received !== true);
+  const press: ItemPress = { sessions: popupsAround(handle.session), pending: hold.pending };
+  itemPress = press;
+  // Blazor listens on the document, so C# hears of the click before the question.
+  setTimeout(() => {
+    const asked = handle.channel.report('OnItemPress', {});
+    delivery = asked;
+    handle.channel.whenLost(asked, () => {
+      hold.drop();
+      if (itemPress === press) {
+        itemPress = null;
+        dropHeldPress(ownerDocument(handle.element));
+      }
+    });
+  }, 0);
+}
+
+/** A click on an item that closes its menu and the menus around it. */
+interface ItemPress {
+  readonly sessions: readonly InteractionSession[];
+  /** Whether C# has still to answer it, or the menus' sessions to hear of the close. */
+  readonly pending: () => boolean;
+}
+
+// The last such click on Server; a later one comes once this one has been answered.
+let itemPress: ItemPress | null = null;
+
+// ADR 04 Amendments 2026-12-24, "a press on a control waits for the keys before it at a Combobox's input": moves the highlight for the
+// pointer, behind the keys that wait at the list's input, which would move on from an item they were not typed for.
+function highlightForPointer(state: ListState, highlight: () => void, moved: boolean): void {
+  for (const handle of state.handles) {
+    if ((handle.element as AttachedElement)[ownKeysPointer]?.(highlight, moved) === true) {
+      return;
+    }
+  }
+  highlight();
 }
 
 function itemMouseMove(state: ListState, handle: ListHandle, event: MouseEvent): void {
@@ -4135,6 +5699,10 @@ function itemMouseMove(state: ListState, handle: ListHandle, event: MouseEvent):
   if (!item || isStationaryWebKitPointer(event)) {
     return;
   }
+  highlightForPointer(state, () => highlightForMouse(state, handle, item, event), event.movementX !== 0 || event.movementY !== 0);
+}
+
+function highlightForMouse(state: ListState, handle: ListHandle, item: HTMLElement, event: MouseEvent): void {
   state.forceSyncFocus = true;
   state.forceScrollIntoView = false;
   if (handle.list().focusItemOnHover !== false) {
@@ -4149,10 +5717,22 @@ function itemPointerLeave(state: ListState, handle: ListHandle, event: PointerEv
   if (!isHTMLElement(item) || (state.floating?.registry.indexOf(item) ?? -1) === -1) {
     return;
   }
-  const list = handle.list();
-  if (!isOpen(state, handle.session) || !state.pointerModality || event.pointerType === 'touch') {
+  if (!state.pointerModality || event.pointerType === 'touch') {
     return;
   }
+  if (event.screenX === state.pointerAt?.screenX && event.screenY === state.pointerAt.screenY) {
+    // The list closes or moves under a resting pointer: no act of the person that came behind the keys before it.
+    leaveItem(state, handle, event);
+  } else {
+    highlightForPointer(state, () => leaveItem(state, handle, event), false);
+  }
+}
+
+function leaveItem(state: ListState, handle: ListHandle, event: PointerEvent): void {
+  if (!isOpen(state, handle.session)) {
+    return;
+  }
+  const list = handle.list();
   state.forceSyncFocus = true;
   const relatedTarget = event.relatedTarget as HTMLElement | null;
   if (list.focusItemOnHover === false || elementsOf(state).includes(relatedTarget)) {
@@ -4163,6 +5743,8 @@ function itemPointerLeave(state: ListState, handle: ListHandle, event: PointerEv
   }
   state.cancelQueuedFocus?.();
   state.cancelQueuedFocus = null;
+  delete handle.session.dataRef.current[LIST_QUEUED_FOCUS_KEY];
+  state.focusWaits = false;
   state.index = -1;
   navigateTo(state, handle, event);
   if (list.virtual !== true) {
@@ -4266,14 +5848,19 @@ function attachList(
     },
   };
   state.handles.add(handle);
+  if (!isFloating) {
+    noteListTrigger(element, () => listShownHighlight(element) === 'opening');
+  }
   warnListOptions(handle.list());
 
   // The floating half: the registry and the items, resolved by id from C#'s registrations.
   const registry = isFloating ? createCompositeRegistry() : null;
   let items = new Map<string, AttachedItem>();
   let itemsByElement = new Map<Element, AttachedItem>();
+  // The ids of the elements with an item's role that C# had the time to register, and did not.
+  const passedItems = new Set<string>();
   let reportedIds: string[] | null = null;
-  let publications = 0;
+  const orderReports = createOrderReports(channel);
   let derived: number[] = [];
 
   const deriveDisabled = (): number[] => {
@@ -4287,14 +5874,20 @@ function attachList(
     return result;
   };
 
-  const syncListItems = (registrations: ReadonlyArray<CompositeItemRegistration>): boolean => {
+  // `itemsSent`: whether C# sent the registrations now. An item with an index of C#'s whose element left the document since
+  // the last ones stays registered until the next: the others keep the old indices until then, and a registry without it
+  // would pass for the rendered list (`hasRemovedElements`; the release-readiness work, 2026-12-17).
+  const syncListItems = (registrations: ReadonlyArray<CompositeItemRegistration>, itemsSent: boolean): boolean => {
     if (!registry) {
       return false;
     }
     const next = new Map<string, AttachedItem>();
     for (const registration of registrations) {
       const found = resolveById(element, registration.id);
-      if (found) {
+      const removed = found || itemsSent || registration.index == null ? undefined : items.get(registration.id);
+      if (removed) {
+        next.set(registration.id, removed);
+      } else if (found) {
         next.set(registration.id, {
           id: registration.id,
           element: found,
@@ -4303,7 +5896,10 @@ function attachList(
           focusableWhenDisabled: registration.focusableWhenDisabled ?? false,
           omitTabIndex: registration.omitTabIndex ?? false,
           delegateButton: registration.delegateButton ?? false,
+          ownButton: registration.ownButton ?? false,
           buttonNative: registration.buttonNative ?? false,
+          submenuTrigger: registration.submenuTrigger ?? false,
+          closesOnClick: registration.closesOnClick ?? false,
           label: registeredLabel(registration.label),
           textId: registration.textId ?? null,
           index: registration.index ?? null,
@@ -4331,11 +5927,25 @@ function attachList(
     });
     items = next;
     itemsByElement = new Map();
-    next.forEach((attached) => {
+    next.forEach((attached, id) => {
       itemsByElement.set(attached.element, attached);
+      passedItems.delete(id);
       correctDelegatedDisabled(attached);
     });
     return changed;
+  };
+
+  // The items the list shows and C# has not registered, but those of a list inside it. The batch that opens a submenu renders it inside its
+  // trigger's menu, a round trip before the submenu's own handle attaches; its portal's node says that it is another popup.
+  const isUnregistered = (item: Element): boolean => {
+    if (itemsByElement.has(item) || passedItems.has(item.id)) {
+      return false;
+    }
+    let list: (Element & { [attachedHandle]?: unknown }) | null = item.parentElement;
+    while (list !== null && list !== element && list[attachedHandle] === undefined && !list.hasAttribute(PORTAL)) {
+      list = list.parentElement;
+    }
+    return list === null || list === element;
   };
 
   let floatingPart: ListFloating | null = null;
@@ -4356,6 +5966,29 @@ function attachList(
       // The review of 2026-12-01: a list with no items has no order to wait for.
       awaitsOrder: () =>
         options.reportItems === true && handle.list().mountsWhileClosed === true && options.orderApplied !== true && registry.elements.length > 0,
+      orderUnderWay: () => orderReports.underWay(),
+      // ADR 04 Amendments 2026-12-25, "a key over items C# has still to register". An item with an index of C#'s is part of a window that moves
+      // with the keys, which count past what it shows.
+      awaitsItems: () => {
+        if (channel.synchronous || [...items.values()].some((attached) => attached.index !== null)) {
+          return false;
+        }
+        return [...element.querySelectorAll(LIST_ITEMS)].some(isUnregistered);
+      },
+      passItems: () => [...element.querySelectorAll(LIST_ITEMS)].filter(isUnregistered).forEach((item) => passedItems.add(item.id)),
+      relays: (event) =>
+        handle.list().relayElement != null && event.key.startsWith('Arrow') && !isMainOrientationKey(event.key, orientationOf(handle.list())),
+      opensSubmenu: (item) => itemsByElement.get(item)?.submenuTrigger === true,
+      closesOnClick: (item) => {
+        const attached = itemsByElement.get(item);
+        return attached !== undefined && attached.closesOnClick && !attached.disabled;
+      },
+      resolveItems: () => {
+        if (itemsNeedResolving(options.items, items) && syncListItems(options.items, false)) {
+          registry.flush();
+          derived = deriveDisabled();
+        }
+      },
     };
     // CMP-EVT-03 (E2): the ids in index order on each publication that changed them, when asked.
     registry.subscribe(() => {
@@ -4370,8 +6003,7 @@ function attachList(
         }
         if (!(reportedIds && ids.length === reportedIds.length && ids.every((id, index) => id === reportedIds![index]))) {
           reportedIds = ids;
-          publications += 1;
-          reportItemOrder(channel, ids, publications);
+          orderReports.send(ids);
         }
       }
       // Issue 261: a highlight committed against a registry that still held removed elements was computed on the
@@ -4409,6 +6041,9 @@ function attachList(
         }
         navigateTo(state, handle, undefined);
       }
+      if (state.awaitedIndex !== null && state.awaitedIndex === state.activeIndex && registry.elements[state.activeIndex] != null) {
+        syncActiveIndex(state, handle, state.activeIndex);
+      }
       writeHighlight(state, handle);
       if (!state.staleHighlight) {
         if (moves === null) {
@@ -4444,16 +6079,21 @@ function attachList(
     }
   };
 
-  // A held key's replay: its verdict was asked, and its handled-key report sent, as it was pressed.
+  // A held key's replay: its verdict was asked, and its handled-key report sent, as it was pressed. An open list that takes
+  // the focus hears it itself, as it would have: on the trigger an arrow starts at the list's edge, not at the highlight.
   const runHeldKey = (event: KeyboardEvent): void => {
-    handleKeyDown({ event, vetoed: false, stopped: false });
+    if (state.heldOpen && state.floating !== null && handle.list().virtual !== true) {
+      replayOnHighlight(state, event);
+    } else {
+      handleKeyDown({ event, vetoed: false, stopped: false });
+    }
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    // A key another module owns (skipListNavigation): no handle acts on it, but it still ends the pointer modality, as
+    // A key another module owns (skipListNavigation), or none at all: no handle acts on it, but it still ends the pointer modality, as
     // useListNavigation.ts:551-553's commonOnKeyDown does first for every key on the reference (MNU-KEY-22): a typed key
     // keeps a later pointer leave from resetting the highlight.
-    if (skippedListKeys.has(event)) {
+    if (skippedListKeys.has(event) || isKeyless(event)) {
       state.pointerModality = false;
       return;
     }
@@ -4504,12 +6144,58 @@ function attachList(
   // Base UI's item handler does (useMenuItemCommonProps.ts:85-88, SelectItem.tsx:161-169); `button` skips a prevented
   // Space on a `menuitem*`, `option` or `gridcell`.
   const onKeyDownCapture = (event: KeyboardEvent): void => {
+    if (!isFloating) {
+      state.keyOnOpenList = isOpen(state, handle.session) ? event : null;
+      if (options.reference?.field === true && holdForField(event)) {
+        return;
+      }
+    }
+    if (holdPressedKey(state, handle, event, isFloating) || !isFloating) {
+      return;
+    }
     if (event.key === ' ' && state.typeahead.typing && itemOfEvent(state, event)) {
       event.preventDefault();
+      return;
+    }
+    const item = event.key === 'Enter' || event.key === ' ' ? itemOfEvent(state, event) : null;
+    if (item !== null && awaitsButton(item) && !event.defaultPrevented) {
+      holdKeysFrom(session, event, () => awaitsButton(item), true);
     }
   };
 
-  const onFocusOut = (event: FocusEvent): void => typeaheadFocusOut(state, handle, event);
+  // ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script": the filter's handle reports the typed text and says what each
+  // key does (`getMenuFilterKeyAction`). Until it is there the keys that go to the list, and a Shift+Tab, wait; those that move the caret of a
+  // text do so at once. A script that has not come by the bound of the first wait may never come: the next keys wait no more.
+  let fieldGivenUp = false;
+  let stopFieldBound: (() => void) | null = null;
+  const holdForField = (event: KeyboardEvent): boolean => {
+    if (fieldGivenUp || !awaitsFieldHandle(element) || !isOpen(state, session) || isComposingKey(event) || event.ctrlKey || event.metaKey || event.altKey) {
+      return false;
+    }
+    if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) && (element as HTMLInputElement).value !== '') {
+      skipListNavigation(event);
+      return false;
+    }
+    if (event.key === TAB ? !event.shiftKey : event.shiftKey || !FIELD_LIST_KEYS.has(event.key)) {
+      return false;
+    }
+    stopFieldBound ??= channel.whenAnswering(() => {
+      fieldGivenUp = true;
+    });
+    holdKeysFrom(session, event, () => element.isConnected && awaitsFieldHandle(element), true);
+    return true;
+  };
+
+  // ADR 04 Amendments 2026-12-25, "an Enter on a menu's item before the item's script": an item the list doesn't act for has a `button` handle of
+  // its own, whose script can come after the list's.
+  const awaitsButton = (item: HTMLElement): boolean => item.isConnected && itemsByElement.get(item)?.ownButton === true && !hasButtonHandle(item);
+
+  const onFocusOut = (event: FocusEvent): void => {
+    if (isFloating && !contains(element, isElement(event.relatedTarget) ? event.relatedTarget : null)) {
+      state.focusLeft = true;
+    }
+    typeaheadFocusOut(state, handle, event);
+  };
 
   const onListDelegatedKeyUp = (event: KeyboardEvent): void => {
     const delegated = findDelegatedItem(event, element, itemsByElement);
@@ -4542,12 +6228,14 @@ function attachList(
           ((event: PointerEvent) => {
             if (enabledOf(handle.list()) && !isStationaryWebKitPointer(event)) {
               state.pointerModality = true;
+              state.pointerAt = { screenX: event.screenX, screenY: event.screenY };
             }
           }) as EventListener,
           false,
         ],
       ]
     : [
+        ['keydown', onKeyDownCapture as EventListener, true],
         ['keydown', onKeyDown as EventListener, false],
         ['focusout', onFocusOut as EventListener, false],
         ['focus', ((event: FocusEvent) => enabledOf(handle.list()) && triggerFocus(state, handle, event)) as EventListener, false],
@@ -4563,7 +6251,7 @@ function attachList(
   // The first publication, then the open sync of a floating element mounted open (CMP-STA-37; ADR 01 Amendments
   // 2026-10-27: a handle the opening render creates attaches from OnAfterRender).
   if (registry && floatingPart) {
-    syncListItems(options.items);
+    syncListItems(options.items, true);
     registry.flush();
     derived = deriveDisabled();
     // A kept-mounted list's new floating element: the waiting moves named the previous one's items.
@@ -4574,14 +6262,43 @@ function attachList(
     // it names its item now (2026-12-01: `menu.filter.spec.ts`'s autoHighlight "always" title, 5 of 20 on WebAssembly).
     reportHighlight(state, handle, undefined);
   }
+  // The presses behind the choice of a menu's item wait for it: those on the popup, and on the trigger or the backdrop before the
+  // list's floating handle has attached. The popup of a menu with a filter is a dialog.
+  const opens = element.getAttribute('aria-haspopup');
+  const isMenuTrigger = opens === 'menu' || (opens === 'dialog' && element.hasAttribute(CLICK_TRIGGER_ATTRIBUTE));
+  const stopOwningPresses =
+    channel.synchronous || !(isFloating || isMenuTrigger)
+      ? null
+      : addPressOwner({
+          element,
+          choicePending: () => (itemPress?.sessions.includes(session) === true && itemPress.pending()) || (!isFloating && listHoldsChoice(element)),
+          keysBehind: () => !isFloating && listHoldsBehindChoice(element),
+          // A question the menu took with it has settled.
+          answered: () => true,
+          opening: () => [...state.references].some((reference) => listShownHighlight(reference.element) === 'opening'),
+          owns: (target) => isInPopupTree(session, target) || (!isFloating && isBehindBackdropOf(element, target)),
+          // ADR 04 Amendments 2026-12-25, "the application's button behind a choice the list still holds".
+          awaits: (target) => !isFloating && listHoldsChoice(element) && target.closest(PRESSED_CONTROLS) !== null,
+          whenAnswering: (callback) => channel.whenAnswering(callback),
+        });
   applyHighlightRequest(state, handle);
   if (registry) {
     syncOpenAndMount(state, handle);
+    takePlacement(state, handle);
     replayHeldKeys(state, session);
   } else {
     session.dataRef.current.orientation = orientationOf(handle.list());
     writeHighlight(state, handle);
+    // A press made before this handle listened, which the trigger replays (early-press.ts): its event says whether the
+    // open focuses the first item, as the listeners above read it from a press they hear.
+    const earlyPress = readEarlyPress(element);
+    if (earlyPress !== null && enabledOf(handle.list())) {
+      checkVirtualMouse(state, handle, earlyPress);
+    }
   }
+
+  const stopTypeaheadWitness =
+    options.typeaheadOnly === true && !channel.synchronous ? setTypeaheadWitness(element, () => handle.list().typeahead?.awaited === true && !isOpen(state, session)) : null;
 
   const twinHandle: CompositeListTwinHandle = {
     update(nextOptionsJson: string, nextReferences?: TwinReferences, nextCaptures?: TwinCaptures) {
@@ -4603,7 +6320,7 @@ function attachList(
       if (!sameWarningInputs(previous, list)) {
         warnListOptions(list);
       }
-      if (registry && (next.itemsSent || itemsNeedResolving(options.items, items)) && syncListItems(options.items)) {
+      if (registry && (next.itemsSent || itemsNeedResolving(options.items, items)) && syncListItems(options.items, next.itemsSent)) {
         registry.flush();
       }
       if (registry) {
@@ -4613,13 +6330,16 @@ function attachList(
       if (focusItemOnOpenOf(list) !== focusItemOnOpenOf(previous) && (!isOpen(state, session) || focusItemOnOpenOf(list) !== 'auto')) {
         state.focusItemOnOpen = focusItemOnOpenOf(list);
       }
-      if (selectedIndexOf(list) !== selectedIndexOf(previous)) {
+      // Decision 6's revision rule (the scenario suite, 2026-12-15): an index C# sent before it heard of the user's last
+      // highlight in the open list is older than that highlight, and moves neither it nor the word being typed.
+      if (selectedIndexOf(list) !== selectedIndexOf(previous) && (!isOpen(state, session) || state.acts <= (list.selectedIndexAct ?? 0))) {
         onSelectedIndexChange(state, handle);
       }
       applyHighlightRequest(state, handle);
       writeHighlight(state, handle);
       // The family's first order applied: the closed keys held for it replay.
       if (registry) {
+        takePlacement(state, handle);
         replayHeldKeys(state, session);
       }
     },
@@ -4643,24 +6363,41 @@ function attachList(
         return;
       }
       disposed = true;
+      orderReports.stop();
       delete element[attachedHandle];
       delete element[listEdgeHighlight];
+      delete element[listItemsResolve];
+      delete element[listActCount];
       delete element[listItemHighlight];
       delete element[listMoveFrom];
       delete element[listKeyHold];
+      delete element[opensByFilter];
+      delete element[typedListOpen];
+      delete element[heldKeysKeep];
+      delete element[heldKeysDrop];
+      delete element[listPlacementEnd];
+      delete element[heldKeyQuery];
+      delete element[heldChoiceQuery];
+      delete element[heldBehindChoiceQuery];
+      delete element[shownHighlightQuery];
       delete element[listHighlightClear];
       for (const [type, listener, capture] of listeners) {
         element.removeEventListener(type, listener, capture);
       }
+      stopFieldBound?.();
+      stopOwningPresses?.();
+      stopTypeaheadWitness?.();
       state.handles.delete(handle);
       if (referencePart) {
         state.references.delete(referencePart);
+        endListOpen(session, element);
       }
       if (registry) {
         noteListFloating(session, element, false);
       }
       if (registry && state.floating === floatingPart) {
         state.stopWaitForShow?.();
+        state.stopReopenWatch?.();
         state.floating = null;
         // The unmount's effects (CMP-STA-33's reset, CMP-FOC-08), with the options of the handle that unmounted.
         syncOpenAndMount(state, handle);
@@ -4672,6 +6409,7 @@ function attachList(
       releaseSession(session);
     },
   };
+  element[listItemsResolve] = () => state.floating?.resolveItems();
   // useMenuFilterKeyDown.ts:157-165: the edge index over an empty disabled list, highlighted with the keydown.
   element[listEdgeHighlight] = (edge, event) => {
     if (edge === null) {
@@ -4691,6 +6429,7 @@ function attachList(
     navigateTo(state, handle, event);
     return true;
   };
+  element[listActCount] = () => state.acts;
   element[listItemHighlight] = (item, event) => {
     const index = elementsOf(state).indexOf(item as HTMLElement);
     if (index === -1) {
@@ -4711,6 +6450,59 @@ function attachList(
   };
   if (!isFloating) {
     element[listKeyHold] = (event, replay) => holdFollowedKey(state, handle, event, replay);
+    element[heldKeyQuery] = (event) => (event === null ? state.heldKeys.length > 0 : state.heldKeys.some((held) => held.event === event));
+    // Read from the keys themselves: the rest of the keys a replay holds again (an open C# declined, a submenu's trigger) keep
+    // their Enter, and `heldForEnter` counts only the ones held on their own.
+    element[heldChoiceQuery] = () => holdsClosed(state) || choiceAt(state) !== -1 || holdsLeave(state);
+    element[heldBehindChoiceQuery] = () => {
+      if (holdsClosed(state)) {
+        return opensBehindCharacters(state);
+      }
+      const at = choiceAt(state);
+      return holdsLeave(state) || (at !== -1 && (at < state.heldKeys.length - 1 || choosesInSubmenu(state, handle)));
+    };
+    element[heldKeysKeep] = () => {
+      state.heldForEnter = state.heldKeys.length;
+    };
+    element[heldKeysDrop] = () => {
+      const close = state.heldKeys.at(-1)?.closes;
+      dropHeldKeys(state);
+      close?.();
+    };
+    element[shownHighlightQuery] = () =>
+      // The initial highlight of an open can wait for the list's items: until it is there, the list has still to open.
+      holdingOpenOf(state, handle) === true || state.heldKeys.length > 0 || (state.initialSync !== null && isOpen(state, session)) ? 'opening' : isOpen(state, session) ? state.activeIndex : null;
+    element[typedListOpen] = (expected, highlightsFirst, again) => {
+      // Issue 541: under autoHighlight an emptied text keeps the highlight (AriaCombobox.tsx:1123-1189, ComboboxInput.tsx:
+      // 311-316), so the keys typed before it, which Base UI ran in the list the text before showed, move on from the place
+      // they would have reached: they stay, from the first item still, and now wait for the emptied text's items.
+      if (expected === 'kept') {
+        state.heldForText = state.heldKeys.length > 0;
+        expectTypedOpen(session, null);
+        return;
+      }
+      const awaited = again && state.heldForText;
+      state.heldForText = expected === true;
+      if (expected === 'answered') {
+        if (state.heldKeys.length > 0) {
+          boundHeldKeys(state, handle);
+          replayHeldKeys(state, session);
+        }
+        return;
+      }
+      // The close of an earlier text tells of the same open again: the keys held for it stay.
+      if (expected !== 'declined' && !(expected === true && awaited)) {
+        dropHeldKeys(state);
+      }
+      state.heldFromFirst = expected === true && highlightsFirst;
+      expectTypedOpen(session, expected === true ? element : null);
+    };
+  }
+  if (isFloating) {
+    element[listPlacementEnd] = () => {
+      takePlacement(state, handle);
+      replayHeldKeys(state, session);
+    };
   }
   element[listHighlightClear] = (event) => {
     if (state.activeIndex === null) {
@@ -4720,6 +6512,12 @@ function attachList(
     return true;
   };
   element[attachedHandle] = twinHandle;
+  if (options.trigger != null) {
+    element[opensByFilter] = true;
+  }
+  if (!isFloating && listensAsSubmenuTrigger(element)) {
+    element[submenuArrival]?.();
+  }
   // ADR 04 Amendments 2026-12-05: the popup's keys meet the list from here on, so a focus manager holding its initial focus
   // for it (`initialFocusAwaitsList`) runs it now, as Base UI's frame finds the list's props on the popup. Last, so the
   // focus that runs meets a handle fully attached.
@@ -4752,3 +6550,6 @@ function onSelectedIndexChange(state: ListState, handle: ListHandle): void {
   }
   typeaheadOnOpenOrSelectedChange(state, handle);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

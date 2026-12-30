@@ -96,11 +96,12 @@ internal sealed class MenubarContext : IMenuParentContext, IFloatingNodeContext
     /// <param name="disabled">The bar's <c>Disabled</c>.</param>
     /// <param name="orientation">The bar's <c>Orientation</c>.</param>
     /// <param name="rootId">The bar's resolved id.</param>
-    public void SetValues(bool modal, bool disabled, Orientation orientation, string? rootId)
+    /// <returns><see langword="true"/> if a value changed.</returns>
+    public bool SetValues(bool modal, bool disabled, Orientation orientation, string? rootId)
     {
         if (Modal == modal && Disabled == disabled && Orientation == orientation && string.Equals(RootId, rootId, StringComparison.Ordinal))
         {
-            return;
+            return false;
         }
 
         Modal = modal;
@@ -108,6 +109,7 @@ internal sealed class MenubarContext : IMenuParentContext, IFloatingNodeContext
         Orientation = orientation;
         RootId = rootId;
         NotifyValues();
+        return true;
     }
 
     /// <summary>Writes the bar's element, notifying the subscribers when it changed.</summary>

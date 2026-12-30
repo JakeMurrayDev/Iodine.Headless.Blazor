@@ -1,0 +1,54 @@
+@inject ToastManager Shared
+
+<ToastProvider Manager="manager" Limit="3" Timeout="@TimeSpan.FromSeconds(5)">
+    <ToastPortal Container="@("#app")">
+        <ToastViewport TData="Undo">
+            <ToastsContent Context="toasts">
+                @foreach (ToastObject<Undo> toast in toasts)
+                {
+                    <ToastPositioner @key="toast.Id" Toast="toast" Side="Side.Top" Align="Align.Center" SideOffset="8" AlignOffset="0" Anchor="@("save")" ArrowPadding="5" Sticky="false"
+                                     CollisionAvoidance="@(new CollisionAvoidance())" CollisionPadding="5" CollisionBoundary="@CollisionBoundaryValue.ClippingAncestors"
+                                     DisableAnchorTracking="false" PositionMethod="PositionMethod.Fixed">
+                        <ToastRoot Toast="toast" SwipeDirections="@([SwipeDirection.Right])">
+                            <ToastArrow />
+                            <ToastContent>
+                                <ToastTitle>@toast.Title</ToastTitle>
+                                <ToastDescription>@toast.Description</ToastDescription>
+                                <ToastAction Disabled="false" NativeButton="true">Undo @toast.Data?.Id</ToastAction>
+                                <ToastClose Disabled="false" NativeButton="true">Close</ToastClose>
+                            </ToastContent>
+                        </ToastRoot>
+                    </ToastPositioner>
+                }
+            </ToastsContent>
+        </ToastViewport>
+    </ToastPortal>
+</ToastProvider>
+
+@code {
+    private readonly ToastManager<Undo> manager = new();
+
+    private async Task ShowAsync()
+    {
+        string id = manager.Add(new ToastObject<Undo> { Title = "Archived", Data = new Undo(1), Priority = ToastPriority.High, Timeout = 0 });
+        manager.Update(id, toast => toast with { Description = "Two messages" });
+        manager.Close(id);
+        Shared.Add(new ToastObject { Title = "Saved", OnClose = StateHasChanged });
+        int saved = await Shared.Promise(SaveAsync(), new ToastPromiseOptions<int>
+        {
+            Loading = "Saving",
+            Success = new(count => $"Saved {count}"),
+            Error = new(exception => exception.Message),
+        });
+        _ = saved + Shared.Toasts.Count;
+        Shared.Changed += (_, _) => InvokeAsync(StateHasChanged);
+    }
+
+    private static async Task<int> SaveAsync()
+    {
+        await Task.Yield();
+        return 2;
+    }
+
+    private sealed record Undo(int Id);
+}

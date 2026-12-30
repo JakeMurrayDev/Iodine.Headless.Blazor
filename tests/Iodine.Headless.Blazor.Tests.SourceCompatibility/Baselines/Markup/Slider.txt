@@ -1,0 +1,18 @@
+SliderRoot: <div aria-labelledby="id1-label" data-orientation="horizontal" id="id1" role="group">
+  SliderLabel: <div data-orientation="horizontal" id="id1-label">
+    "Volume"
+  SliderValue: <output aria-live="off" data-orientation="horizontal">
+    "25"
+  SliderControl: <div data-orientation="horizontal">
+    SliderTrack: <div data-orientation="horizontal" style="position: relative">
+      SliderIndicator: <div data-orientation="horizontal" style="position: relative; height: inherit; inset-inline-start: 0; width: 25%">
+      SliderThumb: <div data-index="0" data-orientation="horizontal" id="id2" style="position: absolute; inset-inline-start: 25%; top: 50%; translate: -50% -50%">
+        <input aria-labelledby="id1-label" aria-orientation="horizontal" aria-valuenow="25" id="id3" max="100" min="0" name="volume" step="1" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 100%; height: 100%; margin: 0; position: fixed; top: 0; left: 0" type="range" value="25">
+SliderRoot: <div data-disabled data-orientation="vertical" id="id4" role="group">
+  SliderControl: <div data-disabled data-orientation="vertical">
+    SliderTrack: <div data-disabled data-orientation="vertical" style="position: relative">
+      SliderIndicator: <div data-disabled data-orientation="vertical" style="position: absolute; width: inherit; bottom: 10%; height: 10%">
+      SliderThumb: <div data-disabled data-index="0" data-orientation="vertical" id="id5" style="position: absolute; bottom: 10%; left: 50%; translate: -50% 50%">
+        <input aria-orientation="vertical" aria-valuenow="10" aria-valuetext="10 start range" disabled id="id6" max="100" min="0" step="1" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 100%; height: 100%; margin: 0; position: fixed; top: 0; left: 0; writing-mode: vertical-lr" type="range" value="10">
+      SliderThumb: <div data-disabled data-index="1" data-orientation="vertical" id="id7" style="position: absolute; bottom: 20%; left: 50%; translate: -50% 50%">
+        <input aria-orientation="vertical" aria-valuenow="20" aria-valuetext="20 end range" disabled id="id8" max="100" min="0" step="1" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 100%; height: 100%; margin: 0; position: fixed; top: 0; left: 0; writing-mode: vertical-lr" type="range" value="20">

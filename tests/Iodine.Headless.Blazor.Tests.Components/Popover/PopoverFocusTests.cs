@@ -37,6 +37,24 @@ public sealed class PopoverFocusTests : IDisposable
         Assert.StartsWith("base-ui-", options.GetProperty("sessionToken").GetString(), StringComparison.Ordinal);
     }
 
+    // ADR 04 Amendments 2026-12-29, "the guards of a popup that is open again".
+    [Fact(DisplayName = "port: the options of a Popover's trigger tell the guards of a popover that opened again from the ones before")]
+    [Trait("Requirement", "POP-FOC-04")]
+    public async Task The_options_tell_the_guards_of_a_popover_that_opened_again_from_the_ones_before()
+    {
+        IRenderedComponent<PopupTestHost> cut = Render(new PopoverSpec());
+        await test.PressAsync(cut, "trigger-1", open: true);
+        string first = test.LastPopupOptions("trigger")!;
+
+        await test.PressAsync(cut, "trigger-1", open: false);
+        await test.PressAsync(cut, "trigger-1", open: true);
+
+        string again = test.LastPopupOptions("trigger")!;
+        Assert.Contains("\"guards\":true", first, StringComparison.Ordinal);
+        Assert.Contains("\"guards\":true", again, StringComparison.Ordinal);
+        Assert.NotEqual(first, again);
+    }
+
     [Theory(DisplayName = "port: the focus manager traps focus only for a modal popover with a close part")]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]

@@ -8,7 +8,8 @@
     two keyboard titles. The query `case`:
     - `toolbar` (43-88): a `ToolbarRoot` (`toolbar`) whose `ToolbarButton` renders the `SelectTrigger` (`trigger`; value `a`),
       the positioner inline (not portaled) holding the items `a` and `b`, then a toolbar button `next`;
-    - `boundary` (90-124): a portaled popup holding a `Select all` button before a list of `a`, `b`, `c` (value `a`).
+    - `boundary` (90-124): a portaled popup holding a `Select all` button before a list of `a`, `b`, `c` (value `a`;
+      `?value=none` for no value, issue 551).
 *@
 <FixtureContainer Name="select-aligned-focus" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync"
                   data-open-changes="@OpenChanges" data-case="@Case">
@@ -32,7 +33,7 @@
     }
     else
     {
-        <SelectRoot TValue="string" @ref="root" DefaultValue="@("a")" OnOpenChange="RecordOpenChange">
+        <SelectRoot TValue="string" @ref="root" DefaultValue="@(Query("value") == "none" ? null : "a")" OnOpenChange="RecordOpenChange">
             <SelectTrigger @ref="trigger" data-testid="trigger"><SelectValue TValue="string" /></SelectTrigger>
             <SelectPortal>
                 <SelectPositioner data-testid="positioner">

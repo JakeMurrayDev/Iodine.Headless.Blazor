@@ -1,0 +1,56 @@
+<ContextMenuRoot @bind-Open="open" Disabled="false" HighlightItemOnHover="true" LoopFocus="true" Orientation="Orientation.Vertical" @ref="root"
+                 OnOpenChange="@(args => open = args.Value)" OnOpenChangeComplete="@(_ => { })" OnItemHighlighted="@(args => highlighted = args.ItemId)">
+    <ContextMenuTrigger class="area">Right-click</ContextMenuTrigger>
+    <ContextMenuPortal Container="@("#app")" KeepMounted="true">
+        <ContextMenuBackdrop />
+        <ContextMenuPositioner Side="Side.Right" Align="Align.Start" SideOffset="4" AlignOffset="2" Anchor="@(new VirtualAnchor(10, 10, 0, 0))" ArrowPadding="5" Sticky="false"
+                               CollisionAvoidance="@(new CollisionAvoidance())" CollisionPadding="5" CollisionBoundary="@area" DisableAnchorTracking="false">
+            <ContextMenuPopup FinalFocus="true">
+                <ContextMenuArrow />
+                <ContextMenuItem CloseOnClick="true" Disabled="false" Label="Copy" NativeButton="false" @onclick="@(() => highlighted = "copy")">Copy</ContextMenuItem>
+                <ContextMenuLinkItem CloseOnClick="true" Label="Docs" href="/docs">Docs</ContextMenuLinkItem>
+                <ContextMenuSeparator Orientation="Orientation.Horizontal" />
+                <ContextMenuCheckboxItem @bind-Checked="wrap" CloseOnClick="false" Disabled="false" Label="Wrap" NativeButton="false" OnCheckedChange="@(args => wrap = args.Value)">
+                    <ContextMenuCheckboxItemIndicator KeepMounted="true" /> Wrap
+                </ContextMenuCheckboxItem>
+                <ContextMenuCheckboxItem DefaultChecked="true">Ruler</ContextMenuCheckboxItem>
+                <ContextMenuGroup>
+                    <ContextMenuGroupLabel>Size</ContextMenuGroupLabel>
+                    <ContextMenuRadioGroup TValue="int" @bind-Value="size" Disabled="false" OnValueChange="@(args => size = args.Value)">
+                        <ContextMenuRadioItem Value="12" CloseOnClick="false" Disabled="false" Label="Twelve" NativeButton="false">
+                            <ContextMenuRadioItemIndicator KeepMounted="true" /> 12
+                        </ContextMenuRadioItem>
+                    </ContextMenuRadioGroup>
+                    <ContextMenuRadioGroup DefaultValue="@("a")"><ContextMenuRadioItem Value="@("a")">A</ContextMenuRadioItem></ContextMenuRadioGroup>
+                </ContextMenuGroup>
+                <ContextMenuSubmenuRoot @bind-Open="submenuOpen" Disabled="false" HighlightItemOnHover="true" LoopFocus="true" Orientation="Orientation.Vertical" CloseParentOnEsc="true"
+                                        OnOpenChange="@(args => submenuOpen = args.Value)" OnOpenChangeComplete="@(_ => { })" OnItemHighlighted="@(args => highlighted = args.ItemId)">
+                    <ContextMenuSubmenuTrigger Delay="100" CloseDelay="50" Disabled="false" Label="More" NativeButton="false" OpenOnHover="true">More</ContextMenuSubmenuTrigger>
+                </ContextMenuSubmenuRoot>
+                <ContextMenuSubmenuRoot DefaultOpen="false"><ContextMenuSubmenuTrigger>Other</ContextMenuSubmenuTrigger></ContextMenuSubmenuRoot>
+            </ContextMenuPopup>
+        </ContextMenuPositioner>
+    </ContextMenuPortal>
+</ContextMenuRoot>
+<ContextMenuRoot DefaultOpen="false">
+    <ContextMenuTrigger @ref="trigger">Area</ContextMenuTrigger>
+    <ContextMenuPortal><ContextMenuPositioner><ContextMenuPopup FinalFocusResolver="@(_ => null)" /></ContextMenuPositioner></ContextMenuPortal>
+</ContextMenuRoot>
+
+@code {
+    private ContextMenuRoot? root;
+    private ContextMenuTrigger? trigger;
+    private ElementReference area;
+    private string? highlighted;
+    private bool open;
+    private bool submenuOpen;
+    private bool wrap;
+    private int size = 12;
+
+    private async Task CloseAsync()
+    {
+        area = trigger!.Element!.Value;
+        await root!.CloseAsync();
+        root.Unmount();
+    }
+}

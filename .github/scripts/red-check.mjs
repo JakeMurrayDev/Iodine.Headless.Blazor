@@ -99,6 +99,10 @@ export function parsePlaywrightCoverage(text) {
  * then each title on the way to the test, with Playwright's own delimiter between them. A title that holds the delimiter
  * or a line break, or that starts or ends with a space, cannot be written that way; its line stops before it, which runs
  * its whole group or file, and the verdict reads the named titles only.
+ *
+ * Playwright loads the files the lines name, and of their tests runs those whose own source file a line names. A title
+ * written in a shared suite (`suites/*.ts`) needs both: the spec that runs the suite, and the suite. The second line also
+ * takes the same title of the other loaded specs (ADR 11 Amendments 2026-12-30).
  * @param {string} text the output of `playwright test --list --reporter=json`
  * @param {Iterable<string>} names titles as `parsePlaywrightList` names them
  * @returns {string[]}
@@ -107,10 +111,10 @@ export function playwrightTestList(text, names) {
   const wanted = new Set(names);
   const lines = new Set();
   for (const fileSuite of JSON.parse(text).suites ?? []) {
-    for (const { titles } of playwrightSpecs(fileSuite, [])) {
+    for (const { spec, titles } of playwrightSpecs(fileSuite, [])) {
       if (!wanted.has(`tests/browser/${fileSuite.file}::${titles.join(' > ')}`)) continue;
       const end = titles.findIndex((title) => /[\u203a\r\n]/.test(title) || title !== title.trim());
-      lines.add([fileSuite.file, ...(end < 0 ? titles : titles.slice(0, end))].join(' \u203a '));
+      for (const file of [fileSuite.file, spec.file ?? fileSuite.file]) lines.add([file, ...(end < 0 ? titles : titles.slice(0, end))].join(' \u203a '));
     }
   }
   return [...lines];

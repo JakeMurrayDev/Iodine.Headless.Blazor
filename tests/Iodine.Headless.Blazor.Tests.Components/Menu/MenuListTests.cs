@@ -97,4 +97,23 @@ public sealed class MenuListTests : BunitContext
         Assert.False(string.IsNullOrEmpty(popup.Id));
         cut.WaitForAssertion(() => Assert.Equal(popup.Id, cut.Find("[data-testid=submenu-trigger]").GetAttribute("aria-controls")));
     }
+
+    // The second review of the key hold, 2026-12-16: the list waits for a submenu trigger's own handles, and only C# knows which
+    // of its items is one.
+    [Fact(DisplayName = "port: a menu names its submenu triggers, and no other item, to its list")]
+    [Trait("Requirement", "CMP-STA-08")]
+    public void A_menu_names_its_submenu_triggers_to_its_list()
+    {
+        BunitJSModuleInterop composite = JSInterop.SetupModule(invocation => invocation.Arguments[0] is string url && url.EndsWith("/composite.js", StringComparison.Ordinal));
+        IRenderedComponent<MenuSubmenuListHost> cut = Render<MenuSubmenuListHost>();
+        string triggerId = cut.Find("[data-testid=submenu-trigger]").Id!;
+        string itemId = cut.Find("[data-testid=submenu-list] [role=menuitem]").Id!;
+
+        cut.WaitForAssertion(() =>
+        {
+            string[] lists = [.. composite.Invocations["attach"].Select(attach => (string)attach.Arguments[1]!).Where(json => json.Contains("\"floating\":{", StringComparison.Ordinal))];
+            Assert.Contains("\"submenuTrigger\":true", Assert.Single(lists, json => json.Contains($"{{\"id\":\"{triggerId}\"", StringComparison.Ordinal)), StringComparison.Ordinal);
+            Assert.DoesNotContain("submenuTrigger", Assert.Single(lists, json => json.Contains($"{{\"id\":\"{itemId}\"", StringComparison.Ordinal)), StringComparison.Ordinal);
+        });
+    }
 }

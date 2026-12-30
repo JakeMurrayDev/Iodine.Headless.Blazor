@@ -82,8 +82,10 @@ public sealed partial class DrawerViewport : PartBase<DrawerViewportState>
     private int answeredDismiss;
     private int answeredSnap;
     private int canceledSnap;
+    private int receivedSnap;
     private bool dropNextDismissal;
     private bool deciding;
+    private bool rendered;
     private ElementReference? sentPopup;
     private ElementReference? sentBackdrop;
     private ElementReference?[]? sentAncestors;
@@ -123,6 +125,9 @@ public sealed partial class DrawerViewport : PartBase<DrawerViewportState>
     /// <inheritdoc />
     protected override StateAttributesMapping<DrawerViewportState>? StateAttributesMapping => s_mapping;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Context as IConsumerTaskOwner;
+
     // For the fixtures: completes once the transitions handle is attached.
     internal Task TwinAttached => behavior?.TwinAttached ?? Task.CompletedTask;
 
@@ -158,7 +163,7 @@ public sealed partial class DrawerViewport : PartBase<DrawerViewportState>
         twin.SwipingChanged += swiping => _ = InvokeAsync(() => viewport.SetSwiping(swiping));
         twin.DismissRequested += request => _ = InvokeAsync(() => DismissAsync(request));
         twin.DismissDecider = DecideDismiss;
-        twin.SnapPointRequested += request => _ = InvokeAsync(() => SnapAsync(request));
+        twin.SnapPointRequested += request => _ = InvokeAsync(() => Received(request) ? SnapAsync(request) : Task.CompletedTask);
         twin.SnapPointDecider = DecideSnapPoint;
         // Slice 3, DRW-PTR-17: a nested drawer's swiping reaches its parent, which forwards it (DRW-STA-12).
         twin.NestedSwipingChanged += swiping => _ = InvokeAsync(() => Drawer.Parent?.ReportNestedSwiping(swiping));
@@ -181,6 +186,7 @@ public sealed partial class DrawerViewport : PartBase<DrawerViewportState>
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        rendered = true;
         await behavior!.OnAfterRenderAsync(Enabled, Element, Portal);
         await SyncTwinAsync();
     }
@@ -251,10 +257,11 @@ public sealed partial class DrawerViewport : PartBase<DrawerViewportState>
     protected override void FinishAttributes(AttributeList attributes) => attributes.Remove("data-nested-dialog-open");
 
     // M6 track 8b, slice 1: attaches the Viewport's handle once the Viewport renders, then sends each change of its
-    // options or of the elements it writes on.
+    // options or of the elements it writes on. A change can come before the first render has reached a page, and a prerender's
+    // never does: a script call fails there.
     private async Task SyncTwinAsync()
     {
-        if (deciding || !Enabled || Element is not { } element || twin is null)
+        if (!rendered || deciding || !Enabled || Element is not { } element || twin is null)
         {
             return;
         }
@@ -330,6 +337,7 @@ public sealed partial class DrawerViewport : PartBase<DrawerViewportState>
             sentPopup = drawer.PopupElement;
             sentBackdrop = drawer.BackdropElement;
             RecordAncestors();
+            receivedSnap = 0;
             attaching = twin.AttachAsync(element, options, references).AsTask();
             handle = await attaching;
             gestureAttached.TrySetResult();
@@ -445,6 +453,21 @@ public sealed partial class DrawerViewport : PartBase<DrawerViewportState>
 
         answeredDismiss += 1;
         return DecisionPolicy.Run;
+    }
+
+    // Issue 550: the module sends a request again when the connection took it or the answer to its call, and the request is
+    // made once; its answer, an update, is sent again by the twin when the connection took it (decision record 21). The module
+    // numbers the requests of every viewport of the page from one line, so the handle of an element the viewport was given
+    // numbers after the old one's (the review of the issue 549 fixes, 2026-12-20, finding 3).
+    private bool Received(DrawerSnapPointRequest request)
+    {
+        if (request.Request != 0 && request.Request <= receivedSnap)
+        {
+            return false;
+        }
+
+        receivedSnap = request.Request;
+        return true;
     }
 
     // DRW-PTR-11, STA-03 on Server (slice 3, 2026-11-20): the module's snap point request a round trip later, answered

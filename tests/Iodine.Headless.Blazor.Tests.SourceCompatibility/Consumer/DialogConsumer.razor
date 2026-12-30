@@ -1,0 +1,53 @@
+<DialogTrigger Handle="handle" Payload="@("cart")" Disabled="false" NativeButton="true" id="cart">Cart</DialogTrigger>
+<DialogRoot Handle="handle" DefaultOpen="false" DefaultTriggerId="cart" Modal="@ModalValue.TrapFocus" DisablePointerDismissal="true"
+            OnOpenChange="HandleOpenChange" OnOpenChangeComplete="@(_ => { })">
+    <PayloadContent Context="name">
+        <DialogPortal Container="@PortalContainerValue.Pending" KeepMounted="true">
+            <DialogBackdrop ForceRender="true" />
+            <DialogViewport>
+                <DialogPopup InitialFocus="@("name-input")" FinalFocus="false">
+                    <DialogTitle>@name</DialogTitle>
+                    <DialogDescription>Details</DialogDescription>
+                    <DialogClose Disabled="false" NativeButton="true">Close</DialogClose>
+                </DialogPopup>
+            </DialogViewport>
+        </DialogPortal>
+    </PayloadContent>
+</DialogRoot>
+
+<DialogRoot TPayload="NoPayload" @bind-Open="open" @bind-Open:after="Toggled" TriggerId="@triggerId" Modal="false" @ref="root">
+    <DialogTrigger TPayload="NoPayload">Open</DialogTrigger>
+    <DialogPortal>
+        <DialogPopup InitialFocusResolver="@(_ => true)" FinalFocusResolver="@(_ => null)"><DialogTitle>Nested</DialogTitle></DialogPopup>
+    </DialogPortal>
+</DialogRoot>
+
+@code {
+    private readonly DialogHandle<string> handle = new();
+    private DialogRoot<NoPayload>? root;
+    private string? triggerId;
+    private bool open;
+
+    private void Toggled() => triggerId = null;
+
+    private void HandleOpenChange(ValueChangeEventArgs<bool> args)
+    {
+        if (args.Details.Reason is EventReason.EscapeKey or EventReason.OutsidePress)
+        {
+            args.Details.Cancel();
+        }
+    }
+
+    private async Task UseHandleAsync()
+    {
+        await handle.OpenAsync("cart");
+        await handle.OpenWithPayloadAsync("wishlist");
+        if (handle.IsOpen)
+        {
+            await handle.CloseAsync();
+        }
+
+        await root!.CloseAsync();
+        root.Unmount();
+    }
+}

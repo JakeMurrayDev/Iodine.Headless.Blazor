@@ -1,3 +1,4 @@
+using Iodine.Headless.Blazor.Interop;
 using Iodine.Headless.Blazor.Store;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
@@ -11,15 +12,26 @@ namespace Iodine.Headless.Blazor.Rendering;
 /// host element through the render pipeline.
 /// </summary>
 /// <typeparam name="TState">The type of the part's state record, a <c>sealed partial record</c> marked <see cref="PartStateAttribute"/>.</typeparam>
-public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, IConsumerTaskOwner, IRenderNotifier, IDisposable
+public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfterRender, IPartHost, IConsumerTaskOwner, IRenderNotifier, IDisposable
     where TState : class, IPartState<TState>
 {
+    // What callbackRoot holds while the substitute callback renders no element after it rendered one.
+    private const int RemovedCallbackRoot = int.MinValue;
+
     private PartRenderState? renderState;
     private UnmatchedAttributesBag? unmatchedBag;
     private RenderFragment? lastIncomingChildContent;
     private TState? lastRenderedState;
     private string? generatedId;
     private IDisposable? selectorSubscription;
+
+    // Issue 553: the last element captured, kept while the part has none, so that the element after it is seen as another one.
+    // Sixteen bytes and a flag, where the nullable reference took twenty-four: the flags below fill what it left.
+    private ElementReference element;
+    private int callbackRoot;
+    private bool hasElement;
+    private bool elementMoved;
+    private bool calledAfterRender;
     private bool hasRendered;
     private bool inSetParameters;
     private bool parametersChanged;
@@ -27,8 +39,12 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     private bool lastRenderedValidating;
     private bool lastRenderedUnmounted;
 
+    // Two bytes: they fill the flags' padding, so a part is not larger.
+    private ushort configuration;
+
+    // Only the library derives from it: every protected member below would otherwise be a promise to consumers for 1.x.
     /// <summary>Initializes a new instance of the <see cref="PartBase{TState}"/> class.</summary>
-    protected PartBase()
+    private protected PartBase()
     {
     }
 
@@ -103,7 +119,10 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// The rendered element, set after the first render of the default or substitute element; <see langword="null"/>
     /// while disabled, under a substitute callback, and under a substitute whose root is a component.
     /// </value>
-    public ElementReference? Element { get; private set; }
+    public ElementReference? Element => hasElement ? element : null;
+
+    /// <inheritdoc />
+    ElementReference? IElementOwner.Element => Element;
 
     // RND-STR-02
     /// <summary>Gets the tag of the default element.</summary>
@@ -206,6 +225,12 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// <value><see langword="false"/>, the default, for a part that never renders it.</value>
     private protected virtual bool Validating => false;
 
+    // ADR 05 Amendments 2026-12-30: a press that closes a popup takes the pressed part off the page while the application's
+    // handler still runs. Overridden by the parts that leave that way.
+    /// <summary>Gets the component that takes the part's failures once the part is gone: the store of its root.</summary>
+    /// <value><see langword="null"/>, the default, to log such a failure as an unhandled error.</value>
+    private protected virtual IConsumerTaskOwner? OutlivingOwner => null;
+
     // An after-render continues past the part's disposal when the browser answers late.
     /// <summary>Gets a value indicating whether the part is disposed.</summary>
     private protected bool IsDisposed { get; private set; }
@@ -239,11 +264,14 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     public override Task SetParametersAsync(ParameterView parameters)
     {
         inSetParameters = true;
+
+        // Compared here and not at the render: a part's own subscription can render it before its parent's pass arrives.
+        bool configured = IdGenerator.HasNewConfiguration(ref configuration);
         try
         {
             if (TryAssignParameters(in parameters, out bool changed))
             {
-                parametersChanged = changed;
+                parametersChanged = changed || configured;
                 return base.SetParametersAsync(ParameterView.Empty);
             }
 
@@ -306,8 +334,10 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// </exception>
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
-        // The components this render creates are not this part's: their state must not capture it as its owner.
+        // The components this render creates are not this part's: their state must not capture it as its owner. When the
+        // parameters were set outside a render batch they render inside the set, and a render they ask for is their own.
         ConsumerTasks.SuspendOwner(this);
+        inSetParameters = false;
         hasRendered = true;
         lastRenderedEnabled = Enabled;
         if (!Enabled && Render is null && RenderFunction is null)
@@ -315,7 +345,7 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
             lastRenderedState = null;
             lastRenderedValidating = false;
             lastRenderedUnmounted = IsUnmounted;
-            Element = null;
+            hasElement = false;
             return;
         }
 
@@ -387,10 +417,32 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
         }
     }
 
+    // Issue 553: ComponentBase's own after-render, with the handles of a replaced element moved first, so the part's after-render
+    // finds them on its new element. A part with nothing to move pays one flag.
+    /// <inheritdoc />
+    Task IHandleAfterRender.OnAfterRenderAsync()
+    {
+        bool firstRender = !calledAfterRender;
+        calledAfterRender = true;
+        if (elementMoved)
+        {
+            elementMoved = !IdGenerator.MoveReplaced(this, Element);
+        }
+
+        OnAfterRender(firstRender);
+        return OnAfterRenderAsync(firstRender);
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {
         IsDisposed = true;
+        if (elementMoved)
+        {
+            elementMoved = false;
+            IdGenerator.ForgetReplaced(this);
+        }
+
         Dispose(disposing: true);
         GC.SuppressFinalize(this);
     }
@@ -415,7 +467,7 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// <remarks>The part re-renders only when it calls <see cref="ComponentBase.StateHasChanged"/> itself, so a canceled request or a handler on a disabled part renders nothing; an exception, synchronous or from the returned task, routes through <see cref="ComponentBase.DispatchExceptionAsync"/> so error boundaries keep working, and so does a failure of the rest of a consumer change callback that the handler's requests did not wait for.</remarks>
     Task IHandleEvent.HandleEventAsync(EventCallbackWorkItem item, object? arg)
     {
-        ConsumerTasks.ScopeMark mark = ConsumerTasks.Open();
+        ConsumerTasks.ScopeMark mark = ConsumerTasks.Open(this);
         Task task;
         Task? rests;
         try
@@ -434,8 +486,9 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
         if (rests is not null)
         {
             // Re-review item 2: the handler's failure and the rests' join first and are dispatched once, as one
-            // ConsumerFailures when both fail, because an error boundary disposes this part at the first exception.
-            return AwaitAndDispatchAsync(ConsumerTasks.JoinAsync(new[] { task, rests }));
+            // ConsumerFailures when both fail, because an error boundary disposes this part at the first exception. What still
+            // runs at the first failure is observed for this part, so a handler that runs long holds no failure back.
+            return AwaitAndDispatchAsync(ConsumerTasks.JoinAsync([task, rests], this));
         }
 
         return task.IsCompletedSuccessfully ? Task.CompletedTask : AwaitAndDispatchAsync(task);
@@ -447,8 +500,52 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// <inheritdoc />
     void IRenderNotifier.RequestRender() => StateHasChanged();
 
+    // Issue 553 (ADR 04 Amendments 2026-12-20): an element is captured when the renderer creates it, so a capture whose id is not
+    // the last one's is another element: a Render substitute that changed, an Enabled turned off and on, a keyed re-creation.
+    // The handles on the old element move to it at the part's next after-render, once the element is on the page.
     /// <inheritdoc />
-    void IPartHost.SetElement(ElementReference? element) => Element = element;
+    void IPartHost.SetElement(ElementReference? element)
+    {
+        if (element is not { } next)
+        {
+            hasElement = false;
+            return;
+        }
+
+        if (!elementMoved && this.element.Id is { } previous && !string.Equals(previous, next.Id, StringComparison.Ordinal))
+        {
+            elementMoved = IdGenerator.ElementReplaced(this, previous);
+        }
+
+        this.element = next;
+        hasElement = true;
+        callbackRoot = 0;
+    }
+
+    /// <inheritdoc />
+    void IPartHost.SetCallbackRoot(string? id, int root)
+    {
+        // The complete run of 2026-12-23: a callback that renders nothing now replaces no element. The handles stay as they are, so
+        // a module that reports the end of an exit it has nothing to animate for still does (COL-ANI-18), and they move once it
+        // renders an element again, which is another one whatever its root.
+        if (root == 0)
+        {
+            hasElement = false;
+            callbackRoot = callbackRoot == 0 ? 0 : RemovedCallbackRoot;
+            return;
+        }
+
+        // A substitute callback renders an element the part holds no reference to: the handles on it are attached by its id. The
+        // handles of the element rendered before move to it, and so do those of the callback's last root when it is replaced.
+        string? previous = element.Id ?? (callbackRoot != 0 && root != callbackRoot ? id : null);
+        hasElement = false;
+        element = default;
+        callbackRoot = root;
+        if (!elementMoved && previous is not null && id is not null)
+        {
+            elementMoved = IdGenerator.ElementReplaced(this, previous, id);
+        }
+    }
 
     /// <inheritdoc />
     bool IPartHost.ForwardsConsumerHandler(string eventName) => ForwardsConsumerHandler(eventName);
@@ -637,6 +734,20 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
         });
     }
 
+    // ADR 16 rule 11: hides the framework's method for the library's parts, so that the only request ShouldRender may skip is
+    // the one the framework makes itself at the end of a parameter set. A part that notifies itself while its parameters are
+    // set (its OnParametersSet writes the store it reads, or registers with a context it listens to) has changed.
+    /// <summary>Notifies the part that its state has changed, so that it renders again.</summary>
+    private protected new void StateHasChanged()
+    {
+        if (inSetParameters)
+        {
+            parametersChanged = true;
+        }
+
+        base.StateHasChanged();
+    }
+
     /// <summary>Assigns known parameters directly from <paramref name="parameters"/> without reflection or dictionary allocation.</summary>
     /// <param name="parameters">The incoming parameter view.</param>
     /// <param name="changed">Set to <see langword="true"/> if any parameter value changed relative to the previous pass.</param>
@@ -653,6 +764,17 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// <returns><see langword="true"/> when the fragment is <see langword="null"/>, or captures nothing while the static-content skip is on.</returns>
     private protected static bool CanSkipFragment(RenderFragment? fragment) => PartRenderFragments.CanSkip(fragment);
 
+    // ADR 16 rule 11, PartIdGenerator.Configuration.
+    /// <summary>Records that a setting the parts in this part's content read has changed, so that each renders at its next parameter set.</summary>
+    /// <param name="changed">Whether the part received another setting than before; its first setting changes nothing.</param>
+    private protected void ReportSetting(bool changed)
+    {
+        if (changed && hasRendered)
+        {
+            IdGenerator.ConfigurationChanged();
+        }
+    }
+
     /// <summary>Records an unmounted render pass for a part that returns before invoking <see cref="BuildRenderTree"/>.</summary>
     private protected void MarkUnmountedRender()
     {
@@ -661,7 +783,7 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
         lastRenderedUnmounted = true;
         lastRenderedState = null;
         lastRenderedValidating = false;
-        Element = null;
+        hasElement = false;
     }
 
     /// <summary>Tries to assign one of the base parameters shared by every part.</summary>
@@ -932,13 +1054,45 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
         ConsumerTasks.Observe(task, this);
     }
 
+    // Every observer of the part and of its behaviors dispatches through this method, most of them in a task nothing awaits: the
+    // renderer refuses a part it no longer has with an ArgumentException, which lost the failure there (ADR 05 Amendments
+    // 2026-12-30).
+    /// <summary>Hands a failure to the part's error boundary or the renderer and, once the part is gone, to its <see cref="OutlivingOwner"/> or the log.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <returns>A task that completes when the failure was dispatched or logged.</returns>
+    private protected new async Task DispatchExceptionAsync(Exception exception)
+    {
+        if (!IsDisposed)
+        {
+            try
+            {
+                await base.DispatchExceptionAsync(exception);
+                return;
+            }
+            catch (Exception refusal) when (IsDisposed && !ReferenceEquals(refusal, exception))
+            {
+                // The part left while the failure was on its way to the renderer's dispatcher.
+            }
+        }
+
+        if (OutlivingOwner is { } owner)
+        {
+            await ConsumerTasks.DispatchOrLogAsync(owner, exception);
+            return;
+        }
+
+        ConsumerTasks.Log(IdGenerator.ConsumerFailureLogger, exception);
+    }
+
+    // Once the part is gone the failure stays in the task: the renderer awaits it, and climbs from the part's place to the
+    // error boundary around it, as for the handler of a plain element (ADR 05 Amendments 2026-12-30).
     private async Task AwaitAndDispatchAsync(Task task)
     {
         try
         {
             await task;
         }
-        catch (Exception exception) when (!task.IsCanceled)
+        catch (Exception exception) when (!task.IsCanceled && !IsDisposed)
         {
             // Review item 4: several failures of one dispatch arrive as one ConsumerFailures, dispatched once, because an
             // error boundary disposes its subtree, this part included, at the first exception it receives.

@@ -179,6 +179,13 @@ public sealed partial class TabsList : PartBase<TabsListState>
 
         string? id = IdParameter ?? GeneratedId;
         await composite!.AfterRenderAsync(Enabled, Element, id);
+
+        // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
+        if (disposed)
+        {
+            return;
+        }
+
         await SyncTabsAsync(id);
     }
 

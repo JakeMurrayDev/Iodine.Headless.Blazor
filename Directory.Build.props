@@ -25,10 +25,21 @@
     <IsTrimmable>true</IsTrimmable>
     <IsAotCompatible>true</IsAotCompatible>
     <MinVerTagPrefix>v</MinVerTagPrefix>
+    <!-- `dotnet pack` compares the package with an earlier one. Leave the version empty until the stable 1.0.0 is on
+         nuget.org: no baseline is fetched and pack works offline. Then set it to 1.0.0, and to each later stable
+         release after it (src/Iodine.Headless.Blazor/CONTEXT.md, "Public API"). -->
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion></PackageValidationBaselineVersion>
+    <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
+    <ApiCompatEnableRuleAttributesMustMatch>true</ApiCompatEnableRuleAttributesMustMatch>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'Iodine.Headless.Blazor'">
     <PackageReference Include="MinVer" PrivateAssets="all" />
+    <!-- The condition is for the red check (.github/scripts/red-check.mjs), which builds an older src/ with this file: without
+         the API files the analyzer reports every public member, nothing builds, and every added test counts as red. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" Condition="Exists('$(MSBuildThisFileDirectory)src/Iodine.Headless.Blazor/PublicAPI.Shipped.txt')" />
+    <ApiCompatExcludeAttributesFile Include="$(MSBuildThisFileDirectory)src/Iodine.Headless.Blazor/ApiCompatExcludedAttributes.txt" />
   </ItemGroup>
 
 </Project>

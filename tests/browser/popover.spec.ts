@@ -1,5 +1,5 @@
 import { type Locator, type Route } from '@playwright/test';
-import { delayCircuit, expect, Fixture, fixtureUrl, focusWhenExpanded, holdCircuit, isScrollLocked, pointOf, pressWhenOpened, pressWhenShown, readDiagnostics, stallModule, test, testWithTouch, throttleCpu, touchDrag, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, Fixture, fixtureUrl, focusWhenExpanded, holdCircuit, isScrollLocked, pointOf, pressWhenOpened, pressWhenShown, readDiagnostics, stallModule, test, testWithTouch, throttleCpu, touchDrag, waitForPositioned, type Page, type RenderMode } from './helpers';
 import { finishSwitchTransitions, recordSwitchTransitions, switchTransitions } from './helpers/switchTransitions';
 import { detachedTriggersConformanceTests } from './suites/detachedTriggersConformanceTests';
 import { popupConformanceTests } from './suites/popupConformanceTests';
@@ -81,7 +81,7 @@ test.describe('<Popover.Popup /> initial focus on an element the popup renders',
     expect((await fixture.getAttribute('data-initial-focus-calls'))?.split(' ')).toEqual(['mouse', 'mouse']);
   });
 
-  test('port: an InitialFocus value naming an element the popup renders is not captured yet: the default target takes focus and a development warning names InitialFocusResolver', async ({ page, mode }) => {
+  test('port: an InitialFocus value naming an element the popup renders is not captured yet: the default target takes focus and a development warning names InitialFocusResolver', { tag: '@development' }, async ({ page, mode }) => {
     const fixture = await gotoPopupFixture(page, mode, 'popover-focus', { popupInputs: true, initialFocus: 'value-ref' });
 
     await page.getByRole('button', { name: 'Open', exact: true }).click();
@@ -172,6 +172,8 @@ test.describe('<Popover.Viewport /> mid-switch', () => {
 
     await page.getByTestId('trigger-1').click();
     await expect(viewport.locator('[data-current]')).toHaveText('Content 1');
+    // The switch comes once the page's first popup has its script, which writes this size: before that nothing morphs.
+    await expect(page.getByTestId('popup')).toHaveAttribute('style', /--popup-width/);
     await page.getByTestId('trigger-2').click();
     await expect(viewport.locator('[data-previous]')).toHaveText('Content 1');
 
@@ -225,7 +227,7 @@ test.describe('attach order', () => {
   const inside = (page: Page) => () => page.getByRole('dialog').evaluate((element) => element.contains(document.activeElement));
 
   for (const module of ['button', 'interactions']) {
-    test(`port: with js/${module}.js stalled the trigger attaches its other handles first, and opens the popover once when the module arrives`, async ({ page, mode }) => {
+    test(`port: with js/${module}.js stalled the trigger attaches its other handles first, and opens the popover once when the module arrives`, module === 'button' ? { tag: '@development' } : {}, async ({ page, mode }) => {
       const stalled = await stall(page, module);
       const fixture = await gotoUnready(page, mode, {});
       await expect.poll(stalled.hits).toBeGreaterThan(0);
@@ -484,6 +486,20 @@ test.describe('<Popover.Trigger /> hover', () => {
 
     await expect(page.getByText('Content', { exact: true })).toHaveCount(0);
     await expect(trigger).not.toHaveAttribute('data-popup-open');
+  });
+
+  // PopoverTrigger.tsx merges getButtonProps last, and useButton drops a disabled button's click. A native button gets none
+  // from the browser; a custom element does.
+  test('port: a disabled trigger that is no native button does not open on a press', async ({ page, mode }) => {
+    const fixture = await gotoPopupFixture(page, mode, 'popover-hover', { disabled: true, openOnHover: false, nativeButton: false });
+    const trigger = page.getByTestId('trigger-1');
+    await expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    await trigger.click({ force: true });
+    await trigger.dispatchEvent('click');
+
+    await settle(fixture);
+    expect(await openChanges(fixture)).toEqual([]);
+    await expect(page.getByText('Content', { exact: true })).toHaveCount(0);
   });
 
   test('closes the popover if the user clicks patiently', async ({ page, mode }) => {
@@ -1156,6 +1172,54 @@ for (const [variant, name] of [['contained', 'contained triggers'], ['detached',
       await expect(page.getByTestId('popover-popup')).toHaveCount(0);
     });
 
+    // Issue 552 (ADR 04 Amendments 2026-12-23): the trigger's guards render with the open popup, before js/popup.js has loaded
+    // on a page's first popup. The Tab stood on the guard, and the popup stayed open.
+    test('port: a Tab out of the open popup before the trigger\'s focus guards are listened to closes it and moves the focus past the trigger', async ({ page, mode }) => {
+      const stalled = await stallModule(page, 'popup');
+      await goto(page, mode, { before: 'plain', after: 'plain', defaultOpen: true, inside: 'input', afterTrigger: 'focus-target' });
+      await expect(page.getByTestId('input-inside')).toBeFocused();
+      await expect.poll(stalled.hits).toBeGreaterThan(0);
+
+      await page.keyboard.press('Tab');
+      await expect(page.locator('[data-base-ui-focus-guard]:focus')).toHaveCount(1);
+      await stalled.release();
+
+      await expect(page.getByTestId('focus-target')).toBeFocused();
+      await expect(page.getByTestId('popover-popup')).toHaveCount(0);
+    });
+
+    // The second review of the same fix: the trigger's guard had run, but the portal still hid the popup, so the focus stayed on it.
+    test('port: a Tab out of the trigger before the portal has loaded ends in the open popup', { tag: '@coverage' }, async ({ page, mode }) => {
+      const stalled = await stallModule(page, 'portal');
+      await goto(page, mode, { before: 'plain', after: 'plain', defaultOpen: true, inside: 'input', afterTrigger: 'focus-target' });
+      await page.getByTestId('trigger').focus();
+      await expect(page.getByTestId('trigger')).toHaveAttribute('aria-expanded', 'true');
+      await expect.poll(stalled.hits).toBeGreaterThan(0);
+      await page.keyboard.press('Tab');
+      await expect(page.locator('[data-base-ui-focus-guard]:focus')).toHaveCount(1);
+      await stalled.release();
+
+      await expect(page.getByTestId('input-inside')).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(page.getByTestId('focus-target')).toBeFocused();
+      await expect(page.getByTestId('popover-popup')).toHaveCount(0);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "the keys behind a press that opens a dialog": in Base UI the focus is in the popup by the Tab, which
+    // leaves it again. Until then the Tab went to the guard and ended in the popup.
+    test('port: a Tab right behind the press that opens the popup, before the portal has loaded, goes on past the trigger', async ({ page, mode }) => {
+      const stalled = await stallModule(page, 'portal');
+      await goto(page, mode, { before: 'plain', after: 'plain', inside: 'input', afterTrigger: 'focus-target' });
+      await page.getByTestId('trigger').click();
+      await expect(page.getByTestId('trigger')).toHaveAttribute('aria-expanded', 'true');
+      await expect.poll(stalled.hits).toBeGreaterThan(0);
+      await page.keyboard.press('Tab');
+      await stalled.release();
+
+      await expect(page.getByTestId('focus-target')).toBeFocused();
+      await expect(page.getByTestId('popover-popup')).toHaveCount(0);
+    });
+
     test('moves focus to the trigger when tabbing backward from the open popup then to the popup when tabbing forward', async ({ page, mode }) => {
       await goto(page, mode, { before: 'plain', after: 'plain', defaultOpen: true, inside: 'input' });
       await expect(page.getByTestId('input-inside')).toBeFocused();
@@ -1211,13 +1275,26 @@ for (const [variant, name] of [['contained', 'contained triggers'], ['detached',
 
       await trigger.click();
       await expect(popup).toBeVisible();
+      // The open has ended, as Base UI's act() leaves it: a page's first popup closed before js/transitions.js has come has no exit transition.
+      await expect(popup).not.toHaveAttribute('data-starting-style');
+      // The exit's transition waits for the test: its 500 ms could pass on a busy computer before the Tab.
+      await popup.evaluate((element) => {
+        new MutationObserver(() => {
+          if (element.hasAttribute('data-ending-style')) {
+            element.getAnimations().forEach((animation) => animation.pause());
+          }
+        }).observe(element, { attributes: true, attributeFilter: ['data-ending-style'] });
+      });
       await trigger.click();
       await expect(popup).toHaveAttribute('data-ending-style');
       await expect(trigger).toBeFocused();
+      expect(await popup.evaluate((element) => element.getAnimations().map((animation) => animation.playState))).toEqual(['paused']);
 
       await page.keyboard.press('Tab');
 
       await expect(page.getByTestId('focus-target')).toBeFocused();
+      await expect(popup).toHaveAttribute('data-ending-style');
+      await popup.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()));
       await expect(popup).toHaveCount(0);
       await expect(page.getByTestId('focus-target')).toBeFocused();
     });
@@ -1476,6 +1553,42 @@ test.describe('<Popover.Popup /> before its focus manager acts', () => {
     await settle(fixture);
     expect(await openChanges(fixture)).toEqual(['true:trigger-press', 'false:focus-out']);
   });
+
+  // Issue 552: a page's first popup loads js/focus-manager.js when it opens. Base UI's return focus is armed in the open's
+  // commit; a popover closed before its focus manager attached returned no focus and ignored FinalFocus.
+  test('port: a popover closed before its focus manager attaches returns the focus to the trigger', async ({ page, mode }) => {
+    const stalled = await stallModule(page, 'focus-manager');
+    const fixture = await gotoPopupFixture(page, mode, 'popover-focus', { popupInputs: true });
+
+    await page.getByRole('button', { name: 'Open' }).click();
+    await expect(page.getByTestId('popup')).toBeVisible();
+    await expect.poll(stalled.hits).toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByTestId('popup')).toHaveCount(0);
+    await stalled.release();
+
+    await expect(page.getByRole('button', { name: 'Open' })).toBeFocused();
+    await settle(fixture);
+    expect(await openChanges(fixture)).toEqual(['true:trigger-press', 'false:close-press']);
+  });
+
+  for (const keepMounted of [false, true]) {
+    test(`port: a${keepMounted ? ' kept-mounted' : ''} popover closed before its focus manager attaches moves the focus to FinalFocus`, { tag: keepMounted ? '@coverage-server' : [] }, async ({ page, mode }) => {
+      const stalled = await stallModule(page, 'focus-manager');
+      const fixture = await gotoPopupFixture(page, mode, 'popover-focus', { popupInputs: true, finalFocus: 'ref', keepMounted });
+
+      await page.getByRole('button', { name: 'Open' }).click();
+      await expect(page.getByTestId('popup')).toBeVisible();
+      await expect.poll(stalled.hits).toBeGreaterThan(0);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('popup')).toBeHidden();
+      await stalled.release();
+
+      await expect(page.getByTestId('outside-target')).toBeFocused();
+      await settle(fixture);
+      expect(await openChanges(fixture)).toEqual(['true:trigger-press', 'false:escape-key']);
+    });
+  }
 
   // Item 1: a press on a focusable control outside a kept-mounted popover in the open's batch, before the initial focus's
   // frame. The dismissal's close is in flight at that frame on Server (150 ms one way); Base UI's commits before it, the
@@ -1739,6 +1852,8 @@ test.describe('<Popover.Root /> multiple detached triggers', () => {
 
     await trigger1.hover();
     await expect(page.getByTestId('content')).toHaveText('1');
+    // Before its first placement the positioner has nowhere to move from, and the switch would run no transition.
+    await waitForPositioned(page.getByTestId('positioner'));
     await beforeSwitch?.();
     await trigger2.hover();
     await expect(page.getByTestId('content')).toHaveText('2');
@@ -2491,6 +2606,9 @@ for (const [variant, name] of [['contained', 'contained triggers'], ['detached',
       await expect(page.getByTestId('popover-popup')).toBeVisible();
       const comboboxPopup = page.getByTestId('combobox-popup');
       await expect(comboboxPopup).toBeVisible();
+      // Before its place is known the popup stands transparent in the page's corner, and a touch there is one outside.
+      await waitForPositioned(page.getByTestId('popover-popup').locator('xpath=..'));
+      await waitForPositioned(comboboxPopup.locator('xpath=..'));
       const start = await pointOf(comboboxPopup);
 
       await touchDrag(page, [[start, { x: start.x, y: start.y - 50 }]], { steps: 5 });

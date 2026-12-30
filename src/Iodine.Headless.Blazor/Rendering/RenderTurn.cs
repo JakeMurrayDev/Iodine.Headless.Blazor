@@ -13,6 +13,7 @@ internal sealed class RenderTurn(Action stateHasChanged)
     private TaskCompletionSource? waiting;
     private TaskCompletionSource? held;
     private int renders;
+    private bool ended;
 
     /// <summary>Reports that the part rendered, or that it will not render again.</summary>
     public void Rendered()
@@ -23,6 +24,15 @@ internal sealed class RenderTurn(Action stateHasChanged)
             waiting = null;
             turn.SetResult();
         }
+    }
+
+    // A question from the page can come after the part has gone: its twin lives until the page has let go of the part's handle. A part that
+    // has gone renders nothing, so what waited for its render from then on waited for ever.
+    /// <summary>Reports that the part has gone: what waits goes on, and nothing waits any more.</summary>
+    public void End()
+    {
+        ended = true;
+        Rendered();
     }
 
     // ADR 04 Amendments 2026-12-25, "the application's event behind edits that wait for a render". The work goes on inside this call, not
@@ -38,9 +48,14 @@ internal sealed class RenderTurn(Action stateHasChanged)
     }
 
     /// <summary>Renders the part, behind every render asked for before it.</summary>
-    /// <returns>A completed task when the renderer ran the render at once; otherwise a task that completes after it.</returns>
+    /// <returns>A completed task when the renderer ran the render at once, or the part has gone; otherwise a task that completes after it.</returns>
     public Task ReachAsync()
     {
+        if (ended)
+        {
+            return Task.CompletedTask;
+        }
+
         int before = renders;
         stateHasChanged();
         if (renders != before)

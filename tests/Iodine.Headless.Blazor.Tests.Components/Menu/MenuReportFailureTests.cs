@@ -22,6 +22,7 @@ public sealed class MenuReportFailureTests : BunitContext
     private readonly BunitJSModuleInterop composite;
     private readonly BunitJSModuleInterop popup;
     private readonly BunitJSModuleInterop filter;
+    private readonly BunitJSModuleInterop filterHandle;
 
     public MenuReportFailureTests()
     {
@@ -33,7 +34,7 @@ public sealed class MenuReportFailureTests : BunitContext
         popup = JSInterop.SetupModule(Prefix + "popup.js");
         popup.SetupModule("attach", _ => true);
         filter = JSInterop.SetupModule(Prefix + "menu-filter.js");
-        filter.SetupModule("attach", _ => true);
+        filterHandle = filter.SetupModule("attach", _ => true);
     }
 
     [Fact(DisplayName = "port: an OnOpenChangeComplete that fails after an await on the transitions module's report reaches the error boundary")]
@@ -98,6 +99,25 @@ public sealed class MenuReportFailureTests : BunitContext
 
         cut.WaitForAssertion(() => Assert.Single(cut.Instance.Errors), TimeSpan.FromSeconds(5));
         Assert.Equal("The query change failed on purpose.", cut.Instance.Errors[0].Message);
+    }
+
+    [Fact(DisplayName = "port: the input's update of a change of the open state that fails in the browser reaches the error boundary")]
+    [Trait("Requirement", "MNU-FOC-14")]
+    [Trait("Requirement", "ADR16-8")]
+    public void The_inputs_update_that_fails_reaches_the_error_boundary()
+    {
+        filterHandle.SetupVoid("update", invocation => ((string)invocation.Arguments[0]!).Contains("\"part\":\"input\"", StringComparison.Ordinal))
+            .SetException(new JSException("The update failed on purpose."));
+        IRenderedComponent<RecordingErrorBoundary> cut = Render<RecordingErrorBoundary>(p => p.AddChildContent<MenuFilterInputHost>(h => h
+            .Add(x => x.Open, false)
+            .Add(x => x.KeepMounted, true)));
+        cut.WaitForAssertion(() => Assert.Contains(filter.Invocations["attach"], attach => attach.Arguments[1] is string json && json.Contains("\"part\":\"input\"", StringComparison.Ordinal)));
+        MenuStore<NoPayload> store = cut.FindComponent<MenuRoot<NoPayload>>().Instance.Store;
+
+        _ = cut.InvokeAsync(() => store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.ImperativeAction)));
+
+        cut.WaitForAssertion(() => Assert.Single(cut.Instance.Errors), TimeSpan.FromSeconds(5));
+        Assert.Equal("The update failed on purpose.", cut.Instance.Errors[0].Message);
     }
 
     // The list's texts report filters the items again inside the report, so the consumer's Filter runs synchronously on the

@@ -13,7 +13,7 @@ namespace Iodine.Headless.Blazor;
 /// <remarks>
 /// <para>
 /// A scope is opened with <see cref="Open"/> and closed with <see cref="Close"/> around a synchronous call on one
-/// dispatcher: a part's event dispatch (<c>PartBase</c>) or <see cref="Run{TArg}"/>. <see cref="Defer"/> hands a pending
+/// dispatcher: a part's event dispatch (<c>PartBase</c>) or <see cref="Run{TArg}"/>. <see cref="Defer(Task, IConsumerTaskOwner)"/> hands a pending
 /// task to the innermost open scope; <see cref="Close"/> returns the tasks handed to that scope as one task, which the
 /// opener awaits after its own work, so a failure surfaces in its dispatch. A scope belongs to the synchronization context
 /// that was current when it opened (review item 1, 2026-12-01): a renderer's dispatcher runs work inline on the calling
@@ -44,6 +44,9 @@ internal static partial class ConsumerTasks
     private static SynchronizationContext? s_scopeContext;
 
     [ThreadStatic]
+    private static IConsumerTaskOwner? s_scopeOwner;
+
+    [ThreadStatic]
     private static IConsumerTaskOwner? s_owner;
 
     [ThreadStatic]
@@ -53,19 +56,25 @@ internal static partial class ConsumerTasks
     /// <value><see langword="true"/> while such a scope is open; otherwise, <see langword="false"/>.</value>
     public static bool InScope => s_depth > 0 && ReferenceEquals(s_scopeContext, SynchronizationContext.Current);
 
+    /// <summary>Gets the part whose event the innermost open scope belongs to, for the current synchronization context.</summary>
+    /// <value>The owner <see cref="Open"/> was given, or <see langword="null"/> outside a scope.</value>
+    public static IConsumerTaskOwner? ScopeOwner => InScope ? s_scopeOwner : null;
+
     /// <summary>Gets the part whose parameters are being set on this thread, for the current synchronization context.</summary>
     /// <value>The owner a <see cref="Controlled{T}"/> created now routes its rests' failures to, or <see langword="null"/>.</value>
     public static IConsumerTaskOwner? CurrentOwner =>
         s_owner is { } owner && ReferenceEquals(s_ownerContext, SynchronizationContext.Current) ? owner : null;
 
     /// <summary>Opens a scope that belongs to the current synchronization context.</summary>
+    /// <param name="owner">The part whose event it is, which is told what fails after the first failure, or <see langword="null"/> to wait for every task.</param>
     /// <returns>The mark to pass to <see cref="Close"/>.</returns>
-    public static ScopeMark Open()
+    public static ScopeMark Open(IConsumerTaskOwner? owner = null)
     {
         SynchronizationContext? context = SynchronizationContext.Current;
-        ScopeMark mark = new(s_deferred?.Count ?? 0, s_depth, s_scopeContext);
+        ScopeMark mark = new(s_deferred?.Count ?? 0, s_depth, s_scopeContext, s_scopeOwner);
         s_depth = s_depth > 0 && ReferenceEquals(s_scopeContext, context) ? s_depth + 1 : 1;
         s_scopeContext = context;
+        s_scopeOwner = owner;
         return mark;
     }
 
@@ -73,12 +82,15 @@ internal static partial class ConsumerTasks
     /// <param name="mark">The mark <see cref="Open"/> returned.</param>
     /// <returns>
     /// <see langword="null"/> when no task was deferred in the scope; otherwise, a task that completes when every deferred
-    /// task has, surfacing their failures (several as one <see cref="ConsumerFailures"/>).
+    /// task has, or, in a scope with an owner, at the first failure, surfacing their failures (several as one
+    /// <see cref="ConsumerFailures"/>).
     /// </returns>
     public static Task? Close(ScopeMark mark)
     {
+        IConsumerTaskOwner? owner = s_scopeOwner;
         s_depth = mark.Depth;
         s_scopeContext = mark.Context;
+        s_scopeOwner = mark.Owner;
         List<Task>? deferred = s_deferred;
         if (deferred is null || deferred.Count <= mark.Count)
         {
@@ -86,7 +98,7 @@ internal static partial class ConsumerTasks
         }
 
         int count = deferred.Count - mark.Count;
-        Task joined = count == 1 ? deferred[mark.Count] : JoinAsync(deferred.GetRange(mark.Count, count));
+        Task joined = count == 1 ? deferred[mark.Count] : JoinAsync(deferred.GetRange(mark.Count, count), owner);
         deferred.RemoveRange(mark.Count, count);
         return joined;
     }
@@ -140,6 +152,26 @@ internal static partial class ConsumerTasks
 
         SynchronizationContext? context = SynchronizationContext.Current;
         _ = owner is null ? ObserveUnownedAsync(rest, context) : ObserveOwnedAsync(rest, owner);
+    }
+
+    // ADR 16 rule 7: a caller awaits this instead of holding the callback's task in a local, which a Debug build hoists into its
+    // state machine (16 B per keystroke in combobox.virtualize.spec.ts's budget on Server).
+    /// <summary>Returns what the library waits for of a consumer callback: its synchronous part only.</summary>
+    /// <param name="callback">The task the consumer's callback returned.</param>
+    /// <param name="owner">The owner of the request, or <see langword="null"/> for none.</param>
+    /// <returns>
+    /// <paramref name="callback"/> when it has completed, so a failure of its synchronous part fails the caller; otherwise, a
+    /// completed task, after handing the rest to <see cref="Defer(Task, IConsumerTaskOwner)"/>.
+    /// </returns>
+    public static Task SynchronousPart(Task callback, IConsumerTaskOwner? owner)
+    {
+        if (callback.IsCompleted)
+        {
+            return callback;
+        }
+
+        Defer(callback, owner);
+        return Task.CompletedTask;
     }
 
     /// <summary>Runs <paramref name="start"/> inside a scope.</summary>
@@ -239,6 +271,76 @@ internal static partial class ConsumerTasks
     public static void Observe(Func<Func<Task>, Task> invokeAsync, Func<Task> work, IConsumerTaskOwner owner) =>
         Observe(Start(invokeAsync, work), owner);
 
+    /// <summary>Hands the rest of a consumer handler to the innermost open scope, or observes it for the part.</summary>
+    /// <param name="rest">The task the consumer's handler returned, still running.</param>
+    /// <param name="dispatchException">The part's <c>DispatchExceptionAsync</c>.</param>
+    /// <remarks>
+    /// The form of <see cref="Defer(Task, IConsumerTaskOwner)"/> for a behavior, which holds its part's dispatch and not the
+    /// part: in the part's own event dispatch the rest joins the task the renderer awaits, as the handler of a plain element
+    /// does, so its failure finds the error boundary even when the part has left the page by then.
+    /// </remarks>
+    public static void Defer(Task rest, Func<Exception, Task> dispatchException)
+    {
+        if (InScope)
+        {
+            Defer(rest);
+            return;
+        }
+
+        Observe(rest, dispatchException);
+    }
+
+    // Re-review item 3 (ADR 05 Amendments 2026-12-01), for every owner since ADR 05 Amendments 2026-12-30: an owner that is gone
+    // (disposed with its subtree or its circuit) has no boundary of its own left; posting to the context would end a live
+    // circuit past its other boundaries, and on WebAssembly lose the failure. It is logged as an unhandled error instead.
+    /// <summary>Hands a failure to its owner, and logs it as an unhandled error when the owner can no longer dispatch it.</summary>
+    /// <param name="owner">The component the work belongs to.</param>
+    /// <param name="exception">The failure.</param>
+    /// <returns>A task that completes when the failure was dispatched or logged; it never fails.</returns>
+    public static async Task DispatchOrLogAsync(IConsumerTaskOwner owner, Exception exception)
+    {
+        try
+        {
+            await owner.DispatchConsumerFailureAsync(exception);
+        }
+        catch (Exception)
+        {
+            Log(owner.ConsumerFailureLogger, exception);
+        }
+    }
+
+    /// <summary>Hands a failure to a component's error handling, and logs it as an unhandled error once the component is gone.</summary>
+    /// <param name="dispatchException">The <c>DispatchExceptionAsync</c> the component inherits from <c>ComponentBase</c>.</param>
+    /// <param name="exception">The failure.</param>
+    /// <param name="logger">The component's logger, or <see langword="null"/> for none.</param>
+    /// <returns>A task that completes when the failure was dispatched or logged.</returns>
+    /// <remarks>
+    /// The renderer refuses a component it no longer has with an exception of its own, which would replace the failure. The
+    /// failure itself, which the renderer of a static page throws back, stays the caller's.
+    /// </remarks>
+    public static async Task DispatchOrLogAsync(Func<Exception, Task> dispatchException, Exception exception, ILogger? logger)
+    {
+        try
+        {
+            await dispatchException(exception);
+        }
+        catch (Exception refusal) when (!ReferenceEquals(refusal, exception))
+        {
+            Log(logger, exception);
+        }
+    }
+
+    /// <summary>Logs a failure no component is left to take, as an unhandled error.</summary>
+    /// <param name="logger">The logger, or <see langword="null"/> for none.</param>
+    /// <param name="exception">The failure.</param>
+    public static void Log(ILogger? logger, Exception exception)
+    {
+        if (logger is not null)
+        {
+            LogUnhandledFailure(logger, exception);
+        }
+    }
+
     /// <summary>Awaits <paramref name="tasks"/> in order and surfaces their failures.</summary>
     /// <param name="tasks">The tasks.</param>
     /// <returns>
@@ -285,6 +387,34 @@ internal static partial class ConsumerTasks
         cancellation?.Throw();
     }
 
+    // The fourth review of 2026-12-29, E5: a handler that awaits an answer runs for as long as nobody gives it, so the failure of
+    // the callback beside it does not wait for it (ADR 05 Amendments 2026-12-30).
+    /// <summary>Awaits <paramref name="tasks"/> until every one has completed or one has failed, and surfaces their failures.</summary>
+    /// <param name="tasks">The tasks.</param>
+    /// <param name="late">The owner that is told what fails after the first failure, or <see langword="null"/> to wait for every task.</param>
+    /// <returns>A task that ends as that of <see cref="JoinAsync(IReadOnlyList{Task})"/>, for the tasks that have completed by then.</returns>
+    internal static async Task JoinAsync(List<Task> tasks, IConsumerTaskOwner? late)
+    {
+        if (late is not null)
+        {
+            while (!tasks.Exists(static task => task.IsFaulted) && tasks.FindAll(static task => !task.IsCompleted) is { Count: > 0 } pending)
+            {
+                await Task.WhenAny(pending);
+            }
+
+            if (tasks.Exists(static task => !task.IsCompleted))
+            {
+                // What fails in the same turn joins this failure: an error boundary disposes the part at the first exception.
+                await Task.Yield();
+                List<Task> running = tasks.FindAll(static task => !task.IsCompleted);
+                tasks.RemoveAll(running.Contains);
+                running.ForEach(task => Observe(task, late));
+            }
+        }
+
+        await JoinAsync(tasks);
+    }
+
     private static Task Start(Func<Func<Task>, Task> invokeAsync, Func<Task> work)
     {
         try
@@ -318,20 +448,7 @@ internal static partial class ConsumerTasks
         }
         catch (Exception exception) when (!rest.IsCanceled)
         {
-            try
-            {
-                await owner.DispatchConsumerFailureAsync(exception);
-            }
-            catch (Exception)
-            {
-                // Re-review item 3: the owner is gone (disposed with its subtree or its circuit), so no boundary of its own
-                // remains; posting to the context would end a live circuit past its other boundaries, and on WebAssembly lose
-                // the failure. It is logged as an unhandled error instead.
-                if (owner.ConsumerFailureLogger is { } logger)
-                {
-                    LogUnhandledFailure(logger, exception);
-                }
-            }
+            await DispatchOrLogAsync(owner, exception);
         }
     }
 
@@ -348,7 +465,7 @@ internal static partial class ConsumerTasks
     }
 
     [LoggerMessage(EventId = 2, EventName = "ConsumerCallbackFailed", Level = LogLevel.Error,
-        Message = "Iodine: the asynchronous rest of a consumer callback failed after the component that owns its request was gone.")]
+        Message = "Iodine: a consumer callback failed after the component that owns its request was gone.")]
     private static partial void LogUnhandledFailure(ILogger logger, Exception exception);
 
     private static void Post(SynchronizationContext context, Exception exception)
@@ -361,7 +478,8 @@ internal static partial class ConsumerTasks
     /// <param name="Count">The number of deferred tasks when the scope opened.</param>
     /// <param name="Depth">The depth of the scope it was opened inside.</param>
     /// <param name="Context">The synchronization context of the scope it was opened inside.</param>
-    internal readonly record struct ScopeMark(int Count, int Depth, SynchronizationContext? Context);
+    /// <param name="Owner">The owner of the scope it was opened inside.</param>
+    internal readonly record struct ScopeMark(int Count, int Depth, SynchronizationContext? Context, IConsumerTaskOwner? Owner);
 
     /// <summary>The owner and its context that <see cref="EnterOwner"/> replaced.</summary>
     /// <param name="Owner">The previous owner.</param>

@@ -68,6 +68,7 @@ import {
   type TwinOptions,
   type TwinReferences,
   type TwinCaptures,
+  keyedAttach,
 } from './twin';
 
 /** A side of the anchor, physical or logical; Base UI's `Side`. */
@@ -837,7 +838,7 @@ function normalizePadding(options: PositioningOptions): SideObject {
  * @param initialReferences The anchor and boundary elements the options name by index, or nothing when they name none.
  * @returns The handle with `update(optionsJson, references)` and `dispose()`; the live handle when the element is already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -885,9 +886,13 @@ export function attach(
   let arrowDeclarations: Declarations = new Map();
 
   let open = element.matches(options.openSelector || PART_OPEN_SELECTOR);
-  let alignedActive = false;
+  let alignedActive = !element.hidden && element.getAttribute('data-side') === 'none';
   let onAlignedPass: (() => void) | undefined;
   let mounted = !element.hidden;
+  // SEL-POS-07 (the 1.0.0 readiness work, 2026-12-17): C# renders `data-side="none"` on the Positioner Select places over
+  // its trigger. Select's handle asks for that placement in a message of its own, and a frame can come before it: the
+  // Positioner stays hidden until then, or it would show against the anchor and jump.
+  let alignedAwaited = alignedActive;
   let isPositioned = false;
   // Set while the pass that first positions an open writes its placement after the starting phase ended.
   let placingFirst = false;
@@ -1228,10 +1233,10 @@ export function attach(
     // placement the caller writes over it in the same task; usePositioner's inert `pointer-events` stays.
     if (alignedActive) {
       declarations.set('position', 'fixed');
-      if (!isPositioned) {
+      if (!isPositioned || alignedAwaited) {
         declarations.set('opacity', '0');
       }
-      if (!open) {
+      if (!open || alignedAwaited) {
         declarations.set('pointer-events', 'none');
       }
       writeLayer(positionerLayer, positionerDeclarations, declarations);
@@ -1333,7 +1338,11 @@ export function attach(
     if (isDetached() && refresh()) {
       return;
     }
+    // The trigger left the document and nothing took its place (a row deleted under its open menu): the popup stays put.
     const passReference = reference;
+    if (passReference === null) {
+      return;
+    }
     const strategy = options.positionMethod ?? 'absolute';
     // Issue 535: while `!isPositioned` the Positioner keeps `position: fixed` to prevent autoFocus scroll jumps, but
     // Floating UI's `getTrueOffsetParent` returns `null` and `getClippingElementAncestors` treats the chain as fixed
@@ -1345,7 +1354,8 @@ export function attach(
       try {
         return read();
       } finally {
-        if (!isPositioned && !alignedActive) {
+        // Told aligned while this pass ran: its layer is `fixed` too (`render`).
+        if (!isPositioned || alignedActive) {
           positionerLayer.set('position', 'fixed');
         }
       }
@@ -1494,6 +1504,10 @@ export function attach(
       open = nextOpen;
       if (nextMounted !== mounted) {
         mounted = nextMounted;
+        if (!mounted && alignedAwaited) {
+          alignedActive = false;
+          alignedAwaited = false;
+        }
         // The session's `open` input of a kept-mounted popup is `mounted` (FLT-POS-12, FLT-ANI-02).
         if (!mounted && options.keepMounted) {
           isPositioned = false;
@@ -1539,10 +1553,11 @@ export function attach(
     },
     position,
     aligned(next, onPositioned) {
-      if (disposed) {
+      if (disposed || (!next && !alignedActive)) {
         return;
       }
       alignedActive = next;
+      alignedAwaited = false;
       onAlignedPass = next ? onPositioned : undefined;
       render();
       if (next && isPositioned && data !== null) {
@@ -1583,3 +1598,6 @@ export function attach(
   refresh();
   return disposeOnLost(twin, handle);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

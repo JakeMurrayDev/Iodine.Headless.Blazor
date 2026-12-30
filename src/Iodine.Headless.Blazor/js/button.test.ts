@@ -26,6 +26,7 @@ afterEach(() => {
   }
   document.body.replaceChildren();
   vi.useRealTimers();
+  vi.doUnmock('./held-submit');
 });
 
 function optionsJson(overrides: Partial<ButtonOptions> = {}): string {
@@ -615,6 +616,23 @@ describe('button module: disabled press suppression', () => {
 
     expect(click(element).defaultPrevented).toBe(false);
     expect(pointer(element, 'pointerdown', { pointerType: 'mouse' }).defaultPrevented).toBe(false);
+  });
+
+  // The scenario suite, 2026-12-16: on Server the batch that enables a Save button comes a round trip before its option.
+  it('port: a press on an element the last batch shows enabled counts before C# sends the option', () => {
+    const { element, handle, onClick } = mount('button', { native: true, focusableWhenDisabled: true });
+    element.setAttribute('aria-disabled', 'true');
+    handle.update(optionsJson({ native: true, focusableWhenDisabled: true, disabled: true }));
+    expect(click(element).defaultPrevented).toBe(true);
+
+    element.setAttribute('aria-disabled', 'false');
+    expect(pointer(element, 'pointerdown', { pointerType: 'mouse' }).defaultPrevented).toBe(false);
+    expect(click(element).defaultPrevented).toBe(false);
+    expect(keyDown(element, 'Enter').defaultPrevented).toBe(false);
+
+    element.setAttribute('aria-disabled', 'true');
+    expect(click(element).defaultPrevented).toBe(true);
+    expect(onClick).toHaveBeenCalledTimes(3);
   });
 
   it('reads the disabled flag from the latest update', () => {
@@ -1335,12 +1353,13 @@ interface Bridged {
 
 function mountBridge(
   options: Partial<ButtonOptions> = {},
-  { twin = {}, parent = document.body, tag = 'span', withHidden = false, before }: {
+  { twin = {}, parent = document.body, tag = 'span', withHidden = false, before, attachWith = attach }: {
     twin?: FakeTwinOptions;
     parent?: HTMLElement;
     tag?: 'span' | 'button';
     withHidden?: boolean;
     before?: (root: HTMLElement, input: HTMLInputElement) => void;
+    attachWith?: typeof attach;
   } = {},
 ): Bridged {
   const root = document.createElement(tag);
@@ -1355,7 +1374,7 @@ function mountBridge(
   parent.appendChild(input);
   before?.(root, input);
   const fake = createFakeTwin(twin);
-  const handle = attach(root, optionsJson({ native: tag === 'button', hiddenInput: true, ...options }), fake.twin);
+  const handle = attachWith(root, optionsJson({ native: tag === 'button', hiddenInput: true, ...options }), fake.twin);
   handles.push(handle);
   const inputClicks: MouseEvent[] = [];
   input.addEventListener('click', (event) => inputClicks.push(event));
@@ -1598,6 +1617,219 @@ describe.each([
       expect(inputClicks).toHaveLength(0);
     });
   }
+});
+
+// ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer".
+describe('button module: a form submitted behind a toggle of the hidden input', () => {
+  const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+  /** A box in a form, with the submissions the application hears. The hold's script is still to come. */
+  function mountBeforeHold(synchronous: boolean, attachWith = attach) {
+    const form = document.createElement('form');
+    document.body.appendChild(form);
+    const submit = document.createElement('button');
+    submit.type = 'submit';
+    form.appendChild(submit);
+    const bridged = mountBridge({}, { twin: { synchronous }, parent: form, attachWith });
+    bridged.input.name = 'agree';
+    const sent: string[] = [];
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      sent.push([...new FormData(form).entries()].map(([name, value]) => `${name}=${String(value)}`).join('&'));
+    });
+    return { ...bridged, form, submit, sent };
+  }
+
+  async function mountInForm(synchronous: boolean) {
+    const mounted = mountBeforeHold(synchronous);
+    // The hold's script loads behind the attach.
+    await import('./held-submit');
+    await nextFrame();
+    return mounted;
+  }
+
+  it('port: a submission before the hold\'s script has come waits for the answer too, and goes once', async () => {
+    const { root, form, input, submit, sent, fake } = mountBeforeHold(false);
+    submit.name = 'by';
+    submit.value = 'button';
+    const submitters: (HTMLElement | null)[] = [];
+    form.addEventListener('submit', (event) => submitters.push(event.submitter));
+    fake.line.set('slow');
+
+    click(root);
+    submit.click();
+    submit.click();
+
+    expect(sent).toEqual([]);
+
+    await import('./held-submit');
+    await nextFrame();
+    expect(sent).toEqual([]);
+
+    input.checked = false;
+    fake.line.set('up');
+    await vi.waitFor(() => expect(sent).toEqual(['']));
+    await nextFrame();
+
+    expect(sent).toHaveLength(1);
+    expect(submitters).toEqual([submit]);
+  });
+
+  /** The same, with a script of the hold that comes when the test says so. */
+  async function mountWithLateHold() {
+    let come = (): void => {};
+    const coming = new Promise<void>((resolve) => (come = resolve));
+    vi.resetModules();
+    vi.doMock('./held-submit', async (original) => {
+      await coming;
+      return original();
+    });
+    const { attach: attachFresh } = await import('./button');
+    const scriptCame = async () => {
+      come();
+      await import('./held-submit');
+      await nextFrame();
+    };
+    return { ...mountBeforeHold(false, attachFresh), scriptCame };
+  }
+
+  // ADR 04 Amendments 2026-12-25, "a kept submission waits for the answer, not for the script": it stayed behind a later one, and went as well.
+  it('port: a submission kept before the hold\'s script has come goes once C# has answered, and a later one adds one alone', async () => {
+    const { root, submit, sent, fake, scriptCame } = await mountWithLateHold();
+    fake.line.set('slow');
+
+    click(root);
+    submit.click();
+    expect(sent).toEqual([]);
+
+    fake.line.set('up');
+    await vi.waitFor(() => expect(sent).toEqual(['agree=on']));
+    submit.click();
+    expect(sent).toHaveLength(2);
+
+    await scriptCame();
+    expect(sent).toHaveLength(2);
+  });
+
+  it('port: a submission kept before the hold\'s script has come goes though the connection lost the answer', async () => {
+    const { root, submit, sent, fake } = await mountWithLateHold();
+    vi.useFakeTimers();
+    fake.line.set('down');
+
+    click(root);
+    submit.click();
+    await vi.advanceTimersByTimeAsync(4_000);
+    fake.line.set('up');
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(4_000);
+
+    expect(sent).toEqual(['agree=on']);
+  });
+
+  it('port: a submission that goes takes the one kept before the hold\'s script has come with it', async () => {
+    const { root, input, submit, sent, fake, scriptCame } = await mountWithLateHold();
+    fake.line.set('slow');
+
+    click(root);
+    submit.click();
+    expect(sent).toEqual([]);
+    // The form has nothing to wait for any more.
+    input.remove();
+    submit.click();
+    expect(sent).toEqual(['']);
+
+    fake.line.set('up');
+    await scriptCame();
+    expect(sent).toEqual(['']);
+  });
+
+  it('port: a submission before the hold\'s script has come goes when the box is gone', () => {
+    const { root, submit, sent, fake, handle } = mountBeforeHold(false);
+    fake.line.set('slow');
+
+    click(root);
+    submit.click();
+    expect(sent).toEqual([]);
+    handle.dispose();
+
+    expect(sent).toEqual(['agree=on']);
+  });
+
+  it('port: before the hold\'s script has come, a submission goes at once without a toggle, and when C# has confirmed it', { tags: ['coverage'] }, () => {
+    const { root, form, submit, sent, fake } = mountBeforeHold(false);
+    submit.click();
+    expect(sent).toEqual(['']);
+
+    fake.line.set('slow');
+    click(root);
+    (form as unknown as Record<symbol, boolean>)[Symbol.for('iodine.form.confirmed')] = true;
+    submit.click();
+
+    expect(sent).toEqual(['', 'agree=on']);
+  });
+
+  it('port: on Server the submission waits until C# has answered the toggle, and goes once with what the input has by then', async () => {
+    const { root, input, submit, sent, fake } = await mountInForm(false);
+    fake.line.set('slow');
+
+    click(root);
+    submit.click();
+    await nextFrame();
+
+    expect(sent).toEqual([]);
+    expect(fake.reported('OnToggle')).toEqual([expect.objectContaining({ checked: true, awaited: true })]);
+
+    // C# refused the change: the input shows it, then the answer comes.
+    input.checked = false;
+    fake.line.set('up');
+    await vi.waitFor(() => expect(sent).toEqual(['']));
+    await nextFrame();
+
+    expect(sent).toHaveLength(1);
+  });
+
+  it('port: a toggle whose answer the connection lost holds a submission no longer than C# takes to answer again', async () => {
+    const { root, submit, sent, fake } = await mountInForm(false);
+    vi.useFakeTimers();
+    fake.line.set('down');
+
+    click(root);
+    submit.click();
+    await vi.advanceTimersByTimeAsync(4_000);
+    fake.line.set('up');
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(4_000);
+
+    expect(sent).toEqual(['agree=on']);
+  });
+
+  it('port: holds nothing once the box is gone', { tags: ['coverage'] }, async () => {
+    const { root, submit, sent, fake, handle } = await mountInForm(false);
+    fake.line.set('slow');
+
+    click(root);
+    submit.click();
+    handle.dispose();
+
+    expect(sent).toEqual(['agree=on']);
+  });
+
+  it('port: a toggle outside a form is not awaited', { tags: ['coverage'] }, () => {
+    const { root, fake } = mountBridge();
+
+    click(root);
+
+    expect(fake.reported<Toggle & { awaited?: boolean }>('OnToggle').map((toggle) => 'awaited' in toggle)).toEqual([false]);
+  });
+
+  it('port: on WebAssembly the toggle is decided inside the press, so a submission goes at once', { tags: ['coverage'] }, async () => {
+    const { root, submit, sent } = await mountInForm(true);
+
+    click(root);
+    submit.click();
+
+    expect(sent).toEqual(['agree=on']);
+  });
 });
 
 describe('button module: Enter suppression', () => {

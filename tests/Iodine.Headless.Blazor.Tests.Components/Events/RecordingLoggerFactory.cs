@@ -1,16 +1,19 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 // The namespace is the project's root: a namespace named after a family would hide the part's type.
 namespace Iodine.Headless.Blazor.Tests.Components;
 
-/// <summary>A logger factory whose every logger records its entries (category, level, exception) for the test to read.</summary>
+/// <summary>A logger factory whose every logger but bUnit's records its entries (category, level, exception) for the test to read.</summary>
 public sealed class RecordingLoggerFactory : ILoggerFactory
 {
     /// <summary>Gets the entries written through any logger of the factory, in order.</summary>
     public List<(string Category, LogLevel Level, Exception? Exception, string Message)> Entries { get; } = [];
 
+    // bUnit logs every attempt of a WaitForAssertion that failed, with its exception: that is no failure of the application's.
     /// <inheritdoc />
-    public ILogger CreateLogger(string categoryName) => new Logger(this, categoryName);
+    public ILogger CreateLogger(string categoryName) =>
+        categoryName.StartsWith("Bunit.", StringComparison.Ordinal) ? NullLogger.Instance : new Logger(this, categoryName);
 
     /// <inheritdoc />
     public void AddProvider(ILoggerProvider provider)

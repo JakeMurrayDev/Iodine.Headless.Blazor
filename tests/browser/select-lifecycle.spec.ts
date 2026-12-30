@@ -333,6 +333,8 @@ test.describe('<Select.Root />', () => {
           const popup = listbox(page);
           await expect(popup).toBeVisible();
           const positioner = page.getByTestId('positioner');
+          // The first render is not placed yet: `positioning.js` writes the position with its first pass.
+          await waitForPositioned(positioner);
           expect(await positioner.evaluate((element) => getComputedStyle(element).position)).toBe('absolute');
 
           await tap(cdp, open);
@@ -574,6 +576,7 @@ test.describe('<Select.Root />', () => {
       const fixture = await gotoPopupFixture(page, mode, 'select-lifecycle-popover');
       await expect(fixture).toHaveAttribute('data-select-attached', 'true');
       await expect(popover(page)).toBeVisible();
+      await waitForPositioned(popover(page).locator('xpath=ancestor-or-self::*[@data-side][last()]'));
       await freezeClock(page);
 
       const center = await centerOf(selectTrigger(page));
@@ -677,6 +680,7 @@ test.describe('<Select.Root />', () => {
     test('does not consume the next outside press after a native drag from a modal select trigger outside all popups', async ({ page, mode }) => {
       const fixture = await gotoPopupFixture(page, mode, 'select-lifecycle-popover', { case: 'drag' });
       await expect(fixture).toHaveAttribute('data-select-attached', 'true');
+      await waitForPositioned(popover(page).locator('xpath=ancestor-or-self::*[@data-side][last()]'));
       const center = await centerOf(selectTrigger(page));
       await page.mouse.move(center.x, center.y);
       await page.mouse.down();

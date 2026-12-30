@@ -66,7 +66,11 @@ public sealed partial class MenuPortal : PartBase<EmptyState>
     }
 
     /// <inheritdoc />
-    protected override void OnParametersSet() => ChildContent = behavior!.Apply(Id, KeepMounted, Container, EnclosingPortal, ChildContent);
+    protected override void OnParametersSet()
+    {
+        ReportSetting(behavior!.KeepMounted != KeepMounted);
+        ChildContent = behavior.Apply(Id, KeepMounted, Container, EnclosingPortal, ChildContent);
+    }
 
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)

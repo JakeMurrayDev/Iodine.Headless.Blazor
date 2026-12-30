@@ -175,6 +175,13 @@ public sealed partial class CollapsibleTrigger : PartBase<CollapsibleTriggerStat
     {
         button!.Disabled = EffectiveDisabled;
         await button.AfterRenderAsync(Enabled, Element, Id, composite: CompositeContext is not null);
+
+        // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
+        if (IsDisposed)
+        {
+            return;
+        }
+
         if (!Enabled)
         {
             if (transitionsHandle is { } released)
@@ -289,6 +296,6 @@ public sealed partial class CollapsibleTrigger : PartBase<CollapsibleTriggerStat
         }
 
         CollapsibleRootContext root = RootContext!;
-        return root.RequestOpenAsync(!root.State.Open, new ChangeEventDetails(EventReason.TriggerPress, EventSnapshot.FromEventArgs(e)));
+        return root.RequestOpenAsync(!root.LatestOpen, new ChangeEventDetails(EventReason.TriggerPress, EventSnapshot.FromEventArgs(e)));
     }
 }

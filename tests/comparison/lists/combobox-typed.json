@@ -1,0 +1,140 @@
+{
+  "about": "Keys typed one after the other into a Combobox or an Autocomplete.",
+  "speeds": [[15, 50], [75, 100], [130, 50]],
+  "roots": {
+    "cb": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true"}},
+    "cb-auto": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "autoHighlight": "true"}},
+    "cb-auto-noclick": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "autoHighlight": "true", "openOnInputClick": "false"}},
+    "cb-def": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "defaultValue": "Bern"}},
+    "cb-auto-def": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "autoHighlight": "true", "defaultValue": "Bern"}},
+    "cb-auto-def-noclick": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "autoHighlight": "true", "defaultValue": "Bern", "openOnInputClick": "false"}},
+    "chips": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "case": "chips", "defaultValues": "Bern"}},
+    "chips-auto": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "case": "chips", "defaultValues": "Bern", "autoHighlight": "true"}},
+    "ac-list": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "list"}},
+    "ac-list-auto": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "list", "autoHighlight": "true"}},
+    "ac-both": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "both"}},
+    "ac-both-auto": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "both", "autoHighlight": "true"}},
+    "ac-inline": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "inline"}},
+    "ac-inline-auto": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "inline", "autoHighlight": "true"}},
+    "ac-none": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "none"}},
+    "ac-none-auto": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "none", "autoHighlight": "true"}},
+    "ac-list-auto-def": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "list", "autoHighlight": "true", "defaultValue": "Bern"}},
+    "ac-both-auto-def": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "both", "autoHighlight": "true", "defaultValue": "Bern"}}
+  },
+  "cells": {
+    "cb": [
+      "D B T", "D B l N", "D D E B l N", "D D T", "D D l N", "D D l T", "D E D N", "D E E N", "D E l N", "D N B D N", "D T", "D l B N", "D l N",
+      "D l N T", "D x T", "b e B E D N", "l A B D N", "l A b N N", "l B D D N", "l B D N", "l B D N T", "l B E D N", "l B T", "l B U N", "l B l N",
+      "l D B D N", "l D B T", "l D D B B N", "l D E D E B N", "l D E D N", "l D E T", "l D E l N", "l D L B N", "l D N T", "l D T", "l D i D N",
+      "l E B D N", "l E B T", "l E D E N", "l E D N N", "l E T", "l E l N", "l E x T", "l L b N", "l N E N", "l T", "l i B D N", "l i E B B D N",
+      "l i T"
+    ],
+    "cb-auto": [
+      "D B L x", "D B T", "D B l N", "D D E B l N", "D D T", "D D l N", "D D l T", "D D x L y", "D E D N", "D E E N", "D E l N", "D N B D N", "D T",
+      "D l B N", "D l N", "D l N T", "D x A y", "D x L N", "D x L y", "D x T", "b e B E D N", "b e L B", "l A B D N", "l A b N N", "l B D D N",
+      "l B D N", "l B D N T", "l B E D N", "l B T", "l B U N", "l B l N", "l B x L y", "l D B D N", "l D B L x", "l D B T", "l D D B B N",
+      "l D E D E B N", "l D E D N", "l D E T", "l D E l N", "l D L B N", "l D N T", "l D T", "l D i D N", "l D x L y", "l E B D N", "l E B T",
+      "l E D E N", "l E D N N", "l E T", "l E l N", "l E x L y", "l E x T", "l L b N", "l N E N", "l T", "l i B D N", "l i E B B D N", "l i L x N",
+      "l i T"
+    ],
+    "cb-auto-noclick": [
+      "D B l N", "D D E B l N", "D D l N", "D E D N", "D E E N", "D E l N", "D N B D N", "D l B N", "D l N", "b e B E D N", "l A B D N", "l A b N N",
+      "l B D D N", "l B D N", "l B E D N", "l B U N", "l B l N", "l D B D N", "l D D B B N", "l D E D E B N", "l D E D N", "l D E l N", "l D L B N",
+      "l D i D N", "l E B D N", "l E D E N", "l E D N N", "l E l N", "l L b N", "l N E N", "l i B D N", "l i E B B D N"
+    ],
+    "cb-def": [
+      "A B D N", "A B D N T", "A B E N", "A B T", "A B l E N", "A b E x E N", "A l B D N", "A l B E B", "A l B x L y", "A l D E B N", "A l E B L x",
+      "A l E B T", "A l E B l E N", "A l E D E B N", "A l E D N", "A l E L x", "A l E T", "A l E l N", "A l E x L y", "A l E x T", "A l N D E N",
+      "A l T", "A l i B E B D N", "B B E N", "B D E D N", "B D N", "B E B N", "B E D N", "B E L x", "B l E L x", "D D E N", "D D N B E N",
+      "D E B D N", "D E B T", "D E E N", "D E l N", "D l E B N", "D l L x", "D l T"
+    ],
+    "cb-auto-def": [
+      "A B D N", "A B D N T", "A B E N", "A B T", "A B l E N", "A b E x E N", "A l B D N", "A l B E B", "A l B x L y", "A l D E B N", "A l E B L x",
+      "A l E B T", "A l E B l E N", "A l E D E B N", "A l E D N", "A l E L x", "A l E T", "A l E l N", "A l E x L y", "A l E x T", "A l N D E N",
+      "A l T", "A l i B E B D N", "B B E N", "B D E D N", "B D N", "B E B N", "B E D N", "B E L x", "B l E L x", "D D E N", "D D N B E N",
+      "D E B D N", "D E B T", "D E E N", "D E l N", "D l E B N", "D l L x", "D l T"
+    ],
+    "cb-auto-def-noclick": [
+      "A B D N", "A B E N", "A B l E N", "A b E x E N", "A l B D N", "A l B E B", "A l D E B N", "A l E B l E N", "A l E D E B N", "A l E D N",
+      "A l E L x", "A l E l N", "A l N D E N", "A l i B E B D N", "B B E N", "B D E D N", "B D N", "B E B N", "B E D N", "B l E L x", "D D E N",
+      "D D N B E N", "D E B D N", "D E E N", "D E l N", "D l E B N"
+    ],
+    "chips": [
+      "D B l N", "D D E B l N", "D D l N", "D E D N", "D E E N", "D E l N", "D N B D N", "D l B N", "D l N", "b e B E D N", "l A B D N", "l A b N N",
+      "l B D D N", "l B D N", "l B E D N", "l B U N", "l B l N", "l D B D N", "l D D B B N", "l D E D E B N", "l D E D N", "l D E l N", "l D L B N",
+      "l D i D N", "l E B D N", "l E D E N", "l E D N N", "l E l N", "l L b N", "l N E N", "l i B D N", "l i E B B D N"
+    ],
+    "chips-auto": [
+      "D B T", "D B l N", "D D E B l N", "D D T", "D D l N", "D D l T", "D E D N", "D E E N", "D E l N", "D N B D N", "D T", "D l B N", "D l N",
+      "D l N T", "D x T", "b e B E D N", "l A B D N", "l A b N N", "l B D D N", "l B D N", "l B D N T", "l B E D N", "l B T", "l B U N", "l B l N",
+      "l D B D N", "l D B T", "l D D B B N", "l D E D E B N", "l D E D N", "l D E T", "l D E l N", "l D L B N", "l D N T", "l D T", "l D i D N",
+      "l E B D N", "l E B T", "l E D E N", "l E D N N", "l E T", "l E l N", "l E x T", "l L b N", "l N E N", "l T", "l i B D N", "l i E B B D N",
+      "l i T"
+    ],
+    "ac-list": [
+      "D B l N", "D D E B l N", "D D l N", "D E D N", "D E E N", "D E l N", "D N B D N", "D l B N", "D l N", "b e B E D N", "l A B D N", "l A b N N",
+      "l B D D N", "l B D N", "l B E D N", "l B U N", "l B l N", "l D B D N", "l D D B B N", "l D E D E B N", "l D E D N", "l D E l N", "l D L B N",
+      "l D i D N", "l E B D N", "l E D E N", "l E D N N", "l E l N", "l L b N", "l N E N", "l i B D N", "l i E B B D N"
+    ],
+    "ac-list-auto": [
+      "D B L x", "D B T", "D B l N", "D D E B l N", "D D T", "D D l N", "D D l T", "D D x L y", "D E D N", "D E E N", "D E l N", "D N B D N", "D T",
+      "D l B N", "D l N", "D l N T", "D x A y", "D x L N", "D x L y", "D x T", "b e B E D N", "b e L B", "l A B D N", "l A b N N", "l B D D N",
+      "l B D N", "l B D N T", "l B E D N", "l B T", "l B U N", "l B l N", "l B x L y", "l D B D N", "l D B L x", "l D B T", "l D D B B N",
+      "l D E D E B N", "l D E D N", "l D E T", "l D E l N", "l D L B N", "l D N T", "l D T", "l D i D N", "l D x L y", "l E B D N", "l E B T",
+      "l E D E N", "l E D N N", "l E T", "l E l N", "l E x L y", "l E x T", "l L b N", "l N E N", "l T", "l i B D N", "l i E B B D N", "l i L x N",
+      "l i T"
+    ],
+    "ac-both": [
+      "D B L x", "D B T", "D B l N", "D D E B l N", "D D T", "D D l N", "D D l T", "D D x L y", "D E D N", "D E E N", "D E l N", "D N B D N", "D T",
+      "D l B N", "D l N", "D l N T", "D x A y", "D x L N", "D x L y", "D x T", "b e B E D N", "b e L B", "l A B D N", "l A b N N", "l B D D N",
+      "l B D N", "l B D N T", "l B E D N", "l B T", "l B U N", "l B l N", "l B x L y", "l D B D N", "l D B L x", "l D B T", "l D D B B N",
+      "l D E D E B N", "l D E D N", "l D E T", "l D E l N", "l D L B N", "l D N T", "l D T", "l D i D N", "l D x L y", "l E B D N", "l E B T",
+      "l E D E N", "l E D N N", "l E T", "l E l N", "l E x L y", "l E x T", "l L b N", "l N E N", "l T", "l i B D N", "l i E B B D N", "l i L x N",
+      "l i T"
+    ],
+    "ac-both-auto": [
+      "D B L x", "D B T", "D B l N", "D D E B l N", "D D T", "D D l N", "D D l T", "D D x L y", "D E D N", "D E E N", "D E l N", "D N B D N", "D T",
+      "D l B N", "D l N", "D l N T", "D x A y", "D x L N", "D x L y", "D x T", "b e B E D N", "b e L B", "l A B D N", "l A b N N", "l B D D N",
+      "l B D N", "l B D N T", "l B E D N", "l B T", "l B U N", "l B l N", "l B x L y", "l D B D N", "l D B L x", "l D B T", "l D D B B N",
+      "l D E D E B N", "l D E D N", "l D E T", "l D E l N", "l D L B N", "l D N T", "l D T", "l D i D N", "l D x L y", "l E B D N", "l E B T",
+      "l E D E N", "l E D N N", "l E T", "l E l N", "l E x L y", "l E x T", "l L b N", "l N E N", "l T", "l i B D N", "l i E B B D N", "l i L x N",
+      "l i T"
+    ],
+    "ac-inline": [
+      "D B l N", "D D E B l N", "D D l N", "D E D N", "D E E N", "D E l N", "D N B D N", "D l B N", "D l N", "b e B E D N", "l A B D N", "l A b N N",
+      "l B D D N", "l B D N", "l B E D N", "l B U N", "l B l N", "l D B D N", "l D D B B N", "l D E D E B N", "l D E D N", "l D E l N", "l D L B N",
+      "l D i D N", "l E B D N", "l E D E N", "l E D N N", "l E l N", "l L b N", "l N E N", "l i B D N", "l i E B B D N"
+    ],
+    "ac-inline-auto": [
+      "D B L x", "D B T", "D B l N", "D D E B l N", "D D T", "D D l N", "D D l T", "D D x L y", "D E D N", "D E E N", "D E l N", "D N B D N", "D T",
+      "D l B N", "D l N", "D l N T", "D x A y", "D x L N", "D x L y", "D x T", "b e B E D N", "b e L B", "l A B D N", "l A b N N", "l B D D N",
+      "l B D N", "l B D N T", "l B E D N", "l B T", "l B U N", "l B l N", "l B x L y", "l D B D N", "l D B L x", "l D B T", "l D D B B N",
+      "l D E D E B N", "l D E D N", "l D E T", "l D E l N", "l D L B N", "l D N T", "l D T", "l D i D N", "l D x L y", "l E B D N", "l E B T",
+      "l E D E N", "l E D N N", "l E T", "l E l N", "l E x L y", "l E x T", "l L b N", "l N E N", "l T", "l i B D N", "l i E B B D N", "l i L x N",
+      "l i T"
+    ],
+    "ac-none": [
+      "D B T", "D B l N", "D D E B l N", "D D T", "D D l N", "D D l T", "D E D N", "D E E N", "D E l N", "D N B D N", "D T", "D l B N", "D l N",
+      "D l N T", "D x T", "b e B E D N", "l A B D N", "l A b N N", "l B D D N", "l B D N", "l B D N T", "l B E D N", "l B T", "l B U N", "l B l N",
+      "l D B D N", "l D B T", "l D D B B N", "l D E D E B N", "l D E D N", "l D E T", "l D E l N", "l D L B N", "l D N T", "l D T", "l D i D N",
+      "l E B D N", "l E B T", "l E D E N", "l E D N N", "l E T", "l E l N", "l E x T", "l L b N", "l N E N", "l T", "l i B D N", "l i E B B D N",
+      "l i T"
+    ],
+    "ac-none-auto": [
+      "D B l N", "D D E B l N", "D D l N", "D E D N", "D E E N", "D E l N", "D N B D N", "D l B N", "D l N", "b e B E D N", "l A B D N", "l A b N N",
+      "l B D D N", "l B D N", "l B E D N", "l B U N", "l B l N", "l D B D N", "l D D B B N", "l D E D E B N", "l D E D N", "l D E l N", "l D L B N",
+      "l D i D N", "l E B D N", "l E D E N", "l E D N N", "l E l N", "l L b N", "l N E N", "l i B D N", "l i E B B D N"
+    ],
+    "ac-list-auto-def": [
+      "A B D N", "A B E N", "A B l E N", "A b E x E N", "A l B D N", "A l B E B", "A l D E B N", "A l E B l E N", "A l E D E B N", "A l E D N",
+      "A l E L x", "A l E l N", "A l N D E N", "A l i B E B D N", "B B E N", "B D E D N", "B D N", "B E B N", "B E D N", "B l E L x", "D D E N",
+      "D D N B E N", "D E B D N", "D E E N", "D E l N", "D l E B N"
+    ],
+    "ac-both-auto-def": [
+      "A B D N", "A B D N T", "A B E N", "A B T", "A B l E N", "A b E x E N", "A l B D N", "A l B E B", "A l B x L y", "A l D E B N", "A l E B L x",
+      "A l E B T", "A l E B l E N", "A l E D E B N", "A l E D N", "A l E L x", "A l E T", "A l E l N", "A l E x L y", "A l E x T", "A l N D E N",
+      "A l T", "A l i B E B D N", "B B E N", "B D E D N", "B D N", "B E B N", "B E D N", "B E L x", "B l E L x", "D D E N", "D D N B E N",
+      "D E B D N", "D E B T", "D E E N", "D E l N", "D l E B N", "D l L x", "D l T"
+    ]
+  }
+}

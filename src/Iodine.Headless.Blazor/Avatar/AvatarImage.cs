@@ -248,6 +248,13 @@ public sealed partial class AvatarImage : PartBase<AvatarImageState>
         }
 
         await SyncImageLoadAsync();
+
+        // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
+        if (disposed)
+        {
+            return;
+        }
+
         await SyncTransitionAsync();
     }
 
@@ -428,7 +435,8 @@ public sealed partial class AvatarImage : PartBase<AvatarImageState>
         state = null;
         StateHasChanged();
 
-        await OnLoadingStatusChange.InvokeAsync(next);
+        // ADR 05 Amendments 2026-12-01: the fallback goes by the root's status, which waits for no more than the synchronous part.
+        await ConsumerTasks.SynchronousPart(OnLoadingStatusChange.InvokeAsync(next), this);
         if (!disposed)
         {
             Context.SetStatus(next);
@@ -535,6 +543,12 @@ public sealed partial class AvatarImage : PartBase<AvatarImageState>
         if (domHandle is not null && !string.Equals(domHandle.Key, key, StringComparison.Ordinal))
         {
             await ReleaseImageLoadAsync();
+
+            // The part can leave while the browser releases the replaced element.
+            if (disposed)
+            {
+                return;
+            }
         }
 
         DomOptions? options = NextDomOptions();
@@ -613,7 +627,8 @@ public sealed partial class AvatarImage : PartBase<AvatarImageState>
                 await released.DisposeAsync();
             }
 
-            if (element is null)
+            // The part can leave while the browser releases the replaced element.
+            if (element is null || disposed)
             {
                 return;
             }

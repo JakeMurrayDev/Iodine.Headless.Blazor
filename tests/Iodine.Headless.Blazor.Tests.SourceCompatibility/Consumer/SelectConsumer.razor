@@ -1,0 +1,56 @@
+<SelectRoot TValue="string" Items="fonts" @bind-Value="font" @bind-Open="open" OnValueChange="@(args => font = args.Value)" OnOpenChange="@(args => open = args.Value)"
+            OnOpenChangeComplete="@(_ => { })" ItemToStringLabel="@(value => value.ToUpperInvariant())" ItemToStringValue="@(value => value)"
+            IsItemEqualToValue="@((item, value) => item == value)" HighlightItemOnHover="true" Modal="true" Disabled="false" ReadOnly="false" Required="true"
+            Id="font" Name="font" Form="settings" AutoComplete="off" @ref="root">
+    <SelectLabel>Font</SelectLabel>
+    <SelectTrigger Disabled="false" NativeButton="true">
+        <SelectValue><Placeholder>Pick a font</Placeholder><ValueContent Context="value">@value</ValueContent></SelectValue>
+        <SelectIcon />
+    </SelectTrigger>
+    <SelectPortal Container="@("#app")">
+        <SelectBackdrop />
+        <SelectPositioner Side="Side.Bottom" Align="Align.Start" AlignItemWithTrigger="false" SideOffset="4" AlignOffset="0" Anchor="@("font")" ArrowPadding="5" Sticky="false"
+                          CollisionAvoidance="@(new CollisionAvoidance())" CollisionPadding="5" CollisionBoundary="@CollisionBoundaryValue.ClippingAncestors"
+                          DisableAnchorTracking="false" PositionMethod="PositionMethod.Fixed">
+            <SelectScrollUpArrow KeepMounted="true" />
+            <SelectPopup FinalFocus="true">
+                <SelectArrow />
+                <SelectList>
+                    <SelectGroup>
+                        <SelectGroupLabel>Sans</SelectGroupLabel>
+                        <SelectItem Value="@("inter")" Label="Inter" Disabled="false" NativeButton="false">
+                            <SelectItemIndicator KeepMounted="true">x</SelectItemIndicator>
+                            <SelectItemText>Inter</SelectItemText>
+                        </SelectItem>
+                    </SelectGroup>
+                    <SelectSeparator Orientation="Orientation.Horizontal" />
+                </SelectList>
+            </SelectPopup>
+            <SelectScrollDownArrow KeepMounted="true" />
+        </SelectPositioner>
+    </SelectPortal>
+</SelectRoot>
+
+<SelectRoot Multiple="true" @bind-Values="sizes"><SelectTrigger><SelectValue><ValuesContent Context="values">@string.Join(", ", values)</ValuesContent></SelectValue></SelectTrigger></SelectRoot>
+<SelectRoot TValue="int" Multiple="true" DefaultValues="@([1, 2])" OnValuesChange="@(args => sizes = args.Value)" />
+<SelectRoot TValue="int" Multiple="true" Values="sizes" ValuesChanged="@(values => sizes = values)" ValuesExpression="@(() => sizes)" />
+<SelectRoot TValue="string" ItemGroups="groups" DefaultValue="@("inter")" DefaultOpen="false" />
+<SelectRoot TValue="string" ItemLabels="labels" Value="@font" ValueChanged="@(value => font = value)" ValueExpression="@(() => font)">
+    <SelectPortal><SelectPositioner><SelectPopup FinalFocusResolver="@(_ => null)" /></SelectPositioner></SelectPortal>
+</SelectRoot>
+
+@code {
+    private readonly IReadOnlyList<LabeledValue<string>> fonts = [new("inter", "Inter"), new("mono", "Mono")];
+    private readonly IReadOnlyList<LabeledValueGroup<string>> groups = [new("Sans", [new LabeledValue<string>("inter", "Inter")])];
+    private readonly Dictionary<string, string> labels = new() { ["inter"] = "Inter" };
+    private SelectRoot<string>? root;
+    private IReadOnlyList<int>? sizes = [1];
+    private string? font;
+    private bool open;
+
+    private async Task CloseAsync()
+    {
+        await root!.CloseAsync();
+        root.Unmount();
+    }
+}

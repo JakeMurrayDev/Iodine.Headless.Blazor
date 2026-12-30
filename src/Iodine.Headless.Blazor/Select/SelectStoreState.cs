@@ -25,6 +25,7 @@ namespace Iodine.Headless.Blazor;
 /// <param name="ScrollDownArrowVisible">Whether the scroll-down arrow is visible.</param>
 /// <param name="ScrollArrowCount">The number of mounted scroll arrows.</param>
 /// <param name="ValueVersion">A counter moved by every committed value, which the parts that read the value select.</param>
+/// <param name="EqualityVersion">A counter moved when the comparer of the values or the selection mode changed, with which an item reads whether it is selected again.</param>
 /// <param name="LabelsVersion">A counter moved when the items' label lookup or the label function changed.</param>
 /// <param name="HasSelectedValue">Whether a value is selected.</param>
 /// <param name="Disabled">Whether the root is disabled, its own or its field's.</param>
@@ -55,6 +56,7 @@ internal sealed partial record SelectStoreState(
     bool ScrollDownArrowVisible,
     int ScrollArrowCount,
     int ValueVersion,
+    int EqualityVersion,
     int LabelsVersion,
     bool HasSelectedValue,
     bool Disabled,
@@ -193,6 +195,7 @@ internal sealed partial record SelectStoreState(
         ScrollDownArrowVisible: false,
         ScrollArrowCount: 0,
         ValueVersion: 0,
+        EqualityVersion: 0,
         LabelsVersion: 0,
         HasSelectedValue: false,
         Disabled: false,

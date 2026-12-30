@@ -23,7 +23,7 @@ public static class DialogCloseDataAttributes
 // Base UI's Dialog.Close (dialog/close/DialogClose.tsx); the contract is docs/components/dialog.md (§3.9, §5.6). A thin part
 // over DialogCloseBehavior, which AlertDialogClose shares (ADR 08 Amendments 2026-10-27).
 /// <summary>Represents a button that closes the dialog, Base UI's <c>Dialog.Close</c>, rendered as a <c>button</c>.</summary>
-public sealed partial class DialogClose : PartBase<DialogCloseState>
+public sealed partial class DialogClose : PartBase<DialogCloseState>, IClosePart
 {
     private static readonly DialogCloseState[] s_states = [new(false), new(true)];
 
@@ -66,6 +66,9 @@ public sealed partial class DialogClose : PartBase<DialogCloseState>
     public bool Disabled { get; set; }
 
     /// <inheritdoc />
+    string? IClosePart.ElementName => CloseParts.NameOf(Enabled, Element, Id);
+
+    /// <inheritdoc />
     protected override string DefaultTagName => "button";
 
     /// <inheritdoc />
@@ -74,6 +77,9 @@ public sealed partial class DialogClose : PartBase<DialogCloseState>
     // ADR 02 decision 1: under a substitute callback the button's twin finds the element by id.
     /// <inheritdoc />
     protected override bool UsesGeneratedId => RenderFunction is not null;
+
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Context as IConsumerTaskOwner;
 
     // For the fixtures: completes once the button's handle is attached.
     internal Task TwinAttached => behavior?.TwinAttached ?? Task.CompletedTask;
@@ -93,7 +99,7 @@ public sealed partial class DialogClose : PartBase<DialogCloseState>
     /// <inheritdoc />
     protected override void OnParametersSet()
     {
-        behavior!.Apply(Context!, NativeButton, Disabled, AdditionalAttributes);
+        behavior!.Apply(this, Context!, NativeButton, Disabled, AdditionalAttributes);
         if (behavior.HasConsumerKeyDown && !onKeyDown.HasDelegate)
         {
             onKeyDown = CreateHandler<KeyboardEventArgs>("onkeydown", behavior.HandleKeyDownAsync);

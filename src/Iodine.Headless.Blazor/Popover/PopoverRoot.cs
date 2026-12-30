@@ -264,6 +264,12 @@ public sealed class PopoverRoot<TPayload> : ComponentBase, IAsyncDisposable
         }
     }
 
+    // ADR 05 Amendments 2026-12-30: the renderer refuses a root it no longer has, in tasks nothing awaits.
+    /// <summary>Hands a failure to the root's error boundary or the renderer, or logs it once the root is gone.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <returns>A task that completes when the failure was dispatched or logged.</returns>
+    private new Task DispatchExceptionAsync(Exception exception) => ConsumerTasks.DispatchOrLogAsync(base.DispatchExceptionAsync, exception, Logger);
+
     private static PopoverModalKind ModalKind(ModalValue? modal)
     {
         if (modal is not { } value)
@@ -310,7 +316,9 @@ public sealed class PopoverRoot<TPayload> : ComponentBase, IAsyncDisposable
         session.FloatingId = popup.PopupId;
         session.Ending = popup.DerivedTransitionStatus == TransitionStatus.Ending;
         session.Relay = popup.OpenChange;
-        bool dismissible = popup.EffectiveOpen || popup.Mounted || Handle is not null;
-        session.Dismiss = dismissible ? (state.Modal == PopoverModalKind.TrapFocus ? s_sloppy : s_intentional) : null;
+
+        // Base UI mounts the dismissal in the commit of the open (PopoverRoot.tsx:86). Here a closed popover's session has it
+        // too, since the module reads it for an Escape inside the opening press's round trip; its listeners run only while open.
+        session.Dismiss = state.Modal == PopoverModalKind.TrapFocus ? s_sloppy : s_intentional;
     }
 }

@@ -1,0 +1,27 @@
+@page "/scenario-static/{Mode}/{Topic}"
+@using Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+
+@*
+    Two static pages (`sales`, `support`) with one prerendered interactive island each, linked so Blazor's enhanced
+    navigation moves between them (scenarios.lifecycle.spec.ts). The fixture route cannot serve them: it renders one
+    catalog entry per address, and enhanced navigation needs two pages of one shape.
+*@
+<PageTitle>@Topic</PageTitle>
+<h1>@Topic</h1>
+<nav><a href="@Other">The other page</a></nav>
+<ContactIsland Topic="@Topic" OtherPage="@Other" @rendermode="RenderMode" />
+<footer>A static footer about @Topic.</footer>
+
+@code {
+    /// <summary>Gets or sets the render mode's segment.</summary>
+    [Parameter]
+    public string Mode { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets what the page is about.</summary>
+    [Parameter]
+    public string Topic { get; set; } = string.Empty;
+
+    private IComponentRenderMode RenderMode => Mode == "wasm" ? InteractiveWebAssembly : InteractiveServer;
+
+    private string Other => $"/scenario-static/{Mode}/{(Topic == "sales" ? "support" : "sales")}";
+}

@@ -284,4 +284,29 @@
         Assert.True(trigger.HasAttribute("data-popup-open"));
         Assert.True(trigger.HasAttribute("data-pressed"));
     }
+
+    // The trigger stays the control a screen reader returns to while the list is open, so its name must not go with the state.
+    [Fact(DisplayName = "port: keeps its name while the popup is open")]
+    [Trait("Requirement", "SEL-ARIA-05")]
+    [Trait("Coverage", "a11y-review-planted-2")]
+    public async Task Keeps_its_name_while_the_popup_is_open()
+    {
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<SelectRoot TValue="string" Id="theme">
+            <SelectLabel>Theme</SelectLabel>
+            <SelectTrigger />
+            <SelectPortal>
+                <SelectPositioner>
+                    <SelectPopup>
+                        <SelectItem Value="@("a")">a</SelectItem>
+                    </SelectPopup>
+                </SelectPositioner>
+            </SelectPortal>
+        </SelectRoot>);
+        Assert.Equal("theme-label", Trigger(cut).GetAttribute("aria-labelledby"));
+
+        await OpenAsync(cut);
+
+        Assert.Equal("true", Trigger(cut).GetAttribute("aria-expanded"));
+        Assert.Equal("theme-label", Trigger(cut).GetAttribute("aria-labelledby"));
+    }
 }

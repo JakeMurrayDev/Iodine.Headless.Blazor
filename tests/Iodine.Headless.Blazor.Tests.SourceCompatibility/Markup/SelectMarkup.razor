@@ -1,0 +1,27 @@
+<SelectRoot TValue="string" DefaultValue="@("a")" DefaultOpen="true" Name="font" Required="true">
+    <SelectLabel>Font</SelectLabel>
+    <SelectTrigger><SelectValue /><SelectIcon /></SelectTrigger>
+    <SelectPortal>
+        <SelectBackdrop />
+        <SelectPositioner>
+            <SelectScrollUpArrow KeepMounted="true" />
+            <SelectPopup>
+                <SelectArrow />
+                <SelectList>
+                    <SelectGroup>
+                        <SelectGroupLabel>Group</SelectGroupLabel>
+                        <SelectItem Value="@("a")"><SelectItemIndicator /><SelectItemText>A</SelectItemText></SelectItem>
+                        <SelectItem Value="@("b")" Disabled="true"><SelectItemText>B</SelectItemText></SelectItem>
+                    </SelectGroup>
+                    <SelectSeparator />
+                </SelectList>
+            </SelectPopup>
+            <SelectScrollDownArrow KeepMounted="true" />
+        </SelectPositioner>
+    </SelectPortal>
+</SelectRoot>
+<SelectRoot TValue="string" Disabled="true"><SelectTrigger><SelectValue><Placeholder>Pick one</Placeholder></SelectValue></SelectTrigger></SelectRoot>
+<SelectRoot TValue="string" DefaultOpen="true">
+    <SelectTrigger><SelectValue /></SelectTrigger>
+    <SelectPortal><SelectPositioner AlignItemWithTrigger="false"><SelectPopup><SelectArrow /></SelectPopup></SelectPositioner></SelectPortal>
+</SelectRoot>

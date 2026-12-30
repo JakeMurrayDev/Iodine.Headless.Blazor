@@ -1,3 +1,4 @@
+using Iodine.Headless.Blazor.Interop;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 
@@ -52,6 +53,43 @@ public sealed class ComboboxRootHighlightRestorationTests : IDisposable
 
         Assert.Equal("banana", cut.HighlightedText(cut.Instance.Root!.Store));
         Assert.Equal(1, test.HighlightRequestIndexes()[^1]);
+    }
+
+    // combobox.root-a.spec.ts, the virtualized restore while the page answers late (2026-12-21): on Server the emptied text can
+    // reach C# while the typed change before it still waits for the page to take its highlight clear. The restore must not be
+    // skipped as the highlight the page last reported, and the typed change, superseded, must not clear it again.
+    [Fact(DisplayName = "port: the emptied text restores the selected item while the typed change's clear still waits for the page")]
+    [Trait("Requirement", "CMB-STA-26")]
+    public async Task The_emptied_text_restores_the_selected_item_while_the_typed_changes_clear_still_waits_for_the_page()
+    {
+        List<ComboboxItemHighlightedEventArgs<string>> highlights = [];
+        IRenderedComponent<ComboboxHarness> cut = RenderInside(new()
+        {
+            ["Items"] = (IReadOnlyList<string>)s_fruits,
+            ["DefaultValue"] = "cherry",
+            ["OnItemHighlighted"] = EventCallback.Factory.Create<ComboboxItemHighlightedEventArgs<string>>(this, highlights.Add),
+        });
+        ComboboxStore store = cut.Instance.Root!.Store;
+        await test.PressAsync(cut, "[data-testid=trigger]", "trigger-press");
+
+        // The module highlights the selected item the open sent it, and reports it with no event.
+        await test.HighlightAsync(cut, 2, "null");
+        Assert.Equal("cherry", cut.HighlightedText(store));
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+
+        // From here on the page answers no update until the emptied text has reached C# (on Server a round trip away).
+        JSRuntimeInvocationHandler pending = test.CompositeHandle.SetupVoid("update", _ => true);
+        await cut.InvokeAsync(() => twin.OnInputChange(Report("b", 1)));
+        Assert.Null(test.HighlightRequestIndexes()[^1]);
+        await cut.InvokeAsync(() => twin.OnInputChange(Report(string.Empty, 2)));
+        await cut.InvokeAsync(pending.SetVoidResult);
+        await test.EchoAsync(cut);
+
+        Assert.Equal("cherry", cut.HighlightedText(store));
+        Assert.Equal(2, test.HighlightRequestIndexes()[^1]);
+        Assert.Equal("cherry", highlights[^1].Value);
+
+        static string Report(string text, int seq) => $$"""{"text":{{System.Text.Json.JsonSerializer.Serialize(text)}},"typed":true,"composing":false,"seq":{{seq}},"event":{{ComboboxTestContext.InputEvent}}}""";
     }
 
     [Fact(DisplayName = "returns the highlight to the selected item without the items prop")]

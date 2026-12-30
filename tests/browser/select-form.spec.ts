@@ -2,6 +2,7 @@
 // `with Field.Root parent`, `Form` and `Field` describes (lines 2854-4469), Server then WebAssembly. Titles are Base UI's.
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './helpers';
+import { delayCircuit } from './helpers/circuit';
 import { waitForPositioned } from './helpers/positioner';
 import { gotoPopupFixture, openChanges, pressControl, settle } from './suites/popupFixture';
 
@@ -337,6 +338,40 @@ test.describe('Field', () => {
     await expect(trigger).not.toHaveAttribute('data-focused');
     await expect(trigger).toHaveAttribute('aria-invalid', 'true');
   });
+
+  // SEL-FRM-03, SEL-FRM-07 (the review of 0b50aeae, 2026-12-16; ADR 04 Amendments 2026-12-16): Base UI's close moves the focus
+  // to the trigger before the next key. On Server a Tab right behind the key that closes leaves from the popup while that close
+  // is under way, so the trigger has no blur, and the field stayed focused and was not validated.
+  for (const [key, coverage] of [
+    ['Escape', '@coverage-wasm'],
+    ['Enter', '@coverage'],
+  ] as const) {
+    test(`port: validates once when a Tab follows the ${key} that closes the popup, 100 ms one way on Server`, { tag: coverage }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 100);
+      }
+
+      const fixture = await gotoPopupFixture(page, mode, 'select-form-validation');
+      const trigger = page.getByTestId('trigger');
+      await trigger.focus();
+      await trigger.click();
+      await expect(page.getByRole('listbox')).toBeFocused();
+      if (key === 'Enter') {
+        await page.keyboard.press('ArrowDown');
+        await expect(page.getByRole('option')).toBeFocused();
+      }
+
+      await page.keyboard.press(key);
+      await page.keyboard.press('Tab');
+
+      await expect(trigger).toHaveAttribute('data-touched', '');
+      await expect(trigger).toHaveAttribute('aria-invalid', 'true');
+      await expect(trigger).not.toHaveAttribute('data-focused');
+      await expect(page.getByTestId('outside')).toBeFocused();
+      await settle(fixture);
+      await expect(fixture).toHaveAttribute('data-validate-calls', '1');
+    });
+  }
 
   // SEL-FRM-07, SEL-FRM-08, SEL-KEY-08, SEL-KEY-17, SEL-ARIA-07, SEL-FRM-17
   test('prop: validate', async ({ page, mode }) => {

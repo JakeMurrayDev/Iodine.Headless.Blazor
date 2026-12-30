@@ -27,6 +27,7 @@ internal sealed class DialogCloseBehavior : IDisposable
     private IDialogRootContext? context;
     private bool nativeButton = true;
     private bool disabled;
+    private IClosePart? part;
 
     /// <summary>Initializes a new instance of the <see cref="DialogCloseBehavior"/> class.</summary>
     /// <param name="jsRuntime">The runtime the button's twin imports its module through.</param>
@@ -71,11 +72,12 @@ internal sealed class DialogCloseBehavior : IDisposable
     public Task OnAfterRenderAsync(bool enabled, ElementReference? element, string? id, bool disabled)
     {
         this.disabled = disabled;
+        Task named = context!.CloseParts.SyncAsync();
         if (button is null)
         {
             if (!disabled && nativeButton && !DevelopmentWarnings.IsEnabled)
             {
-                return Task.CompletedTask;
+                return named;
             }
 
             button = new ButtonBehavior(jsRuntime, logger, developmentLog, idGenerator, requestRender, dispatchException, onKeyDown, onKeyUp)
@@ -86,11 +88,20 @@ internal sealed class DialogCloseBehavior : IDisposable
         }
 
         button.Disabled = disabled;
-        return button.AfterRenderAsync(enabled, element, id, composite: false);
+        Task attached = button.AfterRenderAsync(enabled, element, id, composite: false);
+        return named.IsCompletedSuccessfully ? attached : Task.WhenAll(named, attached);
     }
 
     /// <inheritdoc />
-    public void Dispose() => button?.Dispose();
+    public void Dispose()
+    {
+        if (part is not null)
+        {
+            context!.CloseParts.Remove(part);
+        }
+
+        button?.Dispose();
+    }
 
     /// <summary>Sets the part's key handlers lazily once a consumer supplies <c>onkeydown</c> or <c>onkeyup</c>.</summary>
     /// <param name="keyDown">The part's <c>onkeydown</c> handler.</param>
@@ -103,13 +114,21 @@ internal sealed class DialogCloseBehavior : IDisposable
     }
 
     /// <summary>Configures the button at each parameter set.</summary>
+    /// <param name="closePart">The part.</param>
     /// <param name="rootContext">The enclosing root's context.</param>
     /// <param name="nativeButton">The part's <c>NativeButton</c>.</param>
     /// <param name="disabled">The part's <c>Disabled</c>.</param>
     /// <param name="additionalAttributes">The part's unmatched attributes.</param>
-    public void Apply(IDialogRootContext rootContext, bool nativeButton, bool disabled, IReadOnlyDictionary<string, object>? additionalAttributes)
+    public void Apply(IClosePart closePart, IDialogRootContext rootContext, bool nativeButton, bool disabled, IReadOnlyDictionary<string, object>? additionalAttributes)
     {
-        context = rootContext;
+        if (!ReferenceEquals(context, rootContext))
+        {
+            context?.CloseParts.Remove(closePart);
+            rootContext.CloseParts.Add(closePart);
+            context = rootContext;
+            part = closePart;
+        }
+
         this.nativeButton = nativeButton;
         this.disabled = disabled;
         if (button is null && (DevelopmentWarnings.IsEnabled || !nativeButton || disabled || ButtonBehavior.HasConsumerKeyHandlers(additionalAttributes)))

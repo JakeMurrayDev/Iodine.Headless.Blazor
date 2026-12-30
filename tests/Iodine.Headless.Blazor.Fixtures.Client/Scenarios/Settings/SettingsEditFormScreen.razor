@@ -1,0 +1,173 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+@implements IDisposable
+
+@* Scenario A with Blazor's EditForm: the same model validated by its DataAnnotations, the server's errors in a message store. *@
+<h1>Account settings</h1>
+
+<EditForm EditContext="editContext" OnValidSubmit="SaveAsync" aria-label="Account settings">
+    <DataAnnotationsValidator />
+    <TabsRoot DefaultValue="@("profile")">
+        <TabsList aria-label="Sections">
+            <TabsTab Value="@("profile")" class="sc-tab">Profile</TabsTab>
+            <TabsTab Value="@("preferences")" class="sc-tab">Preferences</TabsTab>
+            <TabsTab Value="@("security")" class="sc-tab">Security</TabsTab>
+        </TabsList>
+
+        <TabsPanel Value="@("profile")" class="sc-panel">
+            <FieldRoot class="sc-field">
+                <FieldLabel>Display name</FieldLabel>
+                <Input @bind-Value="draft.DisplayName" />
+                <FieldError class="sc-error" />
+            </FieldRoot>
+            <FieldRoot class="sc-field">
+                <FieldLabel>Email</FieldLabel>
+                <Input @bind-Value="draft.Email" />
+                <FieldError class="sc-error" />
+            </FieldRoot>
+            <FieldRoot class="sc-field">
+                <SelectRoot Items="s_timeZones" @bind-Value="draft.TimeZone">
+                    <SelectLabel>Time zone</SelectLabel>
+                    <SelectTrigger>
+                        <SelectValue><Placeholder>Choose a time zone</Placeholder></SelectValue>
+                    </SelectTrigger>
+                    <SelectPortal>
+                        <SelectPositioner>
+                            <SelectPopup class="sc sc-popup">
+                                @foreach (LabeledValue<string?> zone in s_timeZones)
+                                {
+                                    <SelectItem Value="zone.Value" class="sc-item">
+                                        <SelectItemText>@zone.Label</SelectItemText>
+                                    </SelectItem>
+                                }
+                            </SelectPopup>
+                        </SelectPositioner>
+                    </SelectPortal>
+                </SelectRoot>
+                <FieldError class="sc-error" />
+            </FieldRoot>
+        </TabsPanel>
+
+        <TabsPanel Value="@("preferences")" class="sc-panel">
+            <FieldRoot class="sc-field">
+                <RadioGroup @bind-Value="draft.Theme" aria-label="Theme">
+                    @foreach (string theme in new[] { "system", "light", "dark" })
+                    {
+                        <label>
+                            <RadioRoot TValue="string" Value="@theme" class="sc-radio"><RadioIndicator /></RadioRoot>
+                            @theme
+                        </label>
+                    }
+                </RadioGroup>
+                <FieldError class="sc-error" />
+            </FieldRoot>
+            <label>
+                <SwitchRoot @bind-Checked="draft.WeeklyDigest" class="sc-switch"><SwitchThumb class="sc-thumb" /></SwitchRoot>
+                Weekly digest
+            </label>
+        </TabsPanel>
+
+        <TabsPanel Value="@("security")" class="sc-panel">
+            <FieldRoot class="sc-field">
+                <NumberFieldRoot @bind-Value="draft.SessionMinutes">
+                    <FieldLabel>Session length (minutes)</FieldLabel>
+                    <NumberFieldInput />
+                </NumberFieldRoot>
+                <FieldError class="sc-error" />
+            </FieldRoot>
+            <FieldRoot class="sc-field">
+                <FieldLabel>
+                    <CheckboxRoot @bind-Checked="draft.AcceptTerms" class="sc-check"><CheckboxIndicator>✓</CheckboxIndicator></CheckboxRoot>
+                    I accept the terms
+                </FieldLabel>
+                <FieldError class="sc-error" />
+            </FieldRoot>
+        </TabsPanel>
+    </TabsRoot>
+
+    <ValidationSummary />
+    <Button type="submit" Disabled="saving" FocusableWhenDisabled="true">@(saving ? "Saving…" : "Save changes")</Button>
+    <Button @onclick="Reset">Discard changes</Button>
+</EditForm>
+
+<output aria-label="Draft">@draft.DisplayName|@draft.Email|@draft.TimeZone|@draft.Theme|@draft.WeeklyDigest|@draft.AcceptTerms|@draft.SessionMinutes</output>
+<output aria-label="Saves">@api.Saves</output>
+<output aria-label="Modified">@editContext.IsModified()</output>
+
+@code {
+    private static readonly LabeledValue<string?>[] s_timeZones = [new("utc", "UTC"), new("manila", "Manila"), new("lisbon", "Lisbon"), new("denver", "Denver")];
+
+    private SettingsApi api = null!;
+    private AccountSettings draft = null!;
+    private EditContext editContext = null!;
+    private ValidationMessageStore serverErrors = null!;
+    private bool saving;
+
+    [CascadingParameter]
+    private ToastManager<NoPayload> Toasts { get; set; } = null!;
+
+    /// <summary>Gets or sets how long the server takes to answer, in milliseconds.</summary>
+    [Parameter]
+    public int Latency { get; set; }
+
+    /// <inheritdoc />
+    protected override void OnInitialized()
+    {
+        api = new SettingsApi(Latency);
+        Load();
+    }
+
+    /// <inheritdoc />
+    public void Dispose() => editContext.OnFieldChanged -= ClearServerError;
+
+    private void Load()
+    {
+        if (editContext is not null)
+        {
+            editContext.OnFieldChanged -= ClearServerError;
+        }
+
+        draft = api.Stored with { };
+        editContext = new EditContext(draft);
+        editContext.OnFieldChanged += ClearServerError;
+        serverErrors = new ValidationMessageStore(editContext);
+    }
+
+    private void Reset() => Load();
+
+    private void ClearServerError(object? sender, FieldChangedEventArgs args) => serverErrors.Clear(args.FieldIdentifier);
+
+    private async Task SaveAsync()
+    {
+        if (saving)
+        {
+            return;
+        }
+
+        saving = true;
+        serverErrors.Clear();
+        try
+        {
+            SaveResult result = await api.SaveAsync(draft);
+            foreach ((string field, string message) in result.Errors)
+            {
+                serverErrors.Add(editContext.Field(char.ToUpperInvariant(field[0]) + field[1..]), message);
+            }
+
+            editContext.NotifyValidationStateChanged();
+            if (result.Saved)
+            {
+                editContext.MarkAsUnmodified();
+                Toasts.Add(new ToastObject { Title = "Settings saved" });
+            }
+        }
+        catch (HttpRequestException exception)
+        {
+            Toasts.Add(new ToastObject { Title = "Could not save", Description = exception.Message });
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

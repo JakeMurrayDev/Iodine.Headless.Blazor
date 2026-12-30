@@ -1,0 +1,75 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+
+@* One dashboard widget: a bit of everything. *@
+<section aria-label="@($"Widget {Number}")" class="sc-row">
+    <PopoverRoot TPayload="NoPayload" DefaultOpen="@(OpenAtOnce && Number == 0)">
+        <PopoverTrigger>About @Number</PopoverTrigger>
+        <PopoverPortal>
+            <PopoverPositioner><PopoverPopup class="sc sc-popup"><PopoverTitle>Widget @Number</PopoverTitle></PopoverPopup></PopoverPositioner>
+        </PopoverPortal>
+    </PopoverRoot>
+    <MenuRoot TPayload="NoPayload" DefaultOpen="@(OpenAtOnce && Number == 1)">
+        <MenuTrigger>Actions @Number</MenuTrigger>
+        <MenuPortal>
+            <MenuPositioner><MenuPopup class="sc sc-popup"><MenuItem class="sc-item">Refresh</MenuItem><MenuItem class="sc-item">Remove</MenuItem></MenuPopup></MenuPositioner>
+        </MenuPortal>
+    </MenuRoot>
+    <DialogRoot TPayload="NoPayload" DefaultOpen="@(OpenAtOnce && Number == 0)">
+        <DialogTrigger>Settings @Number</DialogTrigger>
+        <DialogPortal>
+            <DialogBackdrop class="sc-backdrop" />
+            <DialogPopup class="sc sc-dialog"><DialogTitle>Settings of @Number</DialogTitle><DialogClose>Close</DialogClose></DialogPopup>
+        </DialogPortal>
+    </DialogRoot>
+    <SelectRoot TValue="string" DefaultValue="@("day")" Items="s_ranges">
+        <SelectTrigger aria-label="@($"Range {Number}")"><SelectValue /></SelectTrigger>
+        <SelectPortal>
+            <SelectPositioner>
+                <SelectPopup class="sc sc-popup">
+                    @foreach (LabeledValue<string> range in s_ranges)
+                    {
+                        <SelectItem Value="range.Value" class="sc-item"><SelectItemText>@range.Label</SelectItemText></SelectItem>
+                    }
+                </SelectPopup>
+            </SelectPositioner>
+        </SelectPortal>
+    </SelectRoot>
+    <ComboboxRoot TValue="string" Items="s_names">
+        <ComboboxInput aria-label="@($"Owner {Number}")" />
+        <ComboboxPortal>
+            <ComboboxPositioner><ComboboxPopup class="sc sc-popup"><ComboboxList>
+                <ItemContent Context="item"><ComboboxItem Value="item.Value" class="sc-item">@item.Value</ComboboxItem></ItemContent>
+            </ComboboxList></ComboboxPopup></ComboboxPositioner>
+        </ComboboxPortal>
+    </ComboboxRoot>
+    <TooltipRoot TPayload="NoPayload">
+        <TooltipTrigger Delay="0" aria-label="@($"Hint {Number}")">?</TooltipTrigger>
+        <TooltipPortal><TooltipPositioner><TooltipPopup class="sc sc-popup">A hint</TooltipPopup></TooltipPositioner></TooltipPortal>
+    </TooltipRoot>
+    <TabsRoot DefaultValue="1">
+        <TabsList aria-label="@($"Views {Number}")"><TabsTab Value="1">One</TabsTab><TabsTab Value="2">Two</TabsTab><TabsIndicator /></TabsList>
+        <TabsPanel Value="1">First</TabsPanel>
+        <TabsPanel Value="2">Second</TabsPanel>
+    </TabsRoot>
+    <SliderRoot DefaultValue="30">
+        <SliderControl class="sc-slider"><SliderTrack class="sc-track"><SliderIndicator class="sc-range" /><SliderThumb class="sc-handle" aria-label="@($"Level {Number}")" /></SliderTrack></SliderControl>
+    </SliderRoot>
+    <label><SwitchRoot class="sc-switch"><SwitchThumb class="sc-thumb" /></SwitchRoot> On @Number</label>
+    <AccordionRoot TValue="int" DefaultValue="[1]">
+        <AccordionItem Value="1"><AccordionHeader><AccordionTrigger>More @Number</AccordionTrigger></AccordionHeader><AccordionPanel>Text</AccordionPanel></AccordionItem>
+    </AccordionRoot>
+</section>
+
+@code {
+    private static readonly LabeledValue<string>[] s_ranges = [new("day", "Day"), new("week", "Week")];
+    private static readonly string[] s_names = ["Ada", "Grace"];
+
+    /// <summary>Gets or sets the widget's number.</summary>
+    [Parameter]
+    public int Number { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the widget's popups start open.</summary>
+    [Parameter]
+    public bool OpenAtOnce { get; set; }
+}

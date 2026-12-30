@@ -1,0 +1,216 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+
+@* The dialog that creates a project: a form with a select, a combobox, a help popover and a menu that opens another dialog. *@
+<DialogRoot TPayload="NoPayload" Open="Open" OnOpenChange="OnOpenChange">
+    <DialogTrigger>New project</DialogTrigger>
+    <DialogPortal>
+        <DialogBackdrop class="sc-backdrop" />
+        <DialogPopup class="sc sc-dialog">
+            <DialogTitle>New project</DialogTitle>
+            <DialogDescription>Projects group tasks and people.</DialogDescription>
+            <Form OnFormSubmit="CreateAsync" aria-label="Project">
+                <FieldRoot Name="name" class="sc-field">
+                    <FieldLabel>Name</FieldLabel>
+                    <Input @bind-Value="name" required />
+                    <FieldError class="sc-error" />
+                </FieldRoot>
+                <FieldRoot Name="priority" class="sc-field">
+                    <SelectRoot TValue="string" Items="s_priorities" @bind-Value="priority">
+                        <SelectLabel>Priority</SelectLabel>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectPortal>
+                            <SelectPositioner>
+                                <SelectPopup class="sc sc-popup">
+                                    @foreach (LabeledValue<string> item in s_priorities)
+                                    {
+                                        <SelectItem Value="item.Value" class="sc-item"><SelectItemText>@item.Label</SelectItemText></SelectItem>
+                                    }
+                                </SelectPopup>
+                            </SelectPositioner>
+                        </SelectPortal>
+                    </SelectRoot>
+                </FieldRoot>
+                <FieldRoot Name="owner" class="sc-field">
+                    <ComboboxRoot TValue="string" Items="s_owners" @bind-Value="owner">
+                        <FieldLabel>Owner</FieldLabel>
+                        <ComboboxInput />
+                        <ComboboxPortal>
+                            <ComboboxPositioner SideOffset="4">
+                                <ComboboxPopup class="sc sc-popup">
+                                    <ComboboxEmpty>No one by that name.</ComboboxEmpty>
+                                    <ComboboxList>
+                                        <ItemContent Context="item">
+                                            <ComboboxItem @key="item.Value" Value="item.Value" class="sc-item">@item.Value</ComboboxItem>
+                                        </ItemContent>
+                                    </ComboboxList>
+                                </ComboboxPopup>
+                            </ComboboxPositioner>
+                        </ComboboxPortal>
+                    </ComboboxRoot>
+                </FieldRoot>
+                <div class="sc-row">
+                    <PopoverRoot TPayload="NoPayload">
+                        <PopoverTrigger>Help</PopoverTrigger>
+                        <PopoverPortal>
+                            <PopoverPositioner SideOffset="8">
+                                <PopoverPopup class="sc sc-popup">
+                                    <PopoverTitle>About projects</PopoverTitle>
+                                    <PopoverDescription>A project has one owner.</PopoverDescription>
+                                    <TooltipRoot TPayload="NoPayload">
+                                        <TooltipTrigger Delay="0" aria-label="Copy link">c</TooltipTrigger>
+                                        <TooltipPortal>
+                                            <TooltipPositioner SideOffset="4">
+                                                <TooltipPopup class="sc sc-popup">Copy link</TooltipPopup>
+                                            </TooltipPositioner>
+                                        </TooltipPortal>
+                                    </TooltipRoot>
+                                    <PopoverClose>Got it</PopoverClose>
+                                </PopoverPopup>
+                            </PopoverPositioner>
+                        </PopoverPortal>
+                    </PopoverRoot>
+                    <MenuRoot TPayload="NoPayload">
+                        <MenuTrigger>More</MenuTrigger>
+                        <MenuPortal>
+                            <MenuPositioner>
+                                <MenuPopup class="sc sc-popup">
+                                    <MenuItem class="sc-item" @onclick="() => advancedOpen = true">Advanced…</MenuItem>
+                                    <MenuItem class="sc-item" @onclick="Clear">Clear the form</MenuItem>
+                                </MenuPopup>
+                            </MenuPositioner>
+                        </MenuPortal>
+                    </MenuRoot>
+                </div>
+                <div class="sc-row">
+                    <DialogClose>Cancel</DialogClose>
+                    <Button type="submit">Create</Button>
+                </div>
+            </Form>
+
+            <DialogRoot TPayload="NoPayload" @bind-Open="advancedOpen">
+                <DialogPortal>
+                    <DialogBackdrop class="sc-backdrop" />
+                    <DialogPopup class="sc sc-dialog">
+                        <DialogTitle>Advanced settings</DialogTitle>
+                        <label>Key <Input @bind-Value="key" /></label>
+                        <AlertDialogRoot TPayload="NoPayload">
+                            <AlertDialogTrigger>Archive instead</AlertDialogTrigger>
+                            <AlertDialogPortal>
+                                <AlertDialogPopup class="sc sc-dialog">
+                                    <AlertDialogTitle>Archive this project?</AlertDialogTitle>
+                                    <AlertDialogDescription>People lose access to it.</AlertDialogDescription>
+                                    <AlertDialogClose>Not now</AlertDialogClose>
+                                    <Button @onclick="CloseEverything">Archive and close</Button>
+                                </AlertDialogPopup>
+                            </AlertDialogPortal>
+                        </AlertDialogRoot>
+                        <DialogClose>Done</DialogClose>
+                    </DialogPopup>
+                </DialogPortal>
+            </DialogRoot>
+
+            <AlertDialogRoot TPayload="NoPayload" @bind-Open="discardOpen">
+                <AlertDialogPortal>
+                    <AlertDialogPopup class="sc sc-dialog">
+                        <AlertDialogTitle>Discard the project?</AlertDialogTitle>
+                        <AlertDialogDescription>What you typed is lost.</AlertDialogDescription>
+                        <AlertDialogClose>Keep editing</AlertDialogClose>
+                        <Button @onclick="DiscardAsync">Discard</Button>
+                    </AlertDialogPopup>
+                </AlertDialogPortal>
+            </AlertDialogRoot>
+        </DialogPopup>
+    </DialogPortal>
+</DialogRoot>
+
+@code {
+    private static readonly LabeledValue<string>[] s_priorities = [new("low", "Low"), new("normal", "Normal"), new("high", "High")];
+    private static readonly string[] s_owners = ["Ada", "Alan", "Barbara", "Grace"];
+
+    private string? name;
+    private string priority = "normal";
+    private string? owner;
+    private string? key;
+    private bool advancedOpen;
+    private bool discardOpen;
+
+    [CascadingParameter]
+    private ToastManager<NoPayload> Toasts { get; set; } = null!;
+
+    /// <summary>Gets or sets a value indicating whether the dialog is open.</summary>
+    [Parameter]
+    public bool Open { get; set; }
+
+    /// <summary>Gets or sets the callback for a change of <see cref="Open"/>.</summary>
+    [Parameter]
+    public EventCallback<bool> OpenChanged { get; set; }
+
+    /// <inheritdoc />
+    protected override void OnParametersSet()
+    {
+        // The page can close the project from outside, over whatever is open in it.
+        if (!Open)
+        {
+            advancedOpen = false;
+            discardOpen = false;
+        }
+    }
+
+    private async Task OnOpenChange(ValueChangeEventArgs<bool> args)
+    {
+        if (!args.Value && !string.IsNullOrEmpty(name))
+        {
+            args.Details.Cancel();
+            discardOpen = true;
+            return;
+        }
+
+        await OpenChanged.InvokeAsync(args.Value);
+    }
+
+    private async Task CreateAsync(FormSubmitEventArgs args)
+    {
+        await Task.Delay(50);
+        string created = $"{name}, {priority}, {owner ?? "no owner"}";
+        Clear();
+        await OpenChanged.InvokeAsync(false);
+        string id = string.Empty;
+        id = Toasts.Add(new ToastObject
+        {
+            Title = "Project created",
+            Description = created,
+            ActionContent = builder => builder.AddContent(0, "New one"),
+            ActionAttributes = new Dictionary<string, object>
+            {
+                ["onclick"] = EventCallback.Factory.Create<MouseEventArgs>(this, async () =>
+                {
+                    Toasts.Close(id);
+                    await OpenChanged.InvokeAsync(true);
+                }),
+            },
+        });
+    }
+
+    private async Task DiscardAsync()
+    {
+        discardOpen = false;
+        Clear();
+        await OpenChanged.InvokeAsync(false);
+    }
+
+    private async Task CloseEverything()
+    {
+        Clear();
+        advancedOpen = false;
+        await OpenChanged.InvokeAsync(false);
+    }
+
+    private void Clear()
+    {
+        name = null;
+        priority = "normal";
+        owner = null;
+        key = null;
+    }
+}

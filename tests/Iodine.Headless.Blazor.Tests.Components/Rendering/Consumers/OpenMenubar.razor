@@ -1,0 +1,18 @@
+@* A menubar whose open menu and open submenu are static content: only the bar takes a parameter. *@
+<Menubar Render="Bar">
+    <MenuRoot TPayload="NoPayload" DefaultOpen="true">
+        <MenuTrigger TPayload="NoPayload">File</MenuTrigger>
+        <MenuPortal><MenuPositioner><MenuPopup>
+            <MenuSubmenuRoot DefaultOpen="true">
+                <MenuSubmenuTrigger>Recent</MenuSubmenuTrigger>
+                <MenuPortal><MenuPositioner><MenuPopup><MenuItem>a</MenuItem></MenuPopup></MenuPositioner></MenuPortal>
+            </MenuSubmenuRoot>
+        </MenuPopup></MenuPositioner></MenuPortal>
+    </MenuRoot>
+</Menubar>
+
+@code {
+    /// <summary>Gets or sets the element the bar renders.</summary>
+    [Parameter]
+    public RenderFragment? Bar { get; set; }
+}

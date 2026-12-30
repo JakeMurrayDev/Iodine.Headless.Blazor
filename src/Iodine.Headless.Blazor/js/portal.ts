@@ -27,10 +27,11 @@
 //   focus leaves it for the outside and restore them when focus comes back from the outside (FLT-FOC-17, DOM-18); an
 //   open publication restores them too, before the focus manager's initial focus runs.
 import { isHTMLElement, ownerDocument } from './dom';
-import { disableFocusInside, enableFocusInside, getNextTabbable, getPreviousTabbable, isOutsideEvent } from './focus-manager';
+import { disableFocusInside, enableFocusInside, focusFromGuard, getNextTabbable, getPreviousTabbable, isOutsideEvent } from './focus-manager';
 import { platform } from './platform';
 import {
   applyConsumerStyle,
+  disposeWithCircuit,
   parseOptions,
   registerDocument,
   registerShadowRoot,
@@ -41,7 +42,11 @@ import {
   type TwinHandle,
   type TwinOptions,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
+
+// ADR 04 Amendments 2026-12-30, "the focus a popup gives back before its focus manager's script has come": C# calls it here, as this module is there.
+export { returnFocus } from './focus-manager';
 
 /** The options of a `portal` handle; mirrors `PortalOptions` in C#. */
 export interface PortalOptions extends TwinOptions {
@@ -158,15 +163,15 @@ export function resolveContainer(options: PortalOptions, references: TwinReferen
  * consumer's style, and keeps both until `update` changes them or `dispose` restores the node.
  * @param elementOrId The portal node, its id, or `null` when Blazor could not revive it (inside a shadow root).
  * @param optionsJson The `PortalOptions` JSON.
- * @param _twinReference The twin; the portal reports nothing to it yet.
+ * @param twinReference The twin; the portal reports nothing to it yet, and leaves with its circuit.
  * @param references The container's reference, when the options name one.
  * @param captures The capture ids of the node and of the references, which find them inside a shadow root.
  * @returns The handle with `update(optionsJson, references)` and `dispose()`; the live handle when the node is already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
-  _twinReference: DotNetTwin,
+  twinReference: DotNetTwin,
   references?: TwinReferences,
   captures?: TwinCaptures,
 ): TwinHandle {
@@ -249,7 +254,7 @@ export function attach(
       return;
     }
     const guards = findOutsideGuards(wrapper);
-    const target = event.target;
+    const target = event.target as Element | null;
     if (target !== guards.before && target !== guards.after) {
       return;
     }
@@ -258,7 +263,7 @@ export function attach(
       if (fromOutside) {
         publication.insideGuards?.before?.focus();
       } else {
-        getPreviousTabbable(publication.domReference)?.focus();
+        focusFromGuard(getPreviousTabbable(publication.domReference), target);
       }
       return;
     }
@@ -266,7 +271,7 @@ export function attach(
       publication.insideGuards?.after?.focus();
       return;
     }
-    getNextTabbable(publication.domReference)?.focus();
+    focusFromGuard(getNextTabbable(publication.domReference), target);
     if (publication.closeOnFocusOut) {
       publication.close?.(event);
     }
@@ -363,5 +368,8 @@ export function attach(
     },
   };
   node[attachedHandle] = handle;
-  return handle;
+  return disposeWithCircuit(twinReference, handle);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

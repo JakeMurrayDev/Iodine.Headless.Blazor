@@ -38,7 +38,7 @@ app.Use(async (context, next) =>
 });
 ```
 
-Then read the nonce while the page renders on the server and hand it to the interactive part of your app as a parameter. A cascading value from a statically rendered component, such as `App.razor`, does not reach interactive components, so the provider belongs inside the interactive root:
+Then read the nonce while the page renders on the server and hand it to the interactive part of your app as a parameter. A cascading value from a statically rendered component, such as `App.razor`, does not reach interactive components, so the provider belongs inside the interactive root, around the `Router` that `Routes.razor` already has:
 
 ```razor title="App.razor"
 <Routes @rendermode="InteractiveServer" Nonce="@Nonce" />
@@ -53,7 +53,7 @@ Then read the nonce while the page renders on the server and hand it to the inte
 
 ```razor title="Routes.razor"
 <CspProvider Nonce="@Nonce">
-    <Router AppAssembly="typeof(Program).Assembly">…</Router>
+    @* Keep the Router of your app here, unchanged. *@
 </CspProvider>
 
 @code {
@@ -91,6 +91,8 @@ Set `DisableStyleElements` to remove the elements:
 `CspProvider` covers inline `<style>` elements, not inline `style` attributes such as `<div style="…">`. Several parts write style attributes, for example a positioner's coordinates and a slider's indicator, and so does your own `style` or `StyleValue`.
 
 In CSP, `style-src` applies to both `<style>` elements and `style` attributes. To control only the elements, use `style-src-elem` instead. If your policy must also govern style attributes, the `style-src-attr` directive does, and the parts' style attributes need `'unsafe-inline'` there. Style attributes are a less severe risk than style elements, but this may not be acceptable in high-security environments.
+
+Without `'unsafe-inline'`, the browser ignores the style attributes that Blazor writes. Popups are still placed, because JavaScript sets their coordinates through the DOM, which the policy doesn't restrict. But the hidden inputs of the form controls, such as a checkbox's, become visible next to the control, and styles you pass with `style` or `StyleValue` have no effect.
 
 ## API reference
 

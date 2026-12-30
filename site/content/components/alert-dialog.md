@@ -38,6 +38,8 @@ To open an alert dialog from a [Menu](/components/menu), control the alert dialo
 
 <demo name="alert-dialog/open-from-menu"></demo>
 
+The action you confirm can remove the dialog's trigger, for example when it deletes the row whose menu opened the dialog. The focus then has nowhere to return to and goes to the page. Return the id of another element from `FinalFocusResolver` in that case, and `true` otherwise.
+
 ### Close confirmation
 
 This example opens a nested confirmation when the text typed in the parent [Dialog](/components/dialog) would be discarded.

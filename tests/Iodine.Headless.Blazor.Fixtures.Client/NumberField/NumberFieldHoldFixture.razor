@@ -16,7 +16,7 @@
     <style>[data-stepper] { width: 3rem; height: 2rem; } [data-input] { width: 8rem; }</style>
     <NumberFieldRoot DefaultValue="DefaultValue" Min="Min" Max="Max" ReadOnly="@(Case == "readonly")" Disabled="disabled" Culture="culture" OnValueChange="Change" OnValueCommitted="Commit">
         <NumberFieldDecrement @ref="decrement" data-stepper data-testid="decrement" />
-        <NumberFieldInput data-input data-testid="input" />
+        <NumberFieldInput @ref="input" data-input data-testid="input" />
         @if (Case == "veto")
         {
             <NumberFieldIncrement @ref="increment" data-stepper data-testid="increment" @onpointerdown="Veto" />
@@ -34,6 +34,7 @@
     private readonly List<string> changes = [];
     private readonly List<string> commits = [];
     private NumberFieldDecrement? decrement;
+    private NumberFieldInput? input;
     private NumberFieldIncrement? increment;
     private int vetoes;
     private bool attached;
@@ -66,7 +67,8 @@
             return;
         }
 
-        await Task.WhenAll(decrement!.TwinAttached, increment!.TwinAttached);
+        // The steps themselves are the input's module's: a press before it has loaded does nothing (known limitations).
+        await Task.WhenAll(decrement!.TwinAttached, input!.TwinAttached, increment!.TwinAttached);
         attached = true;
         StateHasChanged();
     }

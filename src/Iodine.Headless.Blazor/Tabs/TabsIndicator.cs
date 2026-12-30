@@ -290,6 +290,12 @@ public sealed partial class TabsIndicator : PartBase<TabsIndicatorState>
                 frozen = false;
                 frozenStyle = null;
                 await released.DisposeAsync();
+
+                // The part can leave while the browser releases the replaced element.
+                if (disposed)
+                {
+                    return;
+                }
             }
 
             if (!shown || key is null)

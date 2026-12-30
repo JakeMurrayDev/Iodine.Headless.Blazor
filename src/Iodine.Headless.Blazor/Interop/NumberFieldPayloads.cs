@@ -1,27 +1,41 @@
 namespace Iodine.Headless.Blazor.Interop;
 
+// ADR 21 Amendments 2026-12-30, "no report ahead of one the connection took".
+/// <summary>What each report in the line of a number field's input has.</summary>
+/// <param name="Revision">The revision of this report, which C# echoes in its next options.</param>
+/// <param name="After">The revision of the report before it, where that one had no answer yet; otherwise 0.</param>
+internal abstract record NumberFieldLineReport(int Revision, int After);
+
 // NUM-FOC-05, NUM-FRM-07 (NumberFieldInput.tsx:131-136)
 /// <summary>The payload of the <c>number-field</c> module's focus report.</summary>
 /// <param name="Event">The snapshot of the <c>focus</c> event.</param>
-internal sealed record NumberFieldFocusReport(EventSnapshot Event);
+/// <param name="Behind">How many events of its kind Blazor has told C# of since, whose reports are still to come.</param>
+internal sealed record NumberFieldFocusReport(EventSnapshot Event, int Behind = 0);
 
 // NUM-EVT-06..08 (NumberFieldInput.tsx:137-230)
 /// <summary>The payload of the <c>number-field</c> module's blur report.</summary>
 /// <param name="Revision">The revision of this report, which C# echoes in its next options.</param>
 /// <param name="Event">The snapshot of the <c>blur</c> event.</param>
-internal sealed record NumberFieldBlurReport(int Revision, EventSnapshot Event);
+/// <param name="Again">Whether the module sent the report before and heard no answer.</param>
+/// <param name="After">The revision of the report before it, where that one had no answer yet; otherwise 0.</param>
+/// <param name="Behind">How many events of its kind Blazor has told C# of since, whose reports are still to come.</param>
+internal sealed record NumberFieldBlurReport(int Revision, EventSnapshot Event, bool Again = false, int After = 0, int Behind = 0) : NumberFieldLineReport(Revision, After);
 
 // NUM-FRM-01, note of 2026-12-24: a stepper's own reports carry no revision, so a submission had nothing to wait for.
 /// <summary>The payload of the <c>number-field</c> module's question behind the reports of a stepper.</summary>
 /// <param name="Revision">The revision of this report, which C# echoes in its next options.</param>
-internal sealed record NumberFieldStepperReport(int Revision);
+/// <param name="After">The revision of the report before it, where that one had no answer yet; otherwise 0.</param>
+internal sealed record NumberFieldStepperReport(int Revision, int After = 0) : NumberFieldLineReport(Revision, After);
 
 // NUM-KEY-01, NUM-KEY-02, NUM-KEY-12 (NumberFieldInput.tsx:351-404)
 /// <summary>The payload of the <c>number-field</c> module's key step report.</summary>
 /// <param name="Key">The step key: <c>ArrowUp</c>, <c>ArrowDown</c>, <c>Home</c> or <c>End</c>.</param>
 /// <param name="Revision">The revision of this report, which C# echoes in its next options.</param>
 /// <param name="Event">The snapshot of the <c>keydown</c>, whose modifiers pick the amount.</param>
-internal sealed record NumberFieldKeyStepReport(string Key, int Revision, EventSnapshot Event);
+/// <param name="Again">Whether the module sent the report before and heard no answer.</param>
+/// <param name="After">The revision of the report before it, where that one had no answer yet; otherwise 0.</param>
+/// <param name="Behind">How many events of its kind Blazor has told C# of since, whose reports are still to come.</param>
+internal sealed record NumberFieldKeyStepReport(string Key, int Revision, EventSnapshot Event, bool Again = false, int After = 0, int Behind = 0) : NumberFieldLineReport(Revision, After);
 
 // NUM-EVT-15, note of 2026-12-16: on Server a step, a press of a stepper or the app can change the text while the edit of the
 // text before it is on its way, so what the person did travels with the text it left.
@@ -123,7 +137,8 @@ internal sealed record NumberFieldEdit(string Insert = "", int? Erase = 0, int? 
 /// </param>
 /// <param name="Edit">What the person did, or <see langword="null"/> for a reverted edit and for a text a script or the browser's autofill wrote whole.</param>
 /// <param name="Seen">The version of the field's text the input showed before the edit.</param>
-internal sealed record NumberFieldChangeReport(string Text, int Revision, EventSnapshot Event, bool Rejected = false, NumberFieldEdit? Edit = null, int Seen = 0);
+/// <param name="After">The revision of the report before it, where that one had no answer yet; otherwise 0.</param>
+internal sealed record NumberFieldChangeReport(string Text, int Revision, EventSnapshot Event, bool Rejected = false, NumberFieldEdit? Edit = null, int Seen = 0, int After = 0) : NumberFieldLineReport(Revision, After);
 
 // NUM-EVT-16 (NumberFieldInput.tsx:406-445)
 /// <summary>The payload of the <c>number-field</c> module's paste report.</summary>
@@ -132,14 +147,16 @@ internal sealed record NumberFieldChangeReport(string Text, int Revision, EventS
 /// <param name="Event">The snapshot of the <c>paste</c> event.</param>
 /// <param name="Edit">The text pasted and the selection it replaces.</param>
 /// <param name="Seen">The version of the field's text the input showed.</param>
-internal sealed record NumberFieldPasteReport(string Text, int Revision, EventSnapshot Event, NumberFieldEdit? Edit = null, int Seen = 0);
+/// <param name="After">The revision of the report before it, where that one had no answer yet; otherwise 0.</param>
+internal sealed record NumberFieldPasteReport(string Text, int Revision, EventSnapshot Event, NumberFieldEdit? Edit = null, int Seen = 0, int After = 0) : NumberFieldLineReport(Revision, After);
 
 // NUM-PTR-07, NUM-PTR-08
 /// <summary>The payload of the <c>number-field</c> module's wheel step report.</summary>
 /// <param name="Direction"><c>1</c> for a step up, <c>-1</c> for a step down.</param>
 /// <param name="Event">The snapshot of the <c>wheel</c> event, whose modifiers pick the amount.</param>
 /// <param name="Revision">The revision of this report, which C# echoes in its next options (audit finding F7).</param>
-internal sealed record NumberFieldWheelReport(int Direction, EventSnapshot Event, int Revision = 0);
+/// <param name="After">The revision of the report before it, where that one had no answer yet; otherwise 0.</param>
+internal sealed record NumberFieldWheelReport(int Direction, EventSnapshot Event, int Revision = 0, int After = 0) : NumberFieldLineReport(Revision, After);
 
 // NUM-FRM-05
 /// <summary>The payload of the <c>number-field</c> module's autofill report.</summary>
@@ -164,7 +181,8 @@ internal sealed record NumberFieldScrubLockReport(bool Denied);
 /// <param name="Delta">The crossing move's delta on the scrub axis: <c>movementX</c>, or <c>-movementY</c> when vertical.</param>
 /// <param name="Revision">The revision of this report, which C# echoes in the input's next options.</param>
 /// <param name="Event">The snapshot of the <c>pointermove</c>, whose modifiers pick the amount.</param>
-internal sealed record NumberFieldScrubStepReport(double Delta, int Revision, EventSnapshot Event);
+/// <param name="After">The revision of the report before it, where that one had no answer yet; otherwise 0.</param>
+internal sealed record NumberFieldScrubStepReport(double Delta, int Revision, EventSnapshot Event, int After = 0) : NumberFieldLineReport(Revision, After);
 
 // NUM-PTR-13 (NumberFieldScrubArea.tsx:165-224)
 /// <summary>The payload of the <c>number-field</c> module's scrub end report.</summary>

@@ -1,0 +1,1191 @@
+AccordionHeader<TValue>
+AccordionItem<TValue> (cascades TValue)
+AccordionItem.Disabled = false
+AccordionItem.OnOpenChange
+AccordionItem.Value
+AccordionPanel<TValue>
+AccordionPanel.HiddenUntilFound
+AccordionPanel.KeepMounted
+AccordionRoot<TValue> (cascades TValue)
+AccordionRoot.DefaultValue
+AccordionRoot.Disabled = false
+AccordionRoot.HiddenUntilFound = false
+AccordionRoot.KeepMounted = false
+AccordionRoot.LoopFocus = false
+AccordionRoot.Multiple = false
+AccordionRoot.OnValueChange
+AccordionRoot.Orientation = Vertical
+AccordionRoot.Value
+AccordionRoot.ValueChanged
+AccordionTrigger<TValue>
+AccordionTrigger.Disabled = false
+AccordionTrigger.NativeButton = true
+AlertDialogBackdrop
+AlertDialogBackdrop.ForceRender = false
+AlertDialogClose
+AlertDialogClose.Disabled = false
+AlertDialogClose.NativeButton = true
+AlertDialogDescription
+AlertDialogPopup
+AlertDialogPopup.FinalFocus
+AlertDialogPopup.FinalFocusResolver
+AlertDialogPopup.InitialFocus
+AlertDialogPopup.InitialFocusResolver
+AlertDialogPortal
+AlertDialogPortal.Container
+AlertDialogPortal.KeepMounted = false
+AlertDialogRoot<TPayload> (unknown attributes throw) (cascades TPayload)
+AlertDialogRoot.ChildContent
+AlertDialogRoot.DefaultOpen = false
+AlertDialogRoot.DefaultTriggerId
+AlertDialogRoot.Handle
+AlertDialogRoot.OnOpenChange
+AlertDialogRoot.OnOpenChangeComplete
+AlertDialogRoot.Open = false
+AlertDialogRoot.OpenChanged
+AlertDialogRoot.PayloadContent
+AlertDialogRoot.TriggerId
+AlertDialogTitle
+AlertDialogTrigger<TPayload> (cascades TPayload)
+AlertDialogTrigger.Disabled = false
+AlertDialogTrigger.Handle
+AlertDialogTrigger.NativeButton = true
+AlertDialogTrigger.Payload
+AlertDialogViewport
+AutocompleteArrow
+AutocompleteBackdrop
+AutocompleteClear
+AutocompleteClear.Disabled = false
+AutocompleteClear.KeepMounted = false
+AutocompleteClear.NativeButton = true
+AutocompleteCollection<TValue> (unknown attributes throw) (cascades TValue)
+AutocompleteCollection.ItemContent (required)
+AutocompleteEmpty
+AutocompleteGroupLabel
+AutocompleteGroup<TValue> (cascades TValue)
+AutocompleteGroup.Items
+AutocompleteIcon
+AutocompleteInput
+AutocompleteInput.Disabled = false
+AutocompleteInputGroup
+AutocompleteItem<TValue> (cascades TValue)
+AutocompleteItem.Disabled = false
+AutocompleteItem.Index
+AutocompleteItem.NativeButton = false
+AutocompleteItem.Value
+AutocompleteList<TValue> (cascades TValue)
+AutocompleteList.GroupContent
+AutocompleteList.ItemContent
+AutocompletePopup
+AutocompletePopup.FinalFocus
+AutocompletePopup.FinalFocusResolver
+AutocompletePopup.InitialFocus
+AutocompletePopup.InitialFocusResolver
+AutocompletePortal
+AutocompletePortal.Container
+AutocompletePortal.KeepMounted = false
+AutocompletePositioner
+AutocompletePositioner.Align
+AutocompletePositioner.AlignOffset
+AutocompletePositioner.Anchor
+AutocompletePositioner.ArrowPadding
+AutocompletePositioner.CollisionAvoidance
+AutocompletePositioner.CollisionBoundary
+AutocompletePositioner.CollisionPadding
+AutocompletePositioner.DisableAnchorTracking = false
+AutocompletePositioner.PositionMethod
+AutocompletePositioner.Side
+AutocompletePositioner.SideOffset
+AutocompletePositioner.Sticky = false
+AutocompleteRoot<TValue> (unknown attributes throw) (cascades TValue)
+AutocompleteRoot.AutoHighlight
+AutocompleteRoot.ChildContent
+AutocompleteRoot.Culture
+AutocompleteRoot.DefaultOpen = false
+AutocompleteRoot.DefaultValue
+AutocompleteRoot.Disabled = false
+AutocompleteRoot.Filter
+AutocompleteRoot.FilteredItemGroups
+AutocompleteRoot.FilteredItems
+AutocompleteRoot.Form
+AutocompleteRoot.Grid = false
+AutocompleteRoot.HighlightItemOnHover = true
+AutocompleteRoot.Id
+AutocompleteRoot.Inline = false
+AutocompleteRoot.ItemGroups
+AutocompleteRoot.ItemToStringValue
+AutocompleteRoot.Items
+AutocompleteRoot.KeepHighlight = false
+AutocompleteRoot.Limit = -1
+AutocompleteRoot.LoopFocus = true
+AutocompleteRoot.Modal = false
+AutocompleteRoot.Mode = List
+AutocompleteRoot.Name
+AutocompleteRoot.OnItemHighlighted
+AutocompleteRoot.OnOpenChange
+AutocompleteRoot.OnOpenChangeComplete
+AutocompleteRoot.OnValueChange
+AutocompleteRoot.Open = false
+AutocompleteRoot.OpenChanged
+AutocompleteRoot.OpenOnInputClick = false
+AutocompleteRoot.ReadOnly = false
+AutocompleteRoot.Required = false
+AutocompleteRoot.SubmitOnItemClick = false
+AutocompleteRoot.Value
+AutocompleteRoot.ValueChanged
+AutocompleteRoot.ValueExpression
+AutocompleteRoot.Virtualized = false
+AutocompleteRow
+AutocompleteSeparator
+AutocompleteSeparator.Orientation = Horizontal
+AutocompleteStatus
+AutocompleteTrigger
+AutocompleteTrigger.Disabled = false
+AutocompleteTrigger.NativeButton = true
+AutocompleteValue (unknown attributes throw)
+AutocompleteValue.ChildContent
+AutocompleteValue.TextContent
+AvatarFallback
+AvatarFallback.Delay
+AvatarImage
+AvatarImage.CrossOrigin
+AvatarImage.KeepMounted = false
+AvatarImage.OnLoadingStatusChange
+AvatarImage.ReferrerPolicy
+AvatarImage.Sizes
+AvatarImage.Src
+AvatarImage.SrcSet
+AvatarRoot
+Button
+Button.Disabled = false
+Button.FocusableWhenDisabled = false
+Button.NativeButton = true
+CheckboxGroup
+CheckboxGroup.AllValues
+CheckboxGroup.DefaultValue
+CheckboxGroup.Disabled = false
+CheckboxGroup.OnValueChange
+CheckboxGroup.Value
+CheckboxGroup.ValueChanged
+CheckboxGroup.ValueExpression
+CheckboxIndicator
+CheckboxIndicator.KeepMounted = false
+CheckboxRoot
+CheckboxRoot.Checked = false
+CheckboxRoot.CheckedChanged
+CheckboxRoot.CheckedExpression
+CheckboxRoot.DefaultChecked = false
+CheckboxRoot.Disabled = false
+CheckboxRoot.Form
+CheckboxRoot.Indeterminate = false
+CheckboxRoot.Name
+CheckboxRoot.NativeButton = false
+CheckboxRoot.OnCheckedChange
+CheckboxRoot.Parent = false
+CheckboxRoot.ReadOnly = false
+CheckboxRoot.Required = false
+CheckboxRoot.UncheckedValue
+CheckboxRoot.Value
+CollapsiblePanel
+CollapsiblePanel.HiddenUntilFound = false
+CollapsiblePanel.KeepMounted = false
+CollapsibleRoot
+CollapsibleRoot.DefaultOpen = false
+CollapsibleRoot.Disabled = false
+CollapsibleRoot.OnOpenChange
+CollapsibleRoot.Open = false
+CollapsibleRoot.OpenChanged
+CollapsibleTrigger
+CollapsibleTrigger.Disabled
+CollapsibleTrigger.NativeButton = true
+ComboboxArrow
+ComboboxBackdrop
+ComboboxChip
+ComboboxChipRemove
+ComboboxChipRemove.Disabled = false
+ComboboxChipRemove.NativeButton = true
+ComboboxChips
+ComboboxClear
+ComboboxClear.Disabled = false
+ComboboxClear.KeepMounted = false
+ComboboxClear.NativeButton = true
+ComboboxCollection<TValue> (unknown attributes throw) (cascades TValue)
+ComboboxCollection.ItemContent (required)
+ComboboxEmpty
+ComboboxGroupLabel
+ComboboxGroup<TValue> (cascades TValue)
+ComboboxGroup.Items
+ComboboxIcon
+ComboboxInput
+ComboboxInput.Disabled = false
+ComboboxInputGroup
+ComboboxItemIndicator
+ComboboxItemIndicator.KeepMounted = false
+ComboboxItem<TValue> (cascades TValue)
+ComboboxItem.Disabled = false
+ComboboxItem.Index
+ComboboxItem.NativeButton = false
+ComboboxItem.Value
+ComboboxLabel
+ComboboxList<TValue> (cascades TValue)
+ComboboxList.GroupContent
+ComboboxList.ItemContent
+ComboboxPopup
+ComboboxPopup.FinalFocus
+ComboboxPopup.FinalFocusResolver
+ComboboxPopup.InitialFocus
+ComboboxPopup.InitialFocusResolver
+ComboboxPortal
+ComboboxPortal.Container
+ComboboxPortal.KeepMounted = false
+ComboboxPositioner
+ComboboxPositioner.Align
+ComboboxPositioner.AlignOffset
+ComboboxPositioner.Anchor
+ComboboxPositioner.ArrowPadding
+ComboboxPositioner.CollisionAvoidance
+ComboboxPositioner.CollisionBoundary
+ComboboxPositioner.CollisionPadding
+ComboboxPositioner.DisableAnchorTracking = false
+ComboboxPositioner.PositionMethod
+ComboboxPositioner.Side
+ComboboxPositioner.SideOffset
+ComboboxPositioner.Sticky = false
+ComboboxRoot<TValue> (unknown attributes throw) (cascades TValue)
+ComboboxRoot.AutoComplete
+ComboboxRoot.AutoHighlight = false
+ComboboxRoot.ChildContent
+ComboboxRoot.Culture
+ComboboxRoot.DefaultInputValue
+ComboboxRoot.DefaultOpen = false
+ComboboxRoot.DefaultValue
+ComboboxRoot.DefaultValues
+ComboboxRoot.Disabled = false
+ComboboxRoot.Filter
+ComboboxRoot.FilteredItemGroups
+ComboboxRoot.FilteredItems
+ComboboxRoot.Form
+ComboboxRoot.Grid = false
+ComboboxRoot.HighlightItemOnHover = true
+ComboboxRoot.Id
+ComboboxRoot.Inline = false
+ComboboxRoot.InputValue
+ComboboxRoot.InputValueChanged
+ComboboxRoot.IsItemEqualToValue
+ComboboxRoot.ItemGroups
+ComboboxRoot.ItemToStringLabel
+ComboboxRoot.ItemToStringValue
+ComboboxRoot.Items
+ComboboxRoot.Limit = -1
+ComboboxRoot.LoopFocus = true
+ComboboxRoot.Modal = false
+ComboboxRoot.Multiple = false
+ComboboxRoot.Name
+ComboboxRoot.OnInputValueChange
+ComboboxRoot.OnItemHighlighted
+ComboboxRoot.OnOpenChange
+ComboboxRoot.OnOpenChangeComplete
+ComboboxRoot.OnValueChange
+ComboboxRoot.OnValuesChange
+ComboboxRoot.Open = false
+ComboboxRoot.OpenChanged
+ComboboxRoot.OpenOnInputClick = true
+ComboboxRoot.ReadOnly = false
+ComboboxRoot.Required = false
+ComboboxRoot.Value
+ComboboxRoot.ValueChanged
+ComboboxRoot.ValueExpression
+ComboboxRoot.Values
+ComboboxRoot.ValuesChanged
+ComboboxRoot.ValuesExpression
+ComboboxRoot.Virtualized = false
+ComboboxRow
+ComboboxSeparator
+ComboboxSeparator.Orientation = Horizontal
+ComboboxStatus
+ComboboxTrigger
+ComboboxTrigger.Disabled = false
+ComboboxTrigger.NativeButton = true
+ComboboxValue<TValue> (unknown attributes throw)
+ComboboxValue.ChildContent
+ComboboxValue.Placeholder
+ComboboxValue.ValueContent
+ComboboxValue.ValuesContent
+ContextMenuArrow
+ContextMenuBackdrop
+ContextMenuCheckboxItem
+ContextMenuCheckboxItem.Checked = false
+ContextMenuCheckboxItem.CheckedChanged
+ContextMenuCheckboxItem.CloseOnClick = false
+ContextMenuCheckboxItem.DefaultChecked = false
+ContextMenuCheckboxItem.Disabled = false
+ContextMenuCheckboxItem.Label
+ContextMenuCheckboxItem.NativeButton = false
+ContextMenuCheckboxItem.OnCheckedChange
+ContextMenuCheckboxItemIndicator
+ContextMenuCheckboxItemIndicator.KeepMounted = false
+ContextMenuGroup
+ContextMenuGroupLabel
+ContextMenuItem
+ContextMenuItem.CloseOnClick = true
+ContextMenuItem.Disabled = false
+ContextMenuItem.Label
+ContextMenuItem.NativeButton = false
+ContextMenuLinkItem
+ContextMenuLinkItem.CloseOnClick = false
+ContextMenuLinkItem.Label
+ContextMenuPopup
+ContextMenuPopup.FinalFocus
+ContextMenuPopup.FinalFocusResolver
+ContextMenuPortal
+ContextMenuPortal.Container
+ContextMenuPortal.KeepMounted = false
+ContextMenuPositioner
+ContextMenuPositioner.Align
+ContextMenuPositioner.AlignOffset
+ContextMenuPositioner.Anchor
+ContextMenuPositioner.ArrowPadding
+ContextMenuPositioner.CollisionAvoidance
+ContextMenuPositioner.CollisionBoundary
+ContextMenuPositioner.CollisionPadding
+ContextMenuPositioner.DisableAnchorTracking = false
+ContextMenuPositioner.Side
+ContextMenuPositioner.SideOffset
+ContextMenuPositioner.Sticky = false
+ContextMenuRadioGroup<TValue> (cascades TValue)
+ContextMenuRadioGroup.DefaultValue
+ContextMenuRadioGroup.Disabled = false
+ContextMenuRadioGroup.OnValueChange
+ContextMenuRadioGroup.Value
+ContextMenuRadioGroup.ValueChanged
+ContextMenuRadioItemIndicator
+ContextMenuRadioItemIndicator.KeepMounted = false
+ContextMenuRadioItem<TValue>
+ContextMenuRadioItem.CloseOnClick = false
+ContextMenuRadioItem.Disabled = false
+ContextMenuRadioItem.Label
+ContextMenuRadioItem.NativeButton = false
+ContextMenuRadioItem.Value (required)
+ContextMenuRoot (unknown attributes throw)
+ContextMenuRoot.ChildContent
+ContextMenuRoot.DefaultOpen = false
+ContextMenuRoot.Disabled = false
+ContextMenuRoot.HighlightItemOnHover = true
+ContextMenuRoot.LoopFocus = true
+ContextMenuRoot.OnItemHighlighted
+ContextMenuRoot.OnOpenChange
+ContextMenuRoot.OnOpenChangeComplete
+ContextMenuRoot.Open = false
+ContextMenuRoot.OpenChanged
+ContextMenuRoot.Orientation = Vertical
+ContextMenuSeparator
+ContextMenuSeparator.Orientation = Horizontal
+ContextMenuSubmenuRoot (unknown attributes throw)
+ContextMenuSubmenuRoot.ChildContent
+ContextMenuSubmenuRoot.CloseParentOnEsc = false
+ContextMenuSubmenuRoot.DefaultOpen = false
+ContextMenuSubmenuRoot.Disabled = false
+ContextMenuSubmenuRoot.HighlightItemOnHover = true
+ContextMenuSubmenuRoot.LoopFocus = true
+ContextMenuSubmenuRoot.OnItemHighlighted
+ContextMenuSubmenuRoot.OnOpenChange
+ContextMenuSubmenuRoot.OnOpenChangeComplete
+ContextMenuSubmenuRoot.Open = false
+ContextMenuSubmenuRoot.OpenChanged
+ContextMenuSubmenuRoot.Orientation = Vertical
+ContextMenuSubmenuTrigger
+ContextMenuSubmenuTrigger.CloseDelay
+ContextMenuSubmenuTrigger.Delay
+ContextMenuSubmenuTrigger.Disabled = false
+ContextMenuSubmenuTrigger.Label
+ContextMenuSubmenuTrigger.NativeButton = false
+ContextMenuSubmenuTrigger.OpenOnHover = true
+ContextMenuTrigger
+CspProvider (unknown attributes throw)
+CspProvider.ChildContent
+CspProvider.DisableStyleElements = false
+CspProvider.Nonce
+DialogBackdrop
+DialogBackdrop.ForceRender = false
+DialogClose
+DialogClose.Disabled = false
+DialogClose.NativeButton = true
+DialogDescription
+DialogPopup
+DialogPopup.FinalFocus
+DialogPopup.FinalFocusResolver
+DialogPopup.InitialFocus
+DialogPopup.InitialFocusResolver
+DialogPortal
+DialogPortal.Container
+DialogPortal.KeepMounted = false
+DialogRoot<TPayload> (unknown attributes throw) (cascades TPayload)
+DialogRoot.ChildContent
+DialogRoot.DefaultOpen = false
+DialogRoot.DefaultTriggerId
+DialogRoot.DisablePointerDismissal = false
+DialogRoot.Handle
+DialogRoot.Modal
+DialogRoot.OnOpenChange
+DialogRoot.OnOpenChangeComplete
+DialogRoot.Open = false
+DialogRoot.OpenChanged
+DialogRoot.PayloadContent
+DialogRoot.TriggerId
+DialogTitle
+DialogTrigger<TPayload> (cascades TPayload)
+DialogTrigger.Disabled = false
+DialogTrigger.Handle
+DialogTrigger.NativeButton = true
+DialogTrigger.Payload
+DialogViewport
+DirectionProvider (unknown attributes throw)
+DirectionProvider.ChildContent
+DirectionProvider.Direction = Ltr
+DrawerBackdrop
+DrawerBackdrop.ForceRender = false
+DrawerClose
+DrawerClose.Disabled = false
+DrawerClose.NativeButton = true
+DrawerContent
+DrawerDescription
+DrawerIndent
+DrawerIndentBackground
+DrawerPopup
+DrawerPopup.FinalFocus
+DrawerPopup.FinalFocusResolver
+DrawerPopup.InitialFocus
+DrawerPopup.InitialFocusResolver
+DrawerPortal
+DrawerPortal.Container
+DrawerPortal.KeepMounted = false
+DrawerProvider (unknown attributes throw)
+DrawerProvider.ChildContent
+DrawerRoot<TPayload> (unknown attributes throw) (cascades TPayload)
+DrawerRoot.ChildContent
+DrawerRoot.DefaultOpen = false
+DrawerRoot.DefaultSnapPoint
+DrawerRoot.DefaultTriggerId
+DrawerRoot.DisablePointerDismissal = false
+DrawerRoot.Handle
+DrawerRoot.Modal
+DrawerRoot.OnOpenChange
+DrawerRoot.OnOpenChangeComplete
+DrawerRoot.OnSnapPointChange
+DrawerRoot.Open = false
+DrawerRoot.OpenChanged
+DrawerRoot.PayloadContent
+DrawerRoot.SnapPoint
+DrawerRoot.SnapPointChanged
+DrawerRoot.SnapPoints
+DrawerRoot.SnapToSequentialPoints = false
+DrawerRoot.SwipeDirection
+DrawerRoot.TriggerId
+DrawerSwipeArea
+DrawerSwipeArea.Disabled = false
+DrawerSwipeArea.SwipeDirection
+DrawerTitle
+DrawerTrigger<TPayload> (cascades TPayload)
+DrawerTrigger.Disabled = false
+DrawerTrigger.Handle
+DrawerTrigger.NativeButton = true
+DrawerTrigger.Payload
+DrawerViewport
+DrawerVirtualKeyboardProvider (unknown attributes throw)
+DrawerVirtualKeyboardProvider.ChildContent
+FieldControl
+FieldControl.AutoFocus = false
+FieldControl.DefaultValue
+FieldControl.Disabled = false
+FieldControl.Name
+FieldControl.OnValueChange
+FieldControl.Value
+FieldControl.ValueChanged
+FieldControl.ValueExpression
+FieldDescription
+FieldError
+FieldError.Match
+FieldItem
+FieldItem.Disabled = false
+FieldLabel
+FieldLabel.NativeLabel = true
+FieldRoot
+FieldRoot.Dirty
+FieldRoot.Disabled = false
+FieldRoot.Invalid = false
+FieldRoot.Name
+FieldRoot.Touched
+FieldRoot.Validate
+FieldRoot.ValidationDebounceTime
+FieldRoot.ValidationMode
+FieldValidity (unknown attributes throw)
+FieldValidity.ChildContent (required)
+FieldsetLegend
+FieldsetRoot
+FieldsetRoot.Disabled = false
+Form
+Form.Errors
+Form.NoValidate = true
+Form.OnFormSubmit
+Form.OnSubmit
+Form.ValidationMode = OnSubmit
+FormErrorSummary
+Input
+Input.AutoFocus = false
+Input.DefaultValue
+Input.Disabled = false
+Input.Name
+Input.OnValueChange
+Input.Value
+Input.ValueChanged
+Input.ValueExpression
+MenuArrow
+MenuBackdrop
+MenuCheckboxItem
+MenuCheckboxItem.Checked = false
+MenuCheckboxItem.CheckedChanged
+MenuCheckboxItem.CloseOnClick = false
+MenuCheckboxItem.DefaultChecked = false
+MenuCheckboxItem.Disabled = false
+MenuCheckboxItem.Label
+MenuCheckboxItem.NativeButton = false
+MenuCheckboxItem.OnCheckedChange
+MenuCheckboxItemIndicator
+MenuCheckboxItemIndicator.KeepMounted = false
+MenuClear
+MenuClear.Disabled = false
+MenuClear.NativeButton = true
+MenuEmpty
+MenuFilterProvider (unknown attributes throw)
+MenuFilterProvider.AutoHighlight
+MenuFilterProvider.ChildContent
+MenuFilterProvider.Culture
+MenuFilterProvider.DefaultValue = ""
+MenuFilterProvider.Filter
+MenuFilterProvider.OnValueChange
+MenuFilterProvider.Value
+MenuFilterProvider.ValueChanged
+MenuGroup
+MenuGroupLabel
+MenuInput
+MenuInput.Disabled = false
+MenuItem
+MenuItem.CloseOnClick = true
+MenuItem.Disabled = false
+MenuItem.Label
+MenuItem.NativeButton = false
+MenuLinkItem
+MenuLinkItem.CloseOnClick = false
+MenuLinkItem.Label
+MenuList
+MenuPopup
+MenuPopup.FinalFocus
+MenuPopup.FinalFocusResolver
+MenuPortal
+MenuPortal.Container
+MenuPortal.KeepMounted = false
+MenuPositioner
+MenuPositioner.Align
+MenuPositioner.AlignOffset
+MenuPositioner.Anchor
+MenuPositioner.ArrowPadding
+MenuPositioner.CollisionAvoidance
+MenuPositioner.CollisionBoundary
+MenuPositioner.CollisionPadding
+MenuPositioner.DisableAnchorTracking = false
+MenuPositioner.PositionMethod
+MenuPositioner.Side
+MenuPositioner.SideOffset
+MenuPositioner.Sticky = false
+MenuRadioGroup<TValue> (cascades TValue)
+MenuRadioGroup.DefaultValue
+MenuRadioGroup.Disabled = false
+MenuRadioGroup.OnValueChange
+MenuRadioGroup.Value
+MenuRadioGroup.ValueChanged
+MenuRadioItemIndicator
+MenuRadioItemIndicator.KeepMounted = false
+MenuRadioItem<TValue>
+MenuRadioItem.CloseOnClick = false
+MenuRadioItem.Disabled = false
+MenuRadioItem.Label
+MenuRadioItem.NativeButton = false
+MenuRadioItem.Value (required)
+MenuRoot<TPayload> (unknown attributes throw) (cascades TPayload)
+MenuRoot.ChildContent
+MenuRoot.CloseParentOnEsc = false
+MenuRoot.DefaultOpen = false
+MenuRoot.DefaultTriggerId
+MenuRoot.Disabled = false
+MenuRoot.Handle
+MenuRoot.HighlightItemOnHover = true
+MenuRoot.LoopFocus = true
+MenuRoot.Modal
+MenuRoot.OnItemHighlighted
+MenuRoot.OnOpenChange
+MenuRoot.OnOpenChangeComplete
+MenuRoot.Open = false
+MenuRoot.OpenChanged
+MenuRoot.Orientation = Vertical
+MenuRoot.PayloadContent
+MenuRoot.TriggerId
+MenuSeparator
+MenuSeparator.Orientation = Horizontal
+MenuSubmenuRoot (unknown attributes throw)
+MenuSubmenuRoot.ChildContent
+MenuSubmenuRoot.CloseParentOnEsc = false
+MenuSubmenuRoot.DefaultOpen = false
+MenuSubmenuRoot.Disabled = false
+MenuSubmenuRoot.HighlightItemOnHover = true
+MenuSubmenuRoot.LoopFocus = true
+MenuSubmenuRoot.OnItemHighlighted
+MenuSubmenuRoot.OnOpenChange
+MenuSubmenuRoot.OnOpenChangeComplete
+MenuSubmenuRoot.Open = false
+MenuSubmenuRoot.OpenChanged
+MenuSubmenuRoot.Orientation = Vertical
+MenuSubmenuTrigger
+MenuSubmenuTrigger.CloseDelay
+MenuSubmenuTrigger.Delay
+MenuSubmenuTrigger.Disabled = false
+MenuSubmenuTrigger.Label
+MenuSubmenuTrigger.NativeButton = false
+MenuSubmenuTrigger.OpenOnHover = true
+MenuTrigger<TPayload> (cascades TPayload)
+MenuTrigger.CloseDelay
+MenuTrigger.Delay
+MenuTrigger.Disabled = false
+MenuTrigger.Handle
+MenuTrigger.NativeButton = true
+MenuTrigger.OpenOnHover
+MenuTrigger.Payload
+MenuViewport
+Menubar
+Menubar.Disabled = false
+Menubar.LoopFocus = true
+Menubar.Modal = true
+Menubar.Orientation = Horizontal
+MeterIndicator
+MeterLabel
+MeterRoot
+MeterRoot.Culture
+MeterRoot.Format
+MeterRoot.GetAriaValueText
+MeterRoot.Max = 100
+MeterRoot.Min = 0
+MeterRoot.Value (required) = 0
+MeterTrack
+MeterValue
+MeterValue.ValueContent
+NavigationMenuArrow
+NavigationMenuBackdrop
+NavigationMenuContent
+NavigationMenuContent.KeepMounted = false
+NavigationMenuIcon
+NavigationMenuItem<TValue>
+NavigationMenuItem.Value
+NavigationMenuLink
+NavigationMenuLink.Active = false
+NavigationMenuLink.CloseOnClick = false
+NavigationMenuList
+NavigationMenuPopup
+NavigationMenuPortal
+NavigationMenuPortal.Container
+NavigationMenuPortal.KeepMounted = false
+NavigationMenuPositioner
+NavigationMenuPositioner.Align
+NavigationMenuPositioner.AlignOffset
+NavigationMenuPositioner.Anchor
+NavigationMenuPositioner.ArrowPadding
+NavigationMenuPositioner.CollisionAvoidance
+NavigationMenuPositioner.CollisionBoundary
+NavigationMenuPositioner.CollisionPadding
+NavigationMenuPositioner.DisableAnchorTracking = false
+NavigationMenuPositioner.PositionMethod
+NavigationMenuPositioner.Side
+NavigationMenuPositioner.SideOffset
+NavigationMenuPositioner.Sticky = false
+NavigationMenuRoot<TValue> (cascades TValue)
+NavigationMenuRoot.CloseDelay
+NavigationMenuRoot.DefaultValue
+NavigationMenuRoot.Delay
+NavigationMenuRoot.OnOpenChangeComplete
+NavigationMenuRoot.OnValueChange
+NavigationMenuRoot.Orientation = Horizontal
+NavigationMenuRoot.Value
+NavigationMenuRoot.ValueChanged
+NavigationMenuTrigger
+NavigationMenuTrigger.Disabled = false
+NavigationMenuTrigger.NativeButton = true
+NavigationMenuViewport
+NumberFieldDecrement
+NumberFieldDecrement.Disabled = false
+NumberFieldDecrement.NativeButton = true
+NumberFieldGroup
+NumberFieldIncrement
+NumberFieldIncrement.Disabled = false
+NumberFieldIncrement.NativeButton = true
+NumberFieldInput
+NumberFieldRoot
+NumberFieldRoot.AllowOutOfRange = false
+NumberFieldRoot.AllowWheelScrub = false
+NumberFieldRoot.Culture
+NumberFieldRoot.DefaultValue
+NumberFieldRoot.Disabled = false
+NumberFieldRoot.Form
+NumberFieldRoot.Format
+NumberFieldRoot.Id
+NumberFieldRoot.LargeStep = 10
+NumberFieldRoot.Max
+NumberFieldRoot.Min
+NumberFieldRoot.Name
+NumberFieldRoot.OnValueChange
+NumberFieldRoot.OnValueCommitted
+NumberFieldRoot.ReadOnly = false
+NumberFieldRoot.Required = false
+NumberFieldRoot.SmallStep = 0.1
+NumberFieldRoot.SnapOnStep = false
+NumberFieldRoot.Step
+NumberFieldRoot.Value
+NumberFieldRoot.ValueChanged
+NumberFieldRoot.ValueExpression
+NumberFieldScrubArea
+NumberFieldScrubArea.Direction = Horizontal
+NumberFieldScrubArea.PixelSensitivity = 2
+NumberFieldScrubArea.TeleportDistance
+NumberFieldScrubAreaCursor
+OtpFieldInput
+OtpFieldRoot
+OtpFieldRoot.AutoComplete = "one-time-code"
+OtpFieldRoot.AutoSubmit = false
+OtpFieldRoot.DefaultValue = ""
+OtpFieldRoot.Disabled = false
+OtpFieldRoot.Form
+OtpFieldRoot.Id
+OtpFieldRoot.InputMode
+OtpFieldRoot.Length (required) = 0
+OtpFieldRoot.Mask = false
+OtpFieldRoot.Name
+OtpFieldRoot.NormalizeValue
+OtpFieldRoot.OnValueChange
+OtpFieldRoot.OnValueComplete
+OtpFieldRoot.OnValueInvalid
+OtpFieldRoot.ReadOnly = false
+OtpFieldRoot.Required = false
+OtpFieldRoot.ValidationType
+OtpFieldRoot.Value
+OtpFieldRoot.ValueChanged
+OtpFieldRoot.ValueExpression
+OtpFieldSeparator
+OtpFieldSeparator.Orientation = Horizontal
+PartBase<TState>
+PartBase.AdditionalAttributes
+PartBase.ChildContent
+PartBase.ClassValue
+PartBase.Enabled
+PartBase.Render
+PartBase.RenderFunction
+PartBase.StyleValue
+PartIdScope (unknown attributes throw)
+PartIdScope.ChildContent
+PartIdScope.Prefix (required)
+PopoverArrow
+PopoverBackdrop
+PopoverClose
+PopoverClose.Disabled = false
+PopoverClose.NativeButton = true
+PopoverDescription
+PopoverPopup
+PopoverPopup.FinalFocus
+PopoverPopup.FinalFocusResolver
+PopoverPopup.InitialFocus
+PopoverPopup.InitialFocusResolver
+PopoverPortal
+PopoverPortal.Container
+PopoverPortal.KeepMounted = false
+PopoverPositioner
+PopoverPositioner.Align
+PopoverPositioner.AlignOffset
+PopoverPositioner.Anchor
+PopoverPositioner.ArrowPadding
+PopoverPositioner.CollisionAvoidance
+PopoverPositioner.CollisionBoundary
+PopoverPositioner.CollisionPadding
+PopoverPositioner.DisableAnchorTracking = false
+PopoverPositioner.PositionMethod
+PopoverPositioner.Side
+PopoverPositioner.SideOffset
+PopoverPositioner.Sticky = false
+PopoverRoot<TPayload> (unknown attributes throw) (cascades TPayload)
+PopoverRoot.ChildContent
+PopoverRoot.DefaultOpen = false
+PopoverRoot.DefaultTriggerId
+PopoverRoot.Handle
+PopoverRoot.Modal
+PopoverRoot.OnOpenChange
+PopoverRoot.OnOpenChangeComplete
+PopoverRoot.Open = false
+PopoverRoot.OpenChanged
+PopoverRoot.PayloadContent
+PopoverRoot.TriggerId
+PopoverTitle
+PopoverTrigger<TPayload> (cascades TPayload)
+PopoverTrigger.CloseDelay
+PopoverTrigger.Delay
+PopoverTrigger.Disabled = false
+PopoverTrigger.Handle
+PopoverTrigger.NativeButton = true
+PopoverTrigger.OpenOnHover = false
+PopoverTrigger.Payload
+PopoverViewport
+PreviewCardArrow
+PreviewCardBackdrop
+PreviewCardPopup
+PreviewCardPortal
+PreviewCardPortal.Container
+PreviewCardPortal.KeepMounted = false
+PreviewCardPositioner
+PreviewCardPositioner.Align
+PreviewCardPositioner.AlignOffset
+PreviewCardPositioner.Anchor
+PreviewCardPositioner.ArrowPadding
+PreviewCardPositioner.CollisionAvoidance
+PreviewCardPositioner.CollisionBoundary
+PreviewCardPositioner.CollisionPadding
+PreviewCardPositioner.DisableAnchorTracking = false
+PreviewCardPositioner.PositionMethod
+PreviewCardPositioner.Side
+PreviewCardPositioner.SideOffset
+PreviewCardPositioner.Sticky = false
+PreviewCardRoot<TPayload> (unknown attributes throw) (cascades TPayload)
+PreviewCardRoot.ChildContent
+PreviewCardRoot.DefaultOpen = false
+PreviewCardRoot.DefaultTriggerId
+PreviewCardRoot.Handle
+PreviewCardRoot.OnOpenChange
+PreviewCardRoot.OnOpenChangeComplete
+PreviewCardRoot.Open = false
+PreviewCardRoot.OpenChanged
+PreviewCardRoot.PayloadContent
+PreviewCardRoot.TriggerId
+PreviewCardTrigger<TPayload> (cascades TPayload)
+PreviewCardTrigger.CloseDelay
+PreviewCardTrigger.Delay
+PreviewCardTrigger.Handle
+PreviewCardTrigger.Payload
+PreviewCardViewport
+ProgressIndicator
+ProgressLabel
+ProgressRoot
+ProgressRoot.Culture
+ProgressRoot.Format
+ProgressRoot.GetAriaValueText
+ProgressRoot.Max = 100
+ProgressRoot.Min = 0
+ProgressRoot.Value (required)
+ProgressTrack
+ProgressValue
+ProgressValue.ValueContent
+RadioGroup<TValue> (cascades TValue)
+RadioGroup.DefaultValue
+RadioGroup.Disabled = false
+RadioGroup.Form
+RadioGroup.Name
+RadioGroup.OnValueChange
+RadioGroup.ReadOnly = false
+RadioGroup.Required = false
+RadioGroup.Value
+RadioGroup.ValueChanged
+RadioGroup.ValueExpression
+RadioIndicator
+RadioIndicator.KeepMounted = false
+RadioRoot<TValue>
+RadioRoot.Disabled = false
+RadioRoot.NativeButton = false
+RadioRoot.ReadOnly = false
+RadioRoot.Required = false
+RadioRoot.Value (required)
+RenderElement<TState> (unknown attributes throw)
+RenderElement.ChildContent
+RenderElement.DefaultTagName = "div"
+RenderElement.Enabled = true
+RenderElement.Props
+RenderElement.Render
+RenderElement.RenderFunction
+RenderElement.State
+RenderElement.StateAttributesMapping
+ScrollAreaContent
+ScrollAreaCorner
+ScrollAreaRoot
+ScrollAreaRoot.OverflowEdgeThreshold
+ScrollAreaScrollbar
+ScrollAreaScrollbar.KeepMounted = false
+ScrollAreaScrollbar.Orientation = Vertical
+ScrollAreaThumb
+ScrollAreaViewport
+SelectArrow
+SelectBackdrop
+SelectGroup
+SelectGroupLabel
+SelectIcon
+SelectItemIndicator
+SelectItemIndicator.KeepMounted = false
+SelectItemText
+SelectItem<TValue>
+SelectItem.Disabled = false
+SelectItem.Label
+SelectItem.NativeButton = false
+SelectItem.Value
+SelectLabel
+SelectList
+SelectPopup
+SelectPopup.FinalFocus
+SelectPopup.FinalFocusResolver
+SelectPortal
+SelectPortal.Container
+SelectPositioner
+SelectPositioner.Align
+SelectPositioner.AlignItemWithTrigger = true
+SelectPositioner.AlignOffset
+SelectPositioner.Anchor
+SelectPositioner.ArrowPadding
+SelectPositioner.CollisionAvoidance
+SelectPositioner.CollisionBoundary
+SelectPositioner.CollisionPadding
+SelectPositioner.DisableAnchorTracking
+SelectPositioner.PositionMethod
+SelectPositioner.Side
+SelectPositioner.SideOffset
+SelectPositioner.Sticky = false
+SelectRoot<TValue> (unknown attributes throw) (cascades TValue)
+SelectRoot.AutoComplete
+SelectRoot.ChildContent
+SelectRoot.DefaultOpen = false
+SelectRoot.DefaultValue
+SelectRoot.DefaultValues
+SelectRoot.Disabled = false
+SelectRoot.Form
+SelectRoot.HighlightItemOnHover = true
+SelectRoot.Id
+SelectRoot.IsItemEqualToValue
+SelectRoot.ItemGroups
+SelectRoot.ItemLabels
+SelectRoot.ItemToStringLabel
+SelectRoot.ItemToStringValue
+SelectRoot.Items
+SelectRoot.Modal = true
+SelectRoot.Multiple = false
+SelectRoot.Name
+SelectRoot.OnOpenChange
+SelectRoot.OnOpenChangeComplete
+SelectRoot.OnValueChange
+SelectRoot.OnValuesChange
+SelectRoot.Open = false
+SelectRoot.OpenChanged
+SelectRoot.ReadOnly = false
+SelectRoot.Required = false
+SelectRoot.Value
+SelectRoot.ValueChanged
+SelectRoot.ValueExpression
+SelectRoot.Values
+SelectRoot.ValuesChanged
+SelectRoot.ValuesExpression
+SelectScrollDownArrow
+SelectScrollDownArrow.KeepMounted = false
+SelectScrollUpArrow
+SelectScrollUpArrow.KeepMounted = false
+SelectSeparator
+SelectSeparator.Orientation = Horizontal
+SelectTrigger<TValue>
+SelectTrigger.Disabled = false
+SelectTrigger.NativeButton = true
+SelectValue<TValue>
+SelectValue.Placeholder
+SelectValue.ValueContent
+SelectValue.ValuesContent
+Separator
+Separator.Orientation = Horizontal
+SliderControl
+SliderIndicator
+SliderLabel
+SliderRoot
+SliderRoot.Culture
+SliderRoot.DefaultValue
+SliderRoot.DefaultValues
+SliderRoot.Disabled = false
+SliderRoot.Form
+SliderRoot.Format
+SliderRoot.LargeStep = 10
+SliderRoot.Max = 100
+SliderRoot.Min = 0
+SliderRoot.MinStepsBetweenValues = 0
+SliderRoot.Name
+SliderRoot.OnValueChange
+SliderRoot.OnValueCommitted
+SliderRoot.OnValuesChange
+SliderRoot.OnValuesCommitted
+SliderRoot.Orientation = Horizontal
+SliderRoot.Step = 1
+SliderRoot.ThumbAlignment = Center
+SliderRoot.ThumbCollisionBehavior = Push
+SliderRoot.Value
+SliderRoot.ValueChanged
+SliderRoot.ValueExpression
+SliderRoot.Values
+SliderRoot.ValuesChanged
+SliderRoot.ValuesExpression
+SliderThumb
+SliderThumb.Disabled = false
+SliderThumb.GetAriaLabel
+SliderThumb.GetAriaValueText
+SliderThumb.Index
+SliderTrack
+SliderValue
+SliderValue.ValueContent
+SwitchRoot
+SwitchRoot.Checked = false
+SwitchRoot.CheckedChanged
+SwitchRoot.CheckedExpression
+SwitchRoot.DefaultChecked = false
+SwitchRoot.Disabled = false
+SwitchRoot.Form
+SwitchRoot.Name
+SwitchRoot.NativeButton = false
+SwitchRoot.OnCheckedChange
+SwitchRoot.ReadOnly = false
+SwitchRoot.Required = false
+SwitchRoot.UncheckedValue
+SwitchRoot.Value
+SwitchThumb
+TabsIndicator
+TabsList
+TabsList.ActivateOnFocus = false
+TabsList.LoopFocus = true
+TabsPanel<TValue>
+TabsPanel.KeepMounted = false
+TabsPanel.Value (required)
+TabsRoot<TValue> (cascades TValue)
+TabsRoot.DefaultValue
+TabsRoot.OnValueChange
+TabsRoot.Orientation = Horizontal
+TabsRoot.Value
+TabsRoot.ValueChanged
+TabsTab<TValue>
+TabsTab.Disabled = false
+TabsTab.NativeButton = true
+TabsTab.Value (required)
+ToastAction
+ToastAction.Disabled = false
+ToastAction.NativeButton = true
+ToastArrow
+ToastClose
+ToastClose.Disabled = false
+ToastClose.NativeButton = true
+ToastContent
+ToastDescription
+ToastPortal
+ToastPortal.Container
+ToastPositioner<TData>
+ToastPositioner.Align
+ToastPositioner.AlignOffset
+ToastPositioner.Anchor
+ToastPositioner.ArrowPadding
+ToastPositioner.CollisionAvoidance
+ToastPositioner.CollisionBoundary
+ToastPositioner.CollisionPadding
+ToastPositioner.DisableAnchorTracking
+ToastPositioner.PositionMethod
+ToastPositioner.Side
+ToastPositioner.SideOffset
+ToastPositioner.Sticky
+ToastPositioner.Toast (required)
+ToastProvider<TData> (unknown attributes throw) (cascades TData)
+ToastProvider.ChildContent
+ToastProvider.Limit = 3
+ToastProvider.Manager
+ToastProvider.Timeout
+ToastRoot<TData>
+ToastRoot.SwipeDirections
+ToastRoot.Toast (required)
+ToastTitle
+ToastViewport<TData>
+ToastViewport.ToastsContent
+Toggle
+Toggle.DefaultPressed = false
+Toggle.Disabled = false
+Toggle.NativeButton = true
+Toggle.OnPressedChange
+Toggle.Pressed = false
+Toggle.PressedChanged
+Toggle.Value
+ToggleGroup
+ToggleGroup.DefaultValue
+ToggleGroup.Disabled = false
+ToggleGroup.LoopFocus = true
+ToggleGroup.Multiple = false
+ToggleGroup.OnValueChange
+ToggleGroup.Orientation = Horizontal
+ToggleGroup.Value
+ToggleGroup.ValueChanged
+ToolbarButton
+ToolbarButton.Disabled = false
+ToolbarButton.FocusableWhenDisabled = true
+ToolbarButton.NativeButton = true
+ToolbarGroup
+ToolbarGroup.Disabled = false
+ToolbarInput
+ToolbarInput.DefaultValue
+ToolbarInput.Disabled = false
+ToolbarInput.FocusableWhenDisabled = true
+ToolbarLink
+ToolbarRoot
+ToolbarRoot.Disabled = false
+ToolbarRoot.LoopFocus = true
+ToolbarRoot.Orientation = Horizontal
+ToolbarSeparator
+ToolbarSeparator.Orientation
+TooltipArrow
+TooltipPopup
+TooltipPortal
+TooltipPortal.Container
+TooltipPortal.KeepMounted = false
+TooltipPositioner
+TooltipPositioner.Align
+TooltipPositioner.AlignOffset
+TooltipPositioner.Anchor
+TooltipPositioner.ArrowPadding
+TooltipPositioner.CollisionAvoidance
+TooltipPositioner.CollisionBoundary
+TooltipPositioner.CollisionPadding
+TooltipPositioner.DisableAnchorTracking = false
+TooltipPositioner.PositionMethod
+TooltipPositioner.Side
+TooltipPositioner.SideOffset
+TooltipPositioner.Sticky = false
+TooltipProvider (unknown attributes throw)
+TooltipProvider.ChildContent
+TooltipProvider.CloseDelay
+TooltipProvider.Delay
+TooltipProvider.Timeout
+TooltipRoot<TPayload> (unknown attributes throw) (cascades TPayload)
+TooltipRoot.ChildContent
+TooltipRoot.DefaultOpen = false
+TooltipRoot.DefaultTriggerId
+TooltipRoot.DisableHoverablePopup = false
+TooltipRoot.Disabled = false
+TooltipRoot.Handle
+TooltipRoot.OnOpenChange
+TooltipRoot.OnOpenChangeComplete
+TooltipRoot.Open = false
+TooltipRoot.OpenChanged
+TooltipRoot.PayloadContent
+TooltipRoot.TrackCursorAxis = None
+TooltipRoot.TriggerId
+TooltipTrigger<TPayload> (cascades TPayload)
+TooltipTrigger.CloseDelay
+TooltipTrigger.CloseOnClick = true
+TooltipTrigger.Delay
+TooltipTrigger.Disabled
+TooltipTrigger.Handle
+TooltipTrigger.Payload
+TooltipViewport

@@ -86,6 +86,18 @@ export async function holdClock(page: Page): Promise<void> {
 }
 
 /**
+ * Moves the real pointer from an item onto an element of its open submenu, in steps, while the page's clock holds. One step
+ * can land in the gap between the two popups, where the hover closes the submenu after 40 ms without a further move (Base
+ * UI's safePolygon.ts), and a busy host can take longer than that between two steps.
+ */
+export async function crossTo(page: Page, locator: Locator): Promise<void> {
+  const point = await center(locator);
+  await holdClock(page);
+  await page.mouse.move(point.x, point.y, { steps: 4 });
+  await page.clock.resume();
+}
+
+/**
  * Runs a held clock in 10 ms steps until `shown` holds, at most `limitMs` of the page's time, and leaves it held. Base UI
  * ticks its fake clock to PATIENT_CLICK_THRESHOLD - 1 between a hover open and an impatient click; a title that holds the
  * clock before the hover and opens with this spends no more of the 500 ms window than the open's own timers, however long

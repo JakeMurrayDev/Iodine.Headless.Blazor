@@ -37,6 +37,8 @@ public sealed class MenuRoot<TPayload> : ComponentBase, IAsyncDisposable
     private MenuRootBehavior<TPayload>? behavior;
     private bool hasRendered;
     private bool inSetParameters;
+    private bool configured;
+    private ushort configuration;
     private bool lastOpen;
     private bool? lastModal;
     private bool lastDisabled;
@@ -221,6 +223,7 @@ public sealed class MenuRoot<TPayload> : ComponentBase, IAsyncDisposable
         behavior ??= new MenuRootBehavior<TPayload>("Menu", isSubmenu: false, JSRuntime, Platform, StateHasChanged, InvokeAsync, DispatchExceptionAsync, Services.GetService<TimeProvider>() ?? TimeProvider.System);
         behavior.SetParameters(parameters, Ids, Logger);
         inSetParameters = true;
+        configured = Ids.HasNewConfiguration(ref configuration);
         try
         {
             return base.SetParametersAsync(parameters);
@@ -254,7 +257,7 @@ public sealed class MenuRoot<TPayload> : ComponentBase, IAsyncDisposable
     /// <inheritdoc />
     protected override bool ShouldRender()
     {
-        if (!hasRendered || !inSetParameters)
+        if (!hasRendered || !inSetParameters || configured)
         {
             return true;
         }
@@ -330,4 +333,10 @@ public sealed class MenuRoot<TPayload> : ComponentBase, IAsyncDisposable
             _ = task.ContinueWith(t => DispatchExceptionAsync(t.Exception!.GetBaseException()), CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         }
     }
+
+    // ADR 05 Amendments 2026-12-30: the renderer refuses a root it no longer has, in tasks nothing awaits.
+    /// <summary>Hands a failure to the root's error boundary or the renderer, or logs it once the root is gone.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <returns>A task that completes when the failure was dispatched or logged.</returns>
+    private new Task DispatchExceptionAsync(Exception exception) => ConsumerTasks.DispatchOrLogAsync(base.DispatchExceptionAsync, exception, Logger);
 }

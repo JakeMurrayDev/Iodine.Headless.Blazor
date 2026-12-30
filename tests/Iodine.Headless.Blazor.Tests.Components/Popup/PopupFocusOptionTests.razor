@@ -1,0 +1,55 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@inherits BunitContext
+@using System.Text.Json
+@using Bunit
+@using Microsoft.Extensions.DependencyInjection
+@*
+    ADR 04 Amendments 2026-12-29, "a popup that takes no focus", at L2: the page holds the keys behind a refused close until the popup has the
+    focus, so the root of a popup without a focus manager says that none comes. Its rows are in interactions.test.ts.
+*@
+
+@code {
+    private readonly BunitJSModuleInterop interactions;
+
+    public PopupFocusOptionTests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddIodineHeadlessBlazor();
+        interactions = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/interactions.js");
+        interactions.SetupModule("attach", _ => true);
+    }
+
+    private static RenderFragment Root(string family) => family switch
+    {
+        "NavigationMenu" => @<NavigationMenuRoot TValue="string" />,
+        "Tooltip" => @<TooltipRoot TPayload="NoPayload" />,
+        "PreviewCard" => @<PreviewCardRoot TPayload="NoPayload" />,
+        "Popover" => @<PopoverRoot TPayload="NoPayload" />,
+        "Dialog" => @<DialogRoot TPayload="NoPayload" />,
+        "Menu" => @<MenuRoot TPayload="NoPayload" />,
+        "Select" => @<SelectRoot TValue="string" />,
+        _ => @<ComboboxRoot TValue="string" />,
+    };
+
+    [Theory(DisplayName = "port: the root of a popup without a focus manager tells the page that no focus comes")]
+    [Trait("Requirement", "NAV-FOC-01")]
+    [InlineData("NavigationMenu", true)]
+    [InlineData("Tooltip", true)]
+    [InlineData("PreviewCard", true)]
+    [InlineData("Popover", false)]
+    [InlineData("Dialog", false)]
+    [InlineData("Menu", false)]
+    [InlineData("Select", false)]
+    [InlineData("Combobox", false)]
+    public void The_root_of_a_popup_without_a_focus_manager_tells_the_page(string family, bool keepsFocus)
+    {
+        Render(Root(family));
+
+        JsonElement session = interactions.Invocations["attach"]
+            .Select(attach => JsonDocument.Parse((string)attach.Arguments[1]!).RootElement)
+            .Single(options => options.TryGetProperty("session", out JsonElement role) && role.ValueKind == JsonValueKind.Object)
+            .GetProperty("session");
+
+        Assert.Equal(keepsFocus, session.TryGetProperty("keepsFocus", out JsonElement value) && value.GetBoolean());
+    }
+}

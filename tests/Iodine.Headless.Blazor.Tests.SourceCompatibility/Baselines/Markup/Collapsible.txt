@@ -1,0 +1,15 @@
+CollapsibleRoot: <div data-open>
+  CollapsibleTrigger: <button aria-controls="id1" aria-expanded="true" data-panel-open tabindex="0" type="button">
+    "Open"
+  CollapsiblePanel: <div data-open id="id1" style="--collapsible-panel-height: auto; --collapsible-panel-width: auto; animation-name: none;">
+    "Text"
+CollapsibleRoot: <div data-closed data-disabled>
+  CollapsibleTrigger: <button aria-expanded="false" data-disabled disabled tabindex="0" type="button">
+    "Closed, disabled"
+  CollapsiblePanel: <div data-closed data-disabled hidden id="id2" style="--collapsible-panel-height: auto; --collapsible-panel-width: auto">
+    "Text"
+CollapsibleRoot: <div data-closed>
+  CollapsibleTrigger: <button aria-expanded="false" tabindex="0" type="button">
+    "Closed"
+  CollapsiblePanel: <div data-closed data-starting-style hidden id="id3" style="--collapsible-panel-height: auto; --collapsible-panel-width: auto">
+    "Text"

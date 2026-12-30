@@ -1,0 +1,10 @@
+<NavigationMenuRoot DefaultValue="@("a")">
+    <NavigationMenuList>
+        <NavigationMenuItem Value="@("a")"><NavigationMenuTrigger>Open <NavigationMenuIcon /></NavigationMenuTrigger><NavigationMenuContent><NavigationMenuLink href="/a" Active="true">Link</NavigationMenuLink></NavigationMenuContent></NavigationMenuItem>
+        <NavigationMenuItem Value="@("b")"><NavigationMenuTrigger>Closed</NavigationMenuTrigger><NavigationMenuContent KeepMounted="true">Text</NavigationMenuContent></NavigationMenuItem>
+    </NavigationMenuList>
+    <NavigationMenuPortal>
+        <NavigationMenuBackdrop />
+        <NavigationMenuPositioner><NavigationMenuPopup><NavigationMenuArrow /><NavigationMenuViewport /></NavigationMenuPopup></NavigationMenuPositioner>
+    </NavigationMenuPortal>
+</NavigationMenuRoot>

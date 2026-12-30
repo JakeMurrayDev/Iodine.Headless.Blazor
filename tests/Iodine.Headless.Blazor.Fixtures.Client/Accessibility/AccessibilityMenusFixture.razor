@@ -1,0 +1,107 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.AccessibilityFixtures
+@using Iodine.Headless.Blazor
+@inherits AccessibilityFixtureBase
+
+@*
+    The `accessibility-menus` fixture: a Menu from an icon-only trigger with every kind of item and a submenu, a filterable
+    Menu, a Menubar and a ContextMenu.
+*@
+<AccessibilityPage Name="accessibility-menus" Title="Menus" Attached="@Attached">
+    <Menubar @ref="menubar" aria-label="Editor" class="a11y-row">
+        <MenuRoot TPayload="NoPayload">
+            <MenuTrigger TPayload="NoPayload" @ref="file">File</MenuTrigger>
+            <MenuPortal>
+                <MenuPositioner class="a11y-positioner">
+                    <MenuPopup class="a11y-popup"><MenuItem>New</MenuItem><MenuItem>Open</MenuItem></MenuPopup>
+                </MenuPositioner>
+            </MenuPortal>
+        </MenuRoot>
+        <MenuRoot TPayload="NoPayload">
+            <MenuTrigger TPayload="NoPayload" @ref="edit">Edit</MenuTrigger>
+            <MenuPortal>
+                <MenuPositioner class="a11y-positioner">
+                    <MenuPopup class="a11y-popup"><MenuItem>Cut</MenuItem><MenuItem>Copy</MenuItem></MenuPopup>
+                </MenuPositioner>
+            </MenuPortal>
+        </MenuRoot>
+        <MenuRoot TPayload="NoPayload" Disabled="true"><MenuTrigger TPayload="NoPayload">Help</MenuTrigger></MenuRoot>
+    </Menubar>
+
+    <div class="a11y-row">
+        <MenuRoot TPayload="NoPayload" @ref="actionsRoot" OnOpenChange="OnPopupChange">
+            <MenuTrigger TPayload="NoPayload" @ref="actions" aria-label="More actions"><AccessibilityIcon Shape="dot" /></MenuTrigger>
+            <MenuPortal>
+                <MenuPositioner class="a11y-positioner">
+                    <MenuPopup class="a11y-popup">
+                        <MenuItem>Rename</MenuItem>
+                        <MenuItem Disabled="true">Delete</MenuItem>
+                        <MenuLinkItem href="#menus">Open in a new tab</MenuLinkItem>
+                        <MenuSeparator />
+                        <MenuGroup>
+                            <MenuGroupLabel>Show</MenuGroupLabel>
+                            <MenuCheckboxItem DefaultChecked="true"><MenuCheckboxItemIndicator><AccessibilityIcon Shape="check" /></MenuCheckboxItemIndicator>Minimap</MenuCheckboxItem>
+                            <MenuCheckboxItem>Sidebar</MenuCheckboxItem>
+                        </MenuGroup>
+                        <MenuRadioGroup TValue="string" DefaultValue="@("name")">
+                            <MenuGroupLabel>Sort by</MenuGroupLabel>
+                            <MenuRadioItem TValue="string" Value="@("name")"><MenuRadioItemIndicator><AccessibilityIcon Shape="dot" /></MenuRadioItemIndicator>Name</MenuRadioItem>
+                            <MenuRadioItem TValue="string" Value="@("date")">Date</MenuRadioItem>
+                        </MenuRadioGroup>
+                        <MenuSubmenuRoot>
+                            <MenuSubmenuTrigger @ref="share">Share <AccessibilityIcon Shape="right" /></MenuSubmenuTrigger>
+                            <MenuPortal>
+                                <MenuPositioner class="a11y-positioner">
+                                    <MenuPopup class="a11y-popup"><MenuItem>Copy link</MenuItem><MenuItem>Email</MenuItem></MenuPopup>
+                                </MenuPositioner>
+                            </MenuPortal>
+                        </MenuSubmenuRoot>
+                    </MenuPopup>
+                </MenuPositioner>
+            </MenuPortal>
+        </MenuRoot>
+        <MenuFilterProvider>
+            <MenuRoot TPayload="NoPayload">
+                <MenuTrigger TPayload="NoPayload" @ref="commands">Commands</MenuTrigger>
+                <MenuPortal>
+                    <MenuPositioner class="a11y-positioner">
+                        <MenuPopup class="a11y-popup">
+                            <MenuInput aria-label="Filter commands" />
+                            <MenuClear aria-label="Clear the filter"><AccessibilityIcon Shape="close" /></MenuClear>
+                            <MenuEmpty>No commands</MenuEmpty>
+                            <MenuList><MenuItem>Build</MenuItem><MenuItem>Test</MenuItem></MenuList>
+                        </MenuPopup>
+                    </MenuPositioner>
+                </MenuPortal>
+            </MenuRoot>
+        </MenuFilterProvider>
+    </div>
+
+    <ContextMenuRoot>
+        <ContextMenuTrigger @ref="canvas" data-testid="canvas"><p>Right-click this drawing</p></ContextMenuTrigger>
+        <ContextMenuPortal>
+            <ContextMenuPositioner class="a11y-positioner">
+                <ContextMenuPopup class="a11y-popup" aria-label="Drawing">
+                    <ContextMenuItem>Undo</ContextMenuItem>
+                    <ContextMenuItem>Export</ContextMenuItem>
+                </ContextMenuPopup>
+            </ContextMenuPositioner>
+        </ContextMenuPortal>
+    </ContextMenuRoot>
+</AccessibilityPage>
+
+@code {
+    private Menubar? menubar;
+    private MenuTrigger<NoPayload>? file;
+    private MenuTrigger<NoPayload>? edit;
+    private MenuRoot<NoPayload>? actionsRoot;
+    private MenuTrigger<NoPayload>? actions;
+    private MenuSubmenuTrigger? share;
+    private MenuTrigger<NoPayload>? commands;
+    private ContextMenuTrigger? canvas;
+
+    protected override IEnumerable<Task?> Attachments =>
+    [
+        menubar?.TwinsAttached, file?.TwinsAttached, edit?.TwinsAttached, actionsRoot?.SessionAttached, actions?.TwinsAttached,
+        share?.TwinsAttached, commands?.TwinsAttached, canvas?.TwinAttached,
+    ];
+}

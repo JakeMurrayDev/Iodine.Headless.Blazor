@@ -1,3 +1,4 @@
+using Iodine.Headless.Blazor.Interop;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
 
@@ -15,6 +16,7 @@ public sealed class RenderElement<TState> : ComponentBase, IPartHost, IDisposabl
 {
     private readonly PartRenderState renderState;
     private TState? state;
+    private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="RenderElement{TState}"/> class.</summary>
     public RenderElement()
@@ -93,6 +95,9 @@ public sealed class RenderElement<TState> : ComponentBase, IPartHost, IDisposabl
     public ElementReference? Element { get; private set; }
 
     /// <inheritdoc />
+    ElementReference? IElementOwner.Element => Element;
+
+    /// <inheritdoc />
     string? IPartHost.HostWrapperTagName => null;
 
     /// <inheritdoc />
@@ -139,7 +144,11 @@ public sealed class RenderElement<TState> : ComponentBase, IPartHost, IDisposabl
     }
 
     /// <inheritdoc />
-    public void Dispose() => renderState.Dispose();
+    public void Dispose()
+    {
+        disposed = true;
+        renderState.Dispose();
+    }
 
     // ADR 16 rule 8
     /// <inheritdoc />
@@ -156,7 +165,7 @@ public sealed class RenderElement<TState> : ComponentBase, IPartHost, IDisposabl
         }
         catch (Exception exception)
         {
-            return DispatchExceptionAsync(exception);
+            return disposed ? Task.FromException(exception) : DispatchExceptionAsync(exception);
         }
 
         return task.IsCompletedSuccessfully ? Task.CompletedTask : AwaitAndDispatchAsync(task);
@@ -164,6 +173,9 @@ public sealed class RenderElement<TState> : ComponentBase, IPartHost, IDisposabl
 
     /// <inheritdoc />
     void IPartHost.SetElement(ElementReference? element) => Element = element;
+
+    /// <inheritdoc />
+    void IPartHost.SetCallbackRoot(string? id, int root) => Element = null;
 
     /// <inheritdoc />
     bool IPartHost.ForwardsConsumerHandler(string eventName) => true;
@@ -188,13 +200,14 @@ public sealed class RenderElement<TState> : ComponentBase, IPartHost, IDisposabl
     {
     }
 
+    // As in PartBase: once the element is gone, the failure stays in the task for the renderer.
     private async Task AwaitAndDispatchAsync(Task task)
     {
         try
         {
             await task;
         }
-        catch (Exception exception) when (!task.IsCanceled)
+        catch (Exception exception) when (!task.IsCanceled && !disposed)
         {
             await DispatchExceptionAsync(exception);
         }

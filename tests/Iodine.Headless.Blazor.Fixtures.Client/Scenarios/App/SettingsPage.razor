@@ -1,0 +1,11 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@page "/scenario-app/{Mode}/settings"
+
+<PageTitle>Settings</PageTitle>
+<SettingsScreen Latency="150" />
+
+@code {
+    /// <summary>Gets or sets the render mode's segment.</summary>
+    [Parameter]
+    public string Mode { get; set; } = string.Empty;
+}

@@ -36,6 +36,7 @@ import {
   type StyleLayer,
   isPartOpen,
   OPEN_MARKER_ATTRIBUTES,
+  PART_OPEN_SELECTOR,
 } from './dom';
 import { eventInfo } from './event-info';
 import { getNextTabbable, getPreviousTabbable, getTabbableNearElement, isOutsideEvent, disableFocusInside, enableFocusInside } from './focus-manager';
@@ -43,6 +44,7 @@ import { clearSessionOpenEvent, getNodeChildren, getSession } from './interactio
 import { platform } from './platform';
 import { getPopupAnchoringStyles, type PhysicalSide } from './popup';
 import {
+  changedTwice,
   createAnimationsWatcher,
   createCompletionRevision,
   createFrameSlot,
@@ -63,6 +65,7 @@ import {
   type TwinHandle,
   type TwinOptions,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -317,6 +320,8 @@ interface Menu {
   // ADR 04 Amendments 2026-10-28, 2026-10-29.
   /** Whether a `focus-out` report is in flight: sent and not yet answered. */
   closeInFlight: boolean;
+  /** Ends the watch over that report, in case it was lost with the connection. */
+  stopCloseWatch: (() => void) | null;
   /** Whether the inline Viewport reported `viewportInert` set and no clear has followed. */
   inertReported: boolean;
   invalidate(): void;
@@ -526,6 +531,19 @@ function controlledPopup(trigger: Element): Element | null {
   return id ? trigger.ownerDocument.getElementById(id) : null;
 }
 
+// One `focus-out` report in flight per menu, until C# answers it or it turns out to be lost.
+function reportFocusOut(menu: MenuState, channel: TwinChannel, event: FocusEvent): void {
+  menu.closeInFlight = true;
+  const delivery = channel.report(FOCUS_OUT_REPORT, { event: eventInfo(event) });
+  menu.stopCloseWatch = channel.whenUnanswered(delivery, () => settleFocusOut(menu));
+}
+
+function settleFocusOut(menu: MenuState): void {
+  menu.closeInFlight = false;
+  menu.stopCloseWatch?.();
+  menu.stopCloseWatch = null;
+}
+
 // NavigationMenuTrigger.tsx:694-708: every Trigger's blur reads the Root's one `popupElement`. Until the Popup's handle
 // attaches (a round trip or two after the open's render on Server), it is the Popup the active Trigger's `aria-controls`
 // names (NAV-ARIA-02), whichever Trigger asks; an inactive Trigger names none (PR 217's run 42847434971).
@@ -573,6 +591,7 @@ function getMenu(root: HTMLElement): MenuState {
     closingPopup: null,
     closeReason: null,
     closeInFlight: false,
+    stopCloseWatch: null,
     inertReported: false,
     answered: 0,
     passQueued: false,
@@ -638,6 +657,7 @@ function releaseMenu(menu: MenuState): void {
     return;
   }
   menu.rootObserver?.disconnect();
+  menu.stopCloseWatch?.();
   menu.stopUnattachedGuards?.();
   menu.contentObserver?.disconnect();
   menu.targetObserver?.disconnect();
@@ -1208,10 +1228,9 @@ function attachTrigger(element: HTMLElement, initial: NavigationMenuOptions, men
     controller.runHeldActivation();
   };
 
-  const reportFocusOut = (event: FocusEvent) => {
+  const closeOnFocusOut = (event: FocusEvent) => {
     if (!menu.closeInFlight) {
-      menu.closeInFlight = true;
-      channel.report(FOCUS_OUT_REPORT, { event: eventInfo(event) });
+      reportFocusOut(menu, channel, event);
     }
   };
 
@@ -1226,7 +1245,7 @@ function attachTrigger(element: HTMLElement, initial: NavigationMenuOptions, men
       return;
     }
     if (isOutsideMenuEvent(menu, element, event.relatedTarget as Element | null, popup)) {
-      reportFocusOut(event);
+      closeOnFocusOut(event);
     }
   };
 
@@ -1265,7 +1284,7 @@ function attachTrigger(element: HTMLElement, initial: NavigationMenuOptions, men
     }
     next?.focus();
     if ((!nested || viewport.positioned) && !contains(menu.root, next)) {
-      reportFocusOut(event);
+      closeOnFocusOut(event);
     }
   };
 
@@ -1368,7 +1387,7 @@ function attachRoot(initial: NavigationMenuOptions, menu: MenuState): TwinHandle
     const answered = options.answered ?? 0;
     if (answered !== menu.answered) {
       menu.answered = answered;
-      menu.closeInFlight = false;
+      settleFocusOut(menu);
     }
     const nextMounted = options.mounted === true;
     if (mounted && !nextMounted) {
@@ -1426,8 +1445,7 @@ function attachLink(element: HTMLElement, menu: MenuState, channel: TwinChannel)
       return;
     }
     if (isOutsideMenuEvent(menu, element, event.relatedTarget as Element | null, popup)) {
-      menu.closeInFlight = true;
-      channel.report(FOCUS_OUT_REPORT, { event: eventInfo(event) });
+      reportFocusOut(menu, channel, event);
     }
   };
   element.addEventListener('focusout', onFocusOut);
@@ -1744,7 +1762,22 @@ function attachViewport(element: HTMLElement, initial: NavigationMenuOptions, me
       }, abort.signal);
     }
   };
-  const rootObserver = new MutationObserver(onRootChange);
+  // A report C# dropped stands when no open change was applied since and the menu is still closed: C# counted a change the page never showed.
+  const reportAgain = (unseen = false) => {
+    const count = revision.settled() ?? (unseen ? revision.unseen() : null);
+    if (count !== null && !isOpen(menu) && exitAbort === null && revision.restamp(false, count)) {
+      channel.report(VIEWPORT_EXIT_REPORT, { revision: count });
+    }
+  };
+  const rootObserver = new MutationObserver((records) => {
+    const back = isOpen(menu) === wasOpen && changedTwice(records, PART_OPEN_SELECTOR);
+    if (back) {
+      revision.changedBack();
+    }
+    onRootChange();
+    // ADR 04 Amendments 2026-12-29, "an open and a close the page never showed": C# waits for the exit of a menu that never opened here.
+    reportAgain(back && !wasOpen && options.hasPositioner !== true && menu.target !== null && exitAbort === null);
+  });
   rootObserver.observe(menu.root, { attributes: true, attributeFilter: ['data-open', ...OPEN_MARKER_ATTRIBUTES] });
 
   const observer = new MutationObserver(sync);
@@ -1762,7 +1795,9 @@ function attachViewport(element: HTMLElement, initial: NavigationMenuOptions, me
         options = parseOptions<NavigationMenuOptions>(optionsJson);
         // The Root's open state when the options were built: their count's.
         if (options.openRevision != null) {
+          rootObserver.takeRecords();
           revision.takeAt(options.openRevision, onRootChange);
+          reportAgain();
         }
         sync();
       }
@@ -1772,14 +1807,8 @@ function attachViewport(element: HTMLElement, initial: NavigationMenuOptions, me
         if (disposed) {
           return;
         }
-        if (!revision.takeAt(count, onRootChange)) {
-          return;
-        }
-        // A report C# dropped stands when no open change was applied since and the menu is still closed: C# counted a change
-        // the page never showed.
-        if (!isOpen(menu) && exitAbort === null && revision.restamp(false, count)) {
-          channel.report(VIEWPORT_EXIT_REPORT, { revision: count });
-        }
+        revision.resyncAt(count, onRootChange);
+        reportAgain();
       });
     },
     dispose() {
@@ -1825,7 +1854,7 @@ interface AttachedElement extends HTMLElement {
  * @param captures The capture ids C# sends beside the element and the references, which find them inside a shadow root.
  * @returns The handle with `update(optionsJson)` and `dispose()`; the live handle when the element is already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1891,3 +1920,6 @@ export function attach(
   element[attachedHandle] = wrapped;
   return disposeOnLost(channel, wrapped);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

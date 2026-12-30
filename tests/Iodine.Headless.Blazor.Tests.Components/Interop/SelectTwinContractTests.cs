@@ -52,6 +52,7 @@ public sealed class SelectTwinContractTests
             Popup = 1,
             List = 2,
             Value = 3,
+            ActivationAck = 4,
         });
         await attached.UpdateAsync(new SelectOptions { Part = SelectTwin.ScrollArrowPart, Direction = "down", Positioner = 0 });
         await attached.DisposeAsync();
@@ -67,7 +68,7 @@ public sealed class SelectTwinContractTests
         IReadOnlyList<JSRuntimeInvocation> updates = handle.Invocations["update"];
         Assert.Equal(2, updates.Count);
         Assert.Equal(
-            """{"part":"positioner","open":true,"mounted":true,"ending":true,"alignItemWithTrigger":true,"touchOpened":true,"highlightItemOnHover":true,"rtl":true,"hasSelectedValue":true,"selectedTextId":"base-ui-8","firstTextId":"base-ui-9","firstItemId":"base-ui-10","itemsRevision":2,"trigger":0,"popup":1,"list":2,"value":3}""",
+            """{"part":"positioner","open":true,"mounted":true,"ending":true,"alignItemWithTrigger":true,"touchOpened":true,"highlightItemOnHover":true,"rtl":true,"hasSelectedValue":true,"selectedTextId":"base-ui-8","firstTextId":"base-ui-9","firstItemId":"base-ui-10","itemsRevision":2,"trigger":0,"popup":1,"list":2,"value":3,"activationAck":4}""",
             updates[0].Arguments[0]);
         Assert.Equal(
             """{"part":"scroll-arrow","open":false,"mounted":false,"positioner":0,"direction":"down"}""",
@@ -122,33 +123,34 @@ public sealed class SelectTwinContractTests
         List<EventSnapshot> canceled = [];
         List<EventSnapshot> resized = [];
         List<bool> blurs = [];
-        int placed = 0;
+        List<int> questions = [];
         twin.ActivationReported += activations.Add;
         twin.AlignedChanged += aligned.Add;
         twin.ArrowsChanged += arrows.Add;
         twin.OpenCanceled += canceled.Add;
         twin.WindowResized += resized.Add;
         twin.TriggerBlurred += blurs.Add;
-        twin.Placed += () => placed++;
+        twin.ValueAwaited += questions.Add;
 
-        twin.OnActivate($$"""{"itemId":"base-ui-7","event":{{ClickJson}}}""");
+        twin.OnActivate($$"""{"itemId":"base-ui-7","number":5,"event":{{ClickJson}}}""");
         twin.OnAlignedChange("""{"aligned":false}""");
         twin.OnArrowsChange("""{"up":true,"down":false}""");
-        twin.OnPlaced();
         twin.OnCancelOpen(ClickJson.Replace("\"click\"", "\"mouseup\"", StringComparison.Ordinal));
         twin.OnWindowResize(ClickJson.Replace("\"click\"", "\"resize\"", StringComparison.Ordinal));
         twin.OnTriggerBlur("""{"intoPopup":true}""");
+        twin.OnValueAwait("""{"number":6}""");
 
         SelectActivation activation = Assert.Single(activations);
         Assert.Equal("base-ui-7", activation.ItemId);
+        Assert.Equal(5, activation.Number);
         Assert.Equal("click", activation.Event!.Type);
         Assert.Equal(3.5, activation.Event.TimeStamp);
         Assert.Equal([false], aligned);
         Assert.Equal([new SelectArrowsVisibility(true, false)], arrows);
-        Assert.Equal(1, placed);
         Assert.Equal("mouseup", Assert.Single(canceled).Type);
         Assert.Equal("resize", Assert.Single(resized).Type);
         Assert.Equal([true], blurs);
+        Assert.Equal([6], questions);
     }
 
     [Fact]

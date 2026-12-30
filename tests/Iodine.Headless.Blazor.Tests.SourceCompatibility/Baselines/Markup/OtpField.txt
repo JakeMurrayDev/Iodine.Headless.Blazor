@@ -1,0 +1,5 @@
+OtpFieldRoot: <div data-filled role="group">
+  OtpFieldInput: <input autocomplete="one-time-code" autocorrect="off" data-filled data-length="2" enterkeyhint="next" id="id1" inputmode="numeric" maxlength="2" pattern="\d{1}" spellcheck="false" tabindex="-1" type="text" value="1">
+  OtpFieldSeparator: <div aria-orientation="horizontal" data-orientation="horizontal" role="separator">
+  OtpFieldInput: <input autocomplete="off" autocorrect="off" data-length="2" enterkeyhint="done" id="id1-2" inputmode="numeric" pattern="\d{1}" spellcheck="false" tabindex="0" type="text" value>
+<input aria-hidden="true" autocomplete="one-time-code" inputmode="numeric" maxlength="2" minlength="2" name="code" pattern="\d{2}" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: -1px; position: absolute" tabindex="-1" type="text" value="1">

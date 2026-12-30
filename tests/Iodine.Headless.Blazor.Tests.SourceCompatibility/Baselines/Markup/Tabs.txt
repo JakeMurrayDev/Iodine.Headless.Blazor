@@ -1,0 +1,13 @@
+TabsRoot: <div data-activation-direction="none" data-orientation="horizontal">
+  TabsList: <div data-activation-direction="none" data-orientation="horizontal" role="tablist">
+    TabsTab: <button aria-controls="id1" aria-disabled="false" aria-selected="true" data-activation-direction="none" data-active data-composite-item-active data-orientation="horizontal" id="id2" role="tab" tabindex="-1" type="button">
+      "One"
+    TabsTab: <button aria-controls="id3" aria-disabled="false" aria-selected="false" data-activation-direction="none" data-orientation="horizontal" id="id4" role="tab" tabindex="-1" type="button">
+      "Two"
+    TabsTab: <button aria-disabled="true" aria-selected="false" data-activation-direction="none" data-disabled data-orientation="horizontal" id="id5" role="tab" tabindex="-1" type="button">
+      "Three"
+    TabsIndicator: <span data-activation-direction="none" data-orientation="horizontal" hidden role="presentation">
+  TabsPanel: <div data-activation-direction="none" data-index="-1" data-orientation="horizontal" id="id1" role="tabpanel" tabindex="0">
+    "One"
+  TabsPanel: <div data-activation-direction="none" data-hidden data-index="-1" data-orientation="horizontal" hidden id="id3" inert role="tabpanel" tabindex="-1">
+    "Two"

@@ -1,5 +1,6 @@
 using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
@@ -123,6 +124,9 @@ public sealed partial class AutocompleteItem<TValue> : PartBase<AutocompleteItem
     /// <inheritdoc />
     protected override bool UsesGeneratedId => true;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Root;
+
     // For the fixtures and the tests.
     internal Task TwinAttached => behavior?.TwinAttached ?? Task.CompletedTask;
 
@@ -148,6 +152,13 @@ public sealed partial class AutocompleteItem<TValue> : PartBase<AutocompleteItem
     {
         behavior!.Apply(Value, valueSupplied, Index, Disabled, NativeButton, Id, AdditionalAttributes);
         ChildContent = behavior.Cascade(ChildContent);
+    }
+
+    /// <inheritdoc />
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        behavior!.BeforeRender();
+        base.BuildRenderTree(builder);
     }
 
     /// <inheritdoc />

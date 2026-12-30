@@ -1,4 +1,4 @@
-import { delayCircuit, expect, Fixture, fixtureUrl, pointOf, swipeOnTimeline, test, testWithTouch, touchDrag, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, Fixture, fixtureUrl, pointOf, swipeOnTimeline, test, testWithTouch, touchDrag, waitForPositioned, waitForSwipeArea, type Page, type RenderMode } from './helpers';
 import type { Locator, Route } from '@playwright/test';
 import { gotoPopupFixture, pressControl, settle } from './suites/popupFixture';
 import { expectEscapeTwiceClosesBoth } from './suites/nestedEscape';
@@ -258,6 +258,8 @@ test.describe('<Drawer.Viewport /> swipe', () => {
   // DRW-PTR-08 (DrawerViewport.test.tsx:154-202).
   test('preserves text selection outside the popup when a swipe starts', async ({ page, mode }) => {
     await downCase(page, mode);
+    // WebKit drops the page's selection when the focus moves, so the popup takes its initial focus first.
+    await expect(page.getByTestId('popup')).toBeFocused();
     await page.getByTestId('outside-text').evaluate((text) => {
       const range = document.createRange();
       range.setStart(text.firstChild!, 0);
@@ -1129,12 +1131,15 @@ test.describe('<Drawer.Viewport /> touch swipe without a usual target', () => {
 
 // Slice 2's selections, pens and compatibility pointers on the touch path (DRW-PTR-05, PTR-08, PTR-19 (1), PTR-21 (b);
 // added 2026-11-20), on the fixture's down drawer.
-const selectPopupText = (page: Page, anchor: 'text' | 'outside-text') =>
-  page.evaluate((anchor) => {
+const selectPopupText = async (page: Page, anchor: 'text' | 'outside-text') => {
+  // WebKit drops the page's selection when the focus moves, so the popup takes its initial focus first.
+  await expect(page.getByTestId('popup')).toBeFocused();
+  await page.evaluate((anchor) => {
     const anchorNode = document.querySelector(`[data-testid="${anchor}"]`)!.firstChild!;
     const focusNode = document.querySelector('[data-testid="text"]')!.firstChild!;
     window.getSelection()!.setBaseAndExtent(anchorNode, 0, focusNode, 5);
   }, anchor);
+};
 const selectionState = (page: Page) =>
   page.evaluate(() => {
     const selection = window.getSelection()!;
@@ -1388,6 +1393,12 @@ test.describe('<Drawer.Viewport /> touch swipe teardown and taps', () => {
 // Combobox in Drawer.Content whose list portals out of the drawer. In Base UI a touch on a portaled descendant reaches the
 // Viewport's handler through React's tree, and the Viewport-containment check turns it away. Here the Viewport listens on
 // its element, so no such touch reaches it at all.
+//
+// Both titles wait for the list's placement before they measure it (2026-12-15): on the nightly of 2026-12-10 (run 48599040147)
+// the touch went to the box of the Positioner's unplaced layout at the viewport's corner (`opacity: 0`, `pointer-events: none`),
+// which the first pass then moved away, so it landed on the drawer, whose swipe rightly prevents it (issue 191's cause again).
+const comboboxPositioner = (page: Page) => page.getByTestId('combobox-popup').locator('xpath=..');
+
 test.describe('<Drawer.Viewport /> touch swipe over portaled descendants', () => {
   // DRW-PTR-19 (5) (DrawerViewport.test.tsx:1005-1047). It asserts only an absence; its red is a planted fault, quoted in
   // PR 305.
@@ -1395,6 +1406,7 @@ test.describe('<Drawer.Viewport /> touch swipe over portaled descendants', () =>
     const fixture = await gotoPopupFixture(page, mode, 'drawer-swipe', { case: 'combobox' });
     const listbox = page.getByTestId('listbox');
     await expect(listbox).toBeVisible();
+    await waitForPositioned(comboboxPositioner(page));
     await recordMoves(page);
     const start = await pointOf(listbox);
 
@@ -1414,6 +1426,7 @@ test.describe('<Drawer.Viewport /> touch swipe over portaled descendants', () =>
     const fixture = await gotoPopupFixture(page, mode, 'drawer-swipe', { case: 'combobox' });
     const listbox = page.getByTestId('listbox');
     await expect(listbox).toBeVisible();
+    await waitForPositioned(comboboxPositioner(page));
     await expect.poll(() => listbox.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
     const box = (await listbox.boundingBox())!;
     const x = box.x + box.width / 2;
@@ -1500,8 +1513,16 @@ test.describe('<Drawer.Viewport /> swipe from an SVG in scrollable content', () 
 // timeline, as ADR 06 Amendments 2026-11-18 sets for the velocity-dependent titles; `swipeOnTimeline` steps evenly, and
 // these steps are Base UI's own. The fixture's popup is fixed at the top left, 200 px wide and 600 px tall by default, so
 // every point of those timelines lands on it, as Base UI's mocked `elementFromPoint` makes it.
-const snapCase = (page: Page, mode: RenderMode, options: Record<string, string> = {}) =>
-  gotoPopupFixture(page, mode, 'drawer-swipe', { case: 'snap', ...options });
+// The snap points need the popup's height, which the popup's own handle measures once `portal.js` has moved it.
+const waitForMeasured = (page: Page) => expect(page.getByTestId('popup')).toHaveAttribute('style', /--drawer-frontmost-height/);
+
+const snapCase = async (page: Page, mode: RenderMode, options: Record<string, string> = {}) => {
+  const fixture = await gotoPopupFixture(page, mode, 'drawer-swipe', { case: 'snap', ...options });
+  if (options.closed !== 'true' && options.ph !== '0') {
+    await waitForMeasured(page);
+  }
+  return fixture;
+};
 
 interface TimedStep {
   type: 'down' | 'move' | 'up';
@@ -2276,6 +2297,7 @@ test.describe('<Drawer.Viewport /> nested snap points', () => {
   // DrawerViewport.test.tsx:3898-3972: a diagonal drag has no attributed direction, so its release settles in place.
   test('clears nested swipe state after an unattributed snap point gesture', async ({ page, mode }) => {
     await stackCase(page, mode, 'nested-snap');
+    await waitForMeasured(page);
     const parentPopup = page.getByTestId('parent-popup');
 
     await timedSwipe(page, [
@@ -2294,6 +2316,7 @@ test.describe('<Drawer.Viewport /> nested snap points', () => {
   // DrawerViewport.test.tsx:3974-4072: a straight drag down ending in a slight reversal settles back on its snap point.
   test('clears nested swipe state after an attributed drag settles on a snap point', async ({ page, mode }) => {
     await stackCase(page, mode, 'nested-snap');
+    await waitForMeasured(page);
     const parentPopup = page.getByTestId('parent-popup');
     const childPopup = page.getByTestId('popup');
 
@@ -2484,8 +2507,11 @@ test.describe('<Drawer.Viewport /> snap point gestures held over from slice 2', 
 // Slice 4 (M6 track 8b, issue 279, added 2026-11-21): DrawerSwipeArea.test.tsx on the `drawer-swipe-area` fixture. Base
 // UI's `swipe()` helper fires a press, a one-pixel step, the end and the release on the area, 16 ms apart; `areaSwipe`
 // dispatches the same events in the page on the same timeline (ADR 06 Amendments 2026-11-18).
-const areaCase = (page: Page, mode: RenderMode, options: Record<string, string | boolean> = {}) =>
-  gotoPopupFixture(page, mode, 'drawer-swipe-area', options);
+const areaCase = async (page: Page, mode: RenderMode, options: Record<string, string | boolean> = {}) => {
+  const fixture = await gotoPopupFixture(page, mode, 'drawer-swipe-area', options);
+  await waitForSwipeArea(page);
+  return fixture;
+};
 
 interface AreaPoint {
   x: number;

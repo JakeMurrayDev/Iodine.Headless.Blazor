@@ -30,7 +30,7 @@ internal sealed class NumberFieldTwin(IJSRuntime jsRuntime)
     public const string InputChangePoint = "input-change";
 
     /// <summary>Occurs when the visible input gains focus and neither a listener nor a decision vetoed it.</summary>
-    public event Action<EventSnapshot>? InputFocused;
+    public event Action<NumberFieldFocusReport>? InputFocused;
 
     /// <summary>Occurs when the visible input loses focus and neither a listener nor a decision vetoed it.</summary>
     public event Action<NumberFieldBlurReport>? InputBlurred;
@@ -86,11 +86,7 @@ internal sealed class NumberFieldTwin(IJSRuntime jsRuntime)
     /// <param name="payloadJson">The JSON of a <see cref="NumberFieldFocusReport"/>.</param>
     /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
     [JSInvokable]
-    public void OnInputFocus(string payloadJson)
-    {
-        NumberFieldFocusReport report = Deserialize(payloadJson, IodineJsonContext.Default.NumberFieldFocusReport);
-        InputFocused?.Invoke(report.Event);
-    }
+    public void OnInputFocus(string payloadJson) => InputFocused?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.NumberFieldFocusReport));
 
     /// <summary>Receives a blur of the visible input.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="NumberFieldBlurReport"/>.</param>
@@ -157,4 +153,8 @@ internal sealed class NumberFieldTwin(IJSRuntime jsRuntime)
         };
         return decider is null ? DecisionPolicy.Run : decider(snapshot);
     }
+
+    /// <inheritdoc />
+    /// <remarks>The input's handle tells the module that its element is the one the part was given (<see cref="NumberFieldOptions.Moved"/>).</remarks>
+    private protected override NumberFieldOptions ForMovedElement(NumberFieldOptions options) => MovedOptions is { } complete ? complete(options) : options with { Moved = true };
 }

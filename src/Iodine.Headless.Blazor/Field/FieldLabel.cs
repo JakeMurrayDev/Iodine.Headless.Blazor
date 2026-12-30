@@ -322,7 +322,7 @@ public sealed partial class FieldLabel : PartBase<FieldLabelState>
         {
             try
             {
-                handle = await attachingTwin.AttachAsync(Id!, options).ConfigureAwait(true);
+                handle = await attachingTwin.AttachOrThrowAsync(Id!, options).ConfigureAwait(true);
             }
             catch (JSException)
             {

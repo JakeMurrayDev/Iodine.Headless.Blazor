@@ -1,0 +1,36 @@
+@* A callback whose argument is built from TValue needs the type argument written out; @bind-Value alone infers it. *@
+<AccordionRoot TValue="string" @bind-Value="open" Multiple="true" Disabled="false" HiddenUntilFound="false" KeepMounted="true"
+               Orientation="Orientation.Vertical" LoopFocus="true" OnValueChange="HandleChange" class="accordion" data-testid="root">
+    <AccordionItem Value="@("shipping")" Disabled="false" OnOpenChange="@(args => itemOpen = args.Value)">
+        <AccordionHeader>
+            <AccordionTrigger Disabled="false" NativeButton="true">Shipping</AccordionTrigger>
+        </AccordionHeader>
+        <AccordionPanel KeepMounted="true" HiddenUntilFound="false">Two days.</AccordionPanel>
+    </AccordionItem>
+</AccordionRoot>
+
+<AccordionRoot TValue="int" DefaultValue="@([1])" OnValueChange="@(async args => { await Task.Yield(); numbers = args.Value; })">
+    <AccordionItem Value="1">
+        <AccordionHeader>
+            <Render><h2></h2></Render>
+            <ChildContent><AccordionTrigger>One</AccordionTrigger></ChildContent>
+        </AccordionHeader>
+        <AccordionPanel ClassValue="@(state => state.Open ? "open" : null)">One</AccordionPanel>
+    </AccordionItem>
+</AccordionRoot>
+
+<AccordionRoot @bind-Value="open"><AccordionItem Value="@("inferred")" /></AccordionRoot>
+
+@code {
+    private IReadOnlyList<string>? open = ["shipping"];
+    private IReadOnlyList<int> numbers = [];
+    private bool itemOpen;
+
+    private void HandleChange(ValueChangeEventArgs<IReadOnlyList<string>> args)
+    {
+        if (args.Details.Reason == EventReason.TriggerPress && args.Value.Count > 3)
+        {
+            args.Details.Cancel();
+        }
+    }
+}

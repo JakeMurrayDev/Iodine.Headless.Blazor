@@ -31,6 +31,7 @@ import {
   type TwinOptions,
   type TwinCaptures,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 declare global {
@@ -264,10 +265,10 @@ export type WatchedElement = HTMLElement | (() => HTMLElement | null) | null;
 export interface AnimationsWatcher {
   /**
    * Arms a wait, cancelling a previously armed wait whose first inspection is still frame-deferred.
-   * @param callback Runs once the element's finite animations have finished; never runs when the element is missing.
+   * @param callback Runs once the element's finite animations have finished, told whether there was one; never runs when the element is missing.
    * @param signal Aborts the wait: the callback, a restart after a canceled animation and the attribute observer.
    */
-  run(callback: () => void, signal?: AbortSignal | null): void;
+  run(callback: (animated: boolean) => void, signal?: AbortSignal | null): void;
   /** Cancels a pending frame-deferred inspection. */
   cancel(): void;
 }
@@ -292,21 +293,22 @@ export function createAnimationsWatcher(element: WatchedElement, waitForStarting
         return;
       }
 
+      let animated = false;
       const done = () => {
         if (!batch) {
-          callback();
+          callback(animated);
           return;
         }
         flushBeforePaint(() => {
           // The signal may abort between queueing and the flush.
           if (!signal?.aborted) {
-            callback();
+            callback(animated);
           }
         });
       };
 
       if (typeof resolved.getAnimations !== 'function' || animationsDisabled()) {
-        callback();
+        callback(false);
         return;
       }
 
@@ -314,6 +316,7 @@ export function createAnimationsWatcher(element: WatchedElement, waitForStarting
       const inspect = (read?: Animation[]) => {
         // Discard the fulfilled Animation values so a pending wait cannot retain its targets.
         const animations = read ? finiteAnimations(read) : getFiniteAnimations(resolved);
+        animated ||= animations.length > 0;
         Promise.all(animations.map((animation) => animation.finished.then(noop))).then(
           () => {
             if (!signal?.aborted) {
@@ -632,6 +635,8 @@ export interface HiddenController {
    * the mount, where C# rendered the value.
    */
   write(hidden: boolean, untilFound: boolean, hideOnChange: boolean): void;
+  /** Writes `hidden` again on a hidden element from which a render of an open state that was never shown has taken it. */
+  restore(): void;
   /** Stops turning a boolean `hidden` into the literal. */
   dispose(): void;
 }
@@ -645,6 +650,7 @@ export interface HiddenController {
  */
 export function createHiddenController(element: HTMLElement): HiddenController {
   let state: { hidden: boolean; untilFound: boolean } | null = null;
+  let hides = false;
   let written = false;
 
   const observer = new MutationObserver(() => {
@@ -657,6 +663,7 @@ export function createHiddenController(element: HTMLElement): HiddenController {
   return {
     write(hidden, untilFound, hideOnChange) {
       const previous = state;
+      hides = hideOnChange || untilFound;
       if (previous !== null && previous.hidden === hidden && previous.untilFound === untilFound) {
         return;
       }
@@ -670,6 +677,12 @@ export function createHiddenController(element: HTMLElement): HiddenController {
       } else if (!hidden && written) {
         written = false;
         element.removeAttribute('hidden');
+      }
+    },
+    restore() {
+      if (state?.hidden && hides && !element.hasAttribute('hidden')) {
+        written = true;
+        element.setAttribute('hidden', state.untilFound ? 'until-found' : '');
       }
     },
     dispose() {
@@ -814,19 +827,50 @@ export function createRevealController(element: HTMLElement, host: RevealHost): 
 // ---------------------------------------------------------------------------------------------------------------
 
 /**
+ * Tells whether an attribute a selector reads changed more than once in one task: two of C#'s renders can reach the page together.
+ * @param records The observer's records of that task.
+ * @param selector The selector.
+ * @returns Whether one did.
+ */
+export const changedTwice = (records: readonly MutationRecord[], selector: string): boolean =>
+  records.some(({ attributeName }, index) => selector.includes(`[${attributeName}]`) && records.findIndex((record) => record.attributeName === attributeName) < index);
+
+/** What the changes of an element's attributes in one task tell besides the open value. */
+export interface OpenInputChange {
+  /** Whether an attribute the selector reads changed more than once. */
+  readonly twice: boolean;
+  /** Whether `hidden` was taken off. */
+  readonly shown: boolean;
+}
+
+/** Stops observing an open input. */
+export interface OpenInputObserver {
+  (): void;
+  /**
+   * Takes the changes of this task the observer has not told yet, for a caller that reads the element itself: they are not told any more.
+   * @returns What they tell.
+   */
+  take(): OpenInputChange;
+}
+
+/**
  * Reads a part's open input from the attributes C# renders on its element: the element is open while it matches the
  * selector. The observer's callback runs in the microtask after a render batch is applied, before paint, so the
  * transition attributes of an already-attached element land with the batch that opened or closed it on both render
  * modes (on Server the `update` that carries the same value arrives a round trip later).
  * @param element The element.
  * @param selector The selector C#'s attributes satisfy while open, such as `[data-open]`.
- * @param onChange Called with the open value whenever an attribute of the element changed.
+ * @param onChange Called with the open value whenever an attribute of the element changed, and with what the changes of that task tell.
  * @returns The function that stops observing.
  */
-export function observeOpenInput(element: HTMLElement, selector: string, onChange: (open: boolean) => void): () => void {
-  const observer = new MutationObserver(() => onChange(element.matches(selector)));
+export function observeOpenInput(element: HTMLElement, selector: string, onChange: (open: boolean, change: OpenInputChange) => void): OpenInputObserver {
+  const read = (records: readonly MutationRecord[]): OpenInputChange => ({
+    twice: changedTwice(records, selector),
+    shown: !element.hasAttribute('hidden') && records.some(({ attributeName }) => attributeName === 'hidden'),
+  });
+  const observer = new MutationObserver((records) => onChange(element.matches(selector), read(records)));
   observer.observe(element, { attributes: true });
-  return () => observer.disconnect();
+  return Object.assign(() => observer.disconnect(), { take: () => read(observer.takeRecords()) });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -849,6 +893,15 @@ export function observeOpenInput(element: HTMLElement, selector: string, onChang
  * still to come move the input, and their changes count from the count already taken. The attach's count is taken as it
  * comes when the page shows its state and as the next count when it does not; a stamp that guess makes wrong is dropped,
  * and the `resync` that answers the drop is taken once the page shows C#'s state, so no wrong count lasts.
+ *
+ * ADR 04 Amendments 2026-12-29, "a reopen and a close the page never saw apart": both can reach the page in one task, behind the exit it had ended.
+ * A `resync` sent at the reopen then names a state the page never shows, and C# waits for the completion of the last close. That `resync` is
+ * settled by a newer count, or by the input that changed there and back.
+ *
+ * ADR 04 Amendments 2026-12-29, "an open and a close the page never showed": C# can open and close a part in one render, or in two the page
+ * applies in one task, with no report outstanding. It then waits for the exit of a part the page never opened. The page hears of it from an update
+ * that names a closed part C# still shows (`resyncAt`), from the input that changed there and back, or from `hidden`, which a render of that open
+ * takes off (`unseen`).
  */
 export interface CompletionRevision {
   /** Counts a change of the open input since the last count taken. */
@@ -861,17 +914,34 @@ export interface CompletionRevision {
   /**
    * Runs `apply`, which reads the open input again (the applied batches, or the options), and takes C#'s count when the
    * input shows the open state the count names.
-   * @param revision C#'s count, from an update or a resync.
+   * @param revision C#'s count, from an update.
    * @param apply Reads the open input again.
-   * @returns Whether the count was taken; after a resync a dropped report may then be reported again ({@link restamp}).
    */
-  takeAt(revision: number, apply: () => void): boolean;
+  takeAt(revision: number, apply: () => void): void;
+  /**
+   * Takes the count of a resync as {@link takeAt} does, and asks for the completion that count waits for.
+   * @param revision C#'s count when it dropped a report, or that of an update which says that C# waits for the end of a close.
+   * @param apply Reads the open input again.
+   */
+  resyncAt(revision: number, apply: () => void): void;
+  /** Tells that the open input changed and changed back in one task. */
+  changedBack(): void;
+  /**
+   * The count a report C# dropped may be made again under ({@link restamp}), once.
+   * @returns The count, or `null` while no resync asked or the page and C#'s count differ.
+   */
+  settled(): number | null;
+  /**
+   * Counts an open and a close that C# rendered and the page never showed, where no resync tells C#'s count.
+   * @returns The count of that close. Where C# counted more, it drops the completion and says so.
+   */
+  unseen(): number;
   /** Records a completion of one side and returns the revision it carries. */
   stamp(open: boolean): number;
   /**
-   * After a resync's {@link takeAt}: whether the last completion of the side, which C# dropped, stands under `revision`
-   * because no open change was applied since; records the new revision when it does. The caller checks that the side
-   * still holds and reports it again.
+   * With the count of {@link settled} or {@link unseen}: whether a completion of the side is still to be reported under `revision`; records it when
+   * it is. An enter is where the last one, which C# dropped, had no open change applied since. An exit is wherever none carried that count, as a
+   * part that is closed and not mounted has ended every close. The caller checks that the side still holds and reports it.
    */
   restamp(open: boolean, revision: number): boolean;
 }
@@ -893,15 +963,29 @@ export function createCompletionRevision(initial: number, isOpen: () => boolean)
   let seen = initial;
   let since = 0;
   let changes = 0;
-  // The revision of the last exit and enter completion reported, and the open changes counted then.
+  // The revision of the last exit and enter completion reported, and the open changes counted at the enter.
   let exitRevision: number | null = null;
-  let exitChanges = 0;
   let enterRevision: number | null = null;
   let enterChanges = 0;
+  // The last count of C#'s that was taken, the count of a resync that is not settled, and whether the input changed there and back in this task.
+  let taken: number | null = null;
+  let asked: number | null = null;
+  let back = false;
+  const takeAt = (revision: number, apply: () => void): void => {
+    apply();
+    if (isOpen() === namesOpen(revision)) {
+      seen = revision;
+      taken = revision;
+      since = 0;
+      back = false;
+    }
+  };
   return {
     openChanged() {
       changes += 1;
       since += 1;
+      asked = null;
+      back = false;
     },
     applyAt(revision, apply) {
       apply();
@@ -910,14 +994,40 @@ export function createCompletionRevision(initial: number, isOpen: () => boolean)
       seen = isOpen() === namesOpen(revision) ? revision : revision + 1;
       since = 0;
     },
-    takeAt(revision, apply) {
-      apply();
-      if (isOpen() !== namesOpen(revision)) {
-        return false;
+    takeAt,
+    resyncAt(revision, apply) {
+      takeAt(revision, apply);
+      asked = revision;
+    },
+    changedBack() {
+      back = true;
+      // Only a resync of this task can be the one between the two changes: C# sends it ahead of the second.
+      queueMicrotask(() => {
+        back = false;
+      });
+    },
+    settled() {
+      if (asked === null) {
+        return null;
       }
-      seen = revision;
+      if (taken !== null && taken >= asked) {
+        asked = null;
+        return taken;
+      }
+      if (back) {
+        // C# counted one more change than the resync's count at least. Where it counted more, it drops this too and says so.
+        seen = asked + 1;
+        since = 0;
+        asked = null;
+        back = false;
+        return seen;
+      }
+      return null;
+    },
+    unseen() {
+      seen += since + 2;
       since = 0;
-      return true;
+      return seen;
     },
     stamp(open) {
       const revision = seen + since;
@@ -926,20 +1036,19 @@ export function createCompletionRevision(initial: number, isOpen: () => boolean)
         enterChanges = changes;
       } else {
         exitRevision = revision;
-        exitChanges = changes;
       }
       return revision;
     },
     restamp(open, revision) {
-      const reported = open ? enterRevision : exitRevision;
-      if (reported === null || reported === revision || (open ? enterChanges : exitChanges) !== changes) {
+      if (!open) {
+        const first = exitRevision !== revision;
+        exitRevision = revision;
+        return first;
+      }
+      if (enterRevision === null || enterRevision === revision || enterChanges !== changes) {
         return false;
       }
-      if (open) {
-        enterRevision = revision;
-      } else {
-        exitRevision = revision;
-      }
+      enterRevision = revision;
       return true;
     },
   };
@@ -1047,6 +1156,25 @@ export function retainExit(element: Element | null, value: boolean, captureId?: 
   target[retainChanged]?.();
 }
 
+// ADR 04 Amendments 2026-12-24, "a popup's exit waits for the text typed in it": in Base UI a text typed in a closing popup's field opens the
+// popup in its own commit, so the exit never ends. On Server that open comes a round trip later, and the exit could end first.
+const exitHolds = new Map<Element, (animated: boolean) => boolean>();
+
+/**
+ * Names a field whose text can open its popup again, so that the popup's exit does not end while C# has still to answer that text.
+ * @param field The field.
+ * @param holds Whether C# has still to answer it, asked at each frame once the exit is over, and told whether the exit ran an animation.
+ * @returns Removes it.
+ */
+export function holdExit(field: Element, holds: (animated: boolean) => boolean): () => void {
+  exitHolds.set(field, holds);
+  return () => {
+    exitHolds.delete(field);
+  };
+}
+
+const isExitHeld = (element: Element, animated: boolean): boolean => [...exitHolds].some(([field, holds]) => element.contains(field) && holds(animated));
+
 // DRW-PTR-12 (DrawerViewport.tsx:184-187,458); ADR 04 Amendments 2026-11-18, decision 21 (a): granted to session D (M6
 // track 8b), chosen by the user. Base UI's Drawer sets the attribute itself at a swipe release; here the `drawer` module
 // asks the one writer. A call with `forced` false is Base UI's `clearSwipeRelease` (a canceled dismissal).
@@ -1075,7 +1203,7 @@ export function forceEnding(element: Element, forced = true): void {
  * @returns The handle with `update(optionsJson)`, `resync(revision)` and `dispose()`; the live handle when the element is
  * already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1182,8 +1310,10 @@ export function attach(
       twin.report('OnTransitionComplete', { open: false, revision: revision.stamp(false) });
       return;
     }
-    twin.report('OnStatusChange', { status: statusToLiteral(status), mounted: state.mounted });
+    reportStatus();
   };
+
+  const reportStatus = () => twin.report('OnStatusChange', { status: statusToLiteral(reported.status), mounted: reported.mounted });
 
   const completeClose = () => {
     if (!machine.open && machine.mounted) {
@@ -1215,7 +1345,14 @@ export function attach(
       if (closeEnabled) {
         const controller = new AbortController();
         closeController = controller;
-        const run = () => closeWatcher.run(completeClose, controller.signal);
+        const complete = (animated: boolean): void => {
+          if (isExitHeld(element, animated)) {
+            closeDelay.request(() => complete(animated));
+          } else {
+            completeClose();
+          }
+        };
+        const run = () => closeWatcher.run(complete, controller.signal);
         // After a deferred ending, one more frame: an exit transition the browser registers late is still seen.
         if (options.deferEndingState) {
           closeDelay.request(run);
@@ -1295,7 +1432,44 @@ export function attach(
     writeHidden(machine);
   };
 
-  let stopObserving: (() => void) | null = null;
+  let stopObserving: OpenInputObserver | null = null;
+  // Whether C# rendered an open and a close this element never showed: its input changed there and back in one task, or it lost its `hidden`
+  // although it is closed. Such a close has nothing to animate, so the element is hidden again at once.
+  const isUnseen = ({ twice, shown }: OpenInputChange): boolean =>
+    openInput() === inputOpen && (twice || (shown && options.hiddenWhenUnmounted && !options.hiddenUntilFound));
+  // One the application keeps mounted ends on request.
+  const hasEnded = () => !machine.open && !machine.mounted && !retained();
+  const hideUnseen = (unseen: boolean): boolean => {
+    const ended = unseen && hasEnded();
+    if (ended) {
+      hiddenController.restore();
+    }
+    return ended;
+  };
+
+  // ADR 04 Amendments 2026-12-30: C# closed and reopened the part in two batches this element applied in one task. It holds the ending status of
+  // that close, which the machine never had and so never clears.
+  const reportReopen = ({ twice }: OpenInputChange): void => {
+    if (twice && machine.open && openInput()) {
+      reportStatus();
+    }
+  };
+
+  // A completion C# dropped stands when no open change was applied since and its side still holds: C# counted a change
+  // the page never showed (two in one render, or two batches the page applied in one task). An exit of `externalExit` ends with its part's.
+  const reportAgain = (unseen = false) => {
+    const count = revision.settled() ?? (unseen ? revision.unseen() : null);
+    if (count === null) {
+      return;
+    }
+    if (hasEnded() && options.externalExit !== true && revision.restamp(false, count)) {
+      twin.report('OnTransitionComplete', { open: false, revision: count });
+    }
+    if (machine.open && options.reportOpenComplete && revision.restamp(true, count)) {
+      twin.report('OnTransitionComplete', { open: true, revision: count });
+    }
+  };
+
   let observedSelector: string | null = null;
   const applyOpenSelector = () => {
     const selector = options.openSelector ?? null;
@@ -1306,10 +1480,17 @@ export function attach(
     stopObserving = null;
     observedSelector = selector;
     if (selector !== null) {
-      stopObserving = observeOpenInput(element, selector, () => {
-        if (!disposed) {
-          applyOpen();
+      stopObserving = observeOpenInput(element, selector, (open, change) => {
+        if (disposed) {
+          return;
         }
+        const unseen = isUnseen(change);
+        if (change.twice && open === inputOpen) {
+          revision.changedBack();
+        }
+        reportReopen(change);
+        applyOpen();
+        reportAgain(hideUnseen(unseen));
       });
     }
   };
@@ -1369,7 +1550,21 @@ export function attach(
           machine.setMounted(false);
         }
       }
-      revision.takeAt(options.openRevision ?? 0, applyOpen);
+      // The count is C#'s after every batch applied so far. One that says closed and mounted waits for an exit, which this element may have ended,
+      // or never have started.
+      const count = options.openRevision ?? 0;
+      const change = stopObserving?.take() ?? null;
+      const unseen = change !== null && isUnseen(change);
+      if (change !== null) {
+        reportReopen(change);
+      }
+      if (options.mounted && !namesOpen(count)) {
+        revision.resyncAt(count, applyOpen);
+      } else {
+        revision.takeAt(count, applyOpen);
+      }
+      hideUnseen(unseen);
+      reportAgain();
       // A retained close announced, or released, while the exit is under way re-arms the exit watcher (issue 147). Inside a
       // pass (C# answering its report on WebAssembly) the pass and the commits it leaves arm them, once.
       if (passing === 0) {
@@ -1381,17 +1576,8 @@ export function attach(
         if (disposed) {
           return;
         }
-        if (!revision.takeAt(count, applyOpen)) {
-          return;
-        }
-        // A completion C# dropped stands when no open change was applied since and its side still holds: C# counted a change
-        // the page never showed (two in one render, or two batches the page applied in one task).
-        if (!machine.open && !machine.mounted && revision.restamp(false, count)) {
-          twin.report('OnTransitionComplete', { open: false, revision: count });
-        }
-        if (machine.open && options.reportOpenComplete && revision.restamp(true, count)) {
-          twin.report('OnTransitionComplete', { open: true, revision: count });
-        }
+        revision.resyncAt(count, applyOpen);
+        reportAgain();
       });
     },
     dispose() {
@@ -1425,3 +1611,6 @@ export function attach(
   element[attachedHandle] = handle;
   return disposeOnLost(twin, handle);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

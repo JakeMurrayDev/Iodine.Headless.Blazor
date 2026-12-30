@@ -5,7 +5,8 @@
 //
 // The tag must be a version tag (`v<major>.<minor>.<patch>[-<prerelease>]`, MinVer's `v` prefix, ADR 10 decision 4). The
 // directory must hold exactly `Iodine.Headless.Blazor.<version>.nupkg` and its `.snupkg`. The package's nuspec must carry
-// that version and the tag's commit. A `pack` job that ran before the tag was pushed versions the package from the tag
+// that version and the tag's commit, and the README of a stable version must not call it a release candidate or install it
+// with `--prerelease`: nuget.org shows that README, and a published package cannot be changed. A `pack` job that ran before the tag was pushed versions the package from the tag
 // before it (MinVer reads the tags present at checkout), so the check names that case and its remedy.
 import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
@@ -61,6 +62,18 @@ export function checkNuspec(nuspec, version, commit) {
   return problems;
 }
 
+/**
+ * @param {string} readme the README inside the package
+ * @param {string} version the version the tag names
+ * @returns {string[]} one message per line that contradicts a stable version
+ */
+export function checkReadme(readme, version) {
+  if (version.includes('-')) return [];
+  return readme
+    .split('\n')
+    .flatMap((line, index) => (/release candidate|--prerelease/i.test(line) ? [`the package's README.md, line ${index + 1}, is not a stable version's: ${line.trim().slice(0, 100)}`] : []));
+}
+
 /** @param {string} flag @returns {string} */
 function argument(flag) {
   const index = process.argv.indexOf(flag);
@@ -83,6 +96,7 @@ function main() {
     const nupkg = join(dir, `${packageId}.${version}.nupkg`);
     const nuspec = execFileSync('unzip', ['-p', nupkg, `${packageId}.nuspec`], { encoding: 'utf8' });
     problems.push(...checkNuspec(nuspec, version, commit));
+    problems.push(...checkReadme(execFileSync('unzip', ['-p', nupkg, 'README.md'], { encoding: 'utf8' }), version));
   }
   if (problems.length > 0) {
     console.error(`${dir} for ${tag}:\n${problems.map((problem) => `  ${problem}`).join('\n')}`);

@@ -1,0 +1,4 @@
+@page "/server-only"
+
+<h1>Server, not prerendered</h1>
+<Gallery @rendermode="@(new InteractiveServerRenderMode(prerender: false))" />

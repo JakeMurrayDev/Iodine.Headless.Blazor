@@ -1,0 +1,37 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+
+@* An interactive island on an otherwise static page: a dialog with a field, a select and a switch. *@
+<FixtureContainer Name="scenario-island" class="sc">
+    <ScenarioStyles />
+    <DialogRoot TPayload="NoPayload" @bind-Open="open">
+        <DialogTrigger>Contact us</DialogTrigger>
+        <DialogPortal>
+            <DialogBackdrop class="sc-backdrop" />
+            <DialogPopup class="sc sc-dialog">
+                <DialogTitle>Contact us about @Topic</DialogTitle>
+                <label>Message <Input @bind-Value="message" /></label>
+                <a href="@OtherPage">Read the other page first</a>
+                <DialogClose>Send</DialogClose>
+            </DialogPopup>
+        </DialogPortal>
+    </DialogRoot>
+    <label>Search <Input @bind-Value="search" /></label>
+    <label>Subscribe <SwitchRoot @bind-Checked="subscribed" class="sc-switch"><SwitchThumb class="sc-thumb" /></SwitchRoot></label>
+    <output aria-label="Island state">@Topic|@message|@search|@subscribed</output>
+</FixtureContainer>
+
+@code {
+    private bool open;
+    private bool subscribed;
+    private string? message;
+    private string? search;
+
+    /// <summary>Gets or sets what the page is about.</summary>
+    [Parameter]
+    public string Topic { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the address of the other static page.</summary>
+    [Parameter]
+    public string OtherPage { get; set; } = string.Empty;
+}

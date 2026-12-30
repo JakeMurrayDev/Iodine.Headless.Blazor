@@ -1,0 +1,6 @@
+@* A part whose element the app renders with a handler of its own: the handler belongs to this component. *@
+<Button><Render><button type="button" @onclick="() => presses++">@presses</button></Render></Button>
+
+@code {
+    private int presses;
+}

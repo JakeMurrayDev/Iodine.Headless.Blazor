@@ -18,7 +18,8 @@ namespace Iodine.Headless.Blazor;
 /// <summary>The behavior of a combobox-family trigger: its button, its press, its list handle and its ARIA.</summary>
 internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
 {
-    private static readonly InteractionsClickOptions s_click = new() { Event = "mousedown" };
+    // ComboboxTrigger.tsx:196-199: a press takes the reference before useClick reads it, so it toggles the popup however it opened.
+    private static readonly InteractionsClickOptions s_click = new() { Event = "mousedown", TakesReference = true };
 
     private readonly ComboboxPartServices services;
 
@@ -26,11 +27,15 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
 
     private readonly InteractionsTriggerBehavior interactions;
 
-    // CMB-STA-32, CMB-PTR-02 (ComboboxTrigger.tsx:182-199): the press's mount and reference, so on the element while enabled.
+    // CMB-STA-32 (ComboboxTrigger.tsx:182-199): the press's mount, so on the element while enabled.
     private readonly EventCallback onMouseDown;
 
     // CMB-KEY-12 (ComboboxTrigger.tsx:107-122; option (a), settled by the orchestrator 2026-11-11): the list's typeahead only.
     private readonly CompositeRootBehavior typeahead;
+
+    // ADR 04 Amendments 2026-12-24, "a submission waits for a letter that chooses on a closed ComboboxTrigger": the letter is answered behind
+    // the renders its choice made, the hidden input's among them.
+    private readonly RenderTurn turn;
 
     private ComboboxStore? store;
 
@@ -70,7 +75,8 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
         this.onMouseDown = onMouseDown;
         button = new ButtonBehavior(services.JSRuntime, services.Logger, developmentLog, services.Ids, services.RequestRender, services.DispatchException, onKeyDown, onKeyUp);
         interactions = new InteractionsTriggerBehavior(services.JSRuntime, RouteAsync, services.DispatchException, onClick, onMouseDown);
-        typeahead = new CompositeRootBehavior(services.JSRuntime, services.Ids, services.RequestRender, services.DispatchException, default) { TypeaheadOnly = true };
+        turn = new RenderTurn(services.RequestRender);
+        typeahead = new CompositeRootBehavior(services.JSRuntime, services.Ids, services.RequestRender, services.DispatchException, default) { TypeaheadOnly = true, CloseSettler = turn.ReachAsync };
     }
 
     /// <summary>Gets the root's store.</summary>
@@ -97,6 +103,7 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
         }
 
         disposed = true;
+        turn.Rendered();
         if (store is not null && id is not null)
         {
             string own = id;
@@ -108,6 +115,7 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
         if (store is not null)
         {
             store.ClosedFromInsidePopup -= OnClosedFromInsidePopup;
+            store.UnmountCleanupEnded -= OnUnmountCleanupEnded;
         }
 
         fieldScope?.RemoveListener(services.RequestRender);
@@ -132,6 +140,7 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
         fieldScope = field;
         fieldScope?.AddListener(services.RequestRender);
         store.ClosedFromInsidePopup += OnClosedFromInsidePopup;
+        store.UnmountCleanupEnded += OnUnmountCleanupEnded;
         SelectorSubscription<ComboboxStoreState> subscription = subscribe(store);
         subscription.Select(ComboboxStoreState.Open);
         subscription.Select(ComboboxStoreState.InsidePopup);
@@ -182,6 +191,8 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
     /// <param name="attributes">The part's attributes.</param>
     public void AddPartAttributes(AttributeList attributes)
     {
+        turn.Rendered();
+
         // The layout can change with no parameter set (an outside input registering after the trigger rendered).
         Resolve();
         ComboboxStoreState state = Store.State;
@@ -255,11 +266,6 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
         // CMB-STA-32 (ComboboxTrigger.tsx:182-188): a press mounts the items so the selected one can be highlighted.
         if (!Disabled)
         {
-            if (!Store.State.InputInsidePopup && id is not null)
-            {
-                Store.SetDomReference(id);
-            }
-
             Store.ForceMount();
         }
 
@@ -384,7 +390,7 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
         InteractionsClickOptions? click = Disabled ? null : s_click;
         if (!string.Equals(interactions.Options.TriggerId, id, StringComparison.Ordinal) || !ReferenceEquals(interactions.Options.Click, click))
         {
-            interactions.Options = new InteractionsTriggerOptions { TriggerId = id, Click = click };
+            interactions.Options = new InteractionsTriggerOptions { TriggerId = id, Click = click, List = true, Field = true };
         }
     }
 
@@ -405,8 +411,17 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
             InputId = state.ElementIds.Input,
             ListId = state.ElementIds.List,
             PopupId = state.ElementIds.Popup,
+            SubmitFormElement = Store.Form is not null && Store.HiddenInput is not null ? 0 : null,
         };
-        await sync.SyncAsync(twin, target, options);
+        // The form a letter's choice is posted with, where the root names one.
+        TwinReferences? references = null;
+        if (options.SubmitFormElement is not null && Store.HiddenInput is { } hidden)
+        {
+            references = new TwinReferences();
+            references.Add(hidden);
+        }
+
+        await sync.SyncAsync(twin, target, options, references);
     }
 
     private Task<bool> RouteAsync(OpenChangeRequest request)
@@ -423,4 +438,13 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
     // AriaCombobox.tsx:838-850: the trigger keeps the field's focus while the focus moves into the popup; the popup's close by
     // focus-out or an outside press ends it.
     private void OnClosedFromInsidePopup() => fieldScope?.SetFocused(this, false, Disabled);
+
+    // The labels that were awaited are there (CompositeTypeaheadOptions.Awaited), also where the cleanup changed nothing the trigger renders.
+    private void OnUnmountCleanupEnded()
+    {
+        if (!disposed)
+        {
+            ConsumerTasks.Observe(services.InvokeAsync, typeahead.FlushAsync, services.DispatchException);
+        }
+    }
 }

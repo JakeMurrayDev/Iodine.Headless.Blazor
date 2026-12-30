@@ -168,7 +168,7 @@ public sealed class PopupOpenChangeTests
 
         // A close that follows an open in one batch is relayed alone: the module sees the open's session end with it.
         await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.TriggerPress));
-        Assert.Equal(new Iodine.Headless.Blazor.Interop.OpenChangeRelay(5, "trigger-press", EventKind.Event, "base-ui", null, null), store.Popup.OpenChange);
+        Assert.Equal(new Iodine.Headless.Blazor.Interop.OpenChangeRelay(5, "trigger-press", EventKind.Event, "base-ui", null, null, Closes: true), store.Popup.OpenChange);
     }
 
     // ADR 16 rule 7 (UTL-STA-11): a write that changes nothing is a no-op and allocates nothing, the equal shared record

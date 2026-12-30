@@ -152,6 +152,55 @@ public sealed class TabsAutomaticSelectionTests : IDisposable
         Assert.All(Panels(cut), panel => Assert.True(panel.HasAttribute("hidden")));
     }
 
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): no tab was selected on the page until the callback had ended.
+    [Fact(DisplayName = "port: a fallback tab shows while the asynchronous OnValueChange that reports it still runs, and a second fallback too")]
+    [Trait("Requirement", "TAB-STA-06")]
+    [Trait("Requirement", "TAB-EVT-04")]
+    public async Task Port_a_fallback_tab_shows_while_the_asynchronous_OnValueChange_still_runs()
+    {
+        TaskCompletionSource load = new();
+        List<int> reported = [];
+        EventCallback<ValueChangeEventArgs<int>> onChange = EventCallback.Factory.Create<ValueChangeEventArgs<int>>(this, async args =>
+        {
+            reported.Add(args.Value);
+            await load.Task;
+        });
+        RenderFragment Content(int disabled) => List([.. Enumerable.Range(0, 3).Select(value => Tab(value, t => t.Add(x => x.Disabled, value < disabled)))]);
+        IRenderedComponent<TabsRoot<int>> cut = Context.Render<TabsRoot<int>>(p => p
+            .Add(x => x.DefaultValue, 0)
+            .Add(x => x.OnValueChange, onChange)
+            .AddChildContent(Content(0)));
+        await test.ReportTabsAsync(cut);
+
+        cut.Render(p => p.AddChildContent(Content(1)));
+        Assert.Equal(["false", "true", "false"], Selected(cut));
+        cut.Render(p => p.AddChildContent(Content(2)));
+        Assert.Equal(["false", "false", "true"], Selected(cut));
+
+        await cut.InvokeAsync(load.SetResult);
+        Assert.Equal([1, 2], reported);
+        Assert.Equal(["false", "false", "true"], Selected(cut));
+    }
+
+    [Theory(DisplayName = "port: the failure of the OnValueChange that reports a fallback tab reaches the error boundary, before its first await and behind it")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "TAB-EVT-04")]
+    [Trait("Requirement", "ADR16-8")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task Port_the_failure_of_the_OnValueChange_that_reports_a_fallback_reaches_the_error_boundary(bool behind)
+    {
+        IRenderedComponent<RecordingErrorBoundary> cut = Context.Render<RecordingErrorBoundary>(b => b.AddChildContent<TabsRoot<int>>(p => p
+            .Add(x => x.OnValueChange, (ValueChangeEventArgs<int> _) => behind
+                ? ReportFailureProbes.FailAfterAwait("The load failed on purpose.")
+                : throw new InvalidOperationException("The load failed on purpose."))
+            .AddChildContent(List(Tab(0), Tab(1)))));
+
+        await test.ReportTabsAsync(cut);
+
+        cut.WaitForAssertion(() => Assert.Equal("The load failed on purpose.", Assert.Single(cut.Instance.Errors).Message), TimeSpan.FromSeconds(5));
+    }
+
     [Fact(DisplayName = "calls onValueChange when auto-selecting the first tab on mount")]
     [Trait("Requirement", "TAB-STA-08")]
     [Trait("Requirement", "TAB-EVT-04")]

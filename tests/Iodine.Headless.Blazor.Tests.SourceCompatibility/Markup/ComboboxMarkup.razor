@@ -1,0 +1,31 @@
+<ComboboxRoot ItemGroups="groups" DefaultValue="@("apple")" DefaultOpen="true" Name="fruit" Required="true">
+    <ComboboxLabel>Fruit</ComboboxLabel>
+    <ComboboxInputGroup><ComboboxInput /><ComboboxClear>Clear</ComboboxClear><ComboboxTrigger><ComboboxIcon /></ComboboxTrigger></ComboboxInputGroup>
+    <ComboboxPortal>
+        <ComboboxBackdrop />
+        <ComboboxPositioner>
+            <ComboboxPopup>
+                <ComboboxArrow />
+                <ComboboxStatus>Status</ComboboxStatus>
+                <ComboboxEmpty>Empty</ComboboxEmpty>
+                <ComboboxList>
+                    <GroupContent Context="group">
+                        <ComboboxGroup Items="group.Items">
+                            <ComboboxGroupLabel>@group.Label</ComboboxGroupLabel>
+                            <ComboboxCollection><ItemContent Context="item"><ComboboxItem Value="item.Value"><ComboboxItemIndicator />@item.Value</ComboboxItem></ItemContent></ComboboxCollection>
+                        </ComboboxGroup>
+                        <ComboboxSeparator />
+                    </GroupContent>
+                </ComboboxList>
+            </ComboboxPopup>
+        </ComboboxPositioner>
+    </ComboboxPortal>
+</ComboboxRoot>
+<ComboboxRoot Items="@(["a"])" Multiple="true" DefaultValues="@(["a"])" Grid="true" Inline="true" DefaultOpen="true">
+    <ComboboxChips><ComboboxChip>a<ComboboxChipRemove>x</ComboboxChipRemove></ComboboxChip><ComboboxInput /></ComboboxChips>
+    <ComboboxList><ItemContent Context="item"><ComboboxRow><ComboboxItem Value="item.Value">@item.Value</ComboboxItem></ComboboxRow></ItemContent></ComboboxList>
+</ComboboxRoot>
+
+@code {
+    private readonly IReadOnlyList<ComboboxItemGroup<string>> groups = [new("g", ["apple", "avocado"]) { Label = "Group" }];
+}

@@ -73,14 +73,16 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
     private readonly Action<ElementReference> captureFocusTarget;
     private ButtonBehavior? button;
     private InteractionsTriggerBehavior? interactions;
-    private OptionInputs builtInputs;
+    private OptionInputs? builtInputs;
     private PopupModuleAttachment? guards;
+    private int guardRenders;
     private int guardAnswered;
     private bool guardAnsweredClose;
     private StoreSelectionHolder selections;
     private PopoverTriggerState state = new(false, false);
     private bool payloadSupplied;
     private ElementReference? preGuard;
+    private PopoverHandle<TPayload>? appliedHandle;
     private ElementReference? focusTarget;
 
     /// <summary>Initializes a new instance of the <see cref="PopoverTrigger{TPayload}"/> class.</summary>
@@ -90,7 +92,11 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
         onClick = CreateHandler<MouseEventArgs>("onclick", e => interactions!.HandleClickAsync(e));
         onKeyDown = CreateHandler<KeyboardEventArgs>("onkeydown", e => button!.HandleKeyDownAsync(e));
         onKeyUp = CreateHandler<KeyboardEventArgs>("onkeyup", e => button!.HandleKeyUpAsync(e));
-        capturePreGuard = element => preGuard = element;
+        capturePreGuard = element =>
+        {
+            preGuard = element;
+            guardRenders++;
+        };
         captureFocusTarget = element => focusTarget = element;
     }
 
@@ -215,7 +221,10 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
     /// <exception cref="InvalidOperationException">The trigger is neither inside a <see cref="PopoverRoot{TPayload}"/> nor given a <see cref="Handle"/>.</exception>
     protected override void OnParametersSet()
     {
-        behavior.Apply(RootStore, Handle, Id, Element, payloadSupplied, Payload, MissingRootMessage);
+        // The popup it leaves holds its focus guard.
+        ReportSetting(!ReferenceEquals(appliedHandle, Handle));
+        appliedHandle = Handle;
+        behavior.Apply(RootStore, Handle, Id, Element, payloadSupplied, Payload, MissingRootMessage, Logger);
         selections.SetArgs(Id, OpenOnHover);
         PopoverStore<TPayload> store = behavior.Store;
         if (store.Popup.IsTriggerActive(Id) && store.Popup.EffectiveOpen)
@@ -342,7 +351,8 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
             subscription.Select(PopoverSelectors.HasTriggerFocusGuards, Id));
     }
 
-    // The interactions handle's options: press toggles with the module's patient-click window; hover per POP §11. ADR 16
+    // The interactions handle's options: press toggles with the module's patient-click window, unless the trigger is disabled
+    // (POP-API-12: a custom element still gets the browser's click); hover per POP §11. ADR 16
     // rule 7 (audit 2026-12-01, popover-tooltip F9): they are built only when one of their inputs changed, as
     // TooltipTrigger's are, so an unchanged render, which runs this twice, allocates none.
     private void SyncInteractions()
@@ -350,8 +360,8 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
         PopoverStore<TPayload> store = behavior.Store;
         interactions!.SessionToken = store.SessionToken;
         bool hover = !Disabled && OpenOnHover && !selections.TouchPressOpen;
-        OptionInputs inputs = new(Id, hover, hover ? (int)(Delay?.ToMilliseconds() ?? OpenDelay) : 0, hover ? CloseDelayMilliseconds : 0);
-        if (interactions.Options.Click is not null && inputs == builtInputs)
+        OptionInputs inputs = new(Id, Disabled, hover, hover ? (int)(Delay?.ToMilliseconds() ?? OpenDelay) : 0, hover ? CloseDelayMilliseconds : 0);
+        if (inputs == builtInputs)
         {
             return;
         }
@@ -367,10 +377,11 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
                 SafePolygon = true,
             }
             : null;
+        InteractionsClickOptions? click = Disabled ? null : s_click;
         InteractionsTriggerOptions current = interactions.Options;
-        if (!string.Equals(current.TriggerId, Id, StringComparison.Ordinal) || current.Click is null || !Equals(current.Hover, hoverOptions))
+        if (!string.Equals(current.TriggerId, Id, StringComparison.Ordinal) || current.Click != click || !Equals(current.Hover, hoverOptions))
         {
-            interactions.Options = new InteractionsTriggerOptions { TriggerId = Id, Click = s_click, Hover = hoverOptions };
+            interactions.Options = new InteractionsTriggerOptions { TriggerId = Id, Click = click, Hover = hoverOptions };
         }
     }
 
@@ -378,6 +389,11 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
     private Task<bool> RouteAsync(OpenChangeRequest request)
     {
         PopoverStore<TPayload> store = behavior.Store;
+        if (behavior.DeclineIfRemoved(request) is { } declined)
+        {
+            return declined;
+        }
+
         if (request.InteractionType is { } type)
         {
             store.SetOpenInteractionType(type);
@@ -405,6 +421,7 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
             Trigger = new PopupTriggerOptions
             {
                 Guards = selections.HasFocusGuards,
+                GuardRenders = guardRenders,
                 PopupId = ((IPopoverState)store.State).PopupId,
                 Answered = guardAnswered,
                 AnsweredClose = guardAnsweredClose,
@@ -443,7 +460,7 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
     }
 
     // The inputs of the interactions handle's options (SyncInteractions).
-    private readonly record struct OptionInputs(string? Id, bool Hover, int RestMs, int CloseDelay);
+    private readonly record struct OptionInputs(string? Id, bool Disabled, bool Hover, int RestMs, int CloseDelay);
 
     // The family's selections, which follow the store the behavior subscribed to; their arguments follow the parameters.
     private struct StoreSelectionHolder(

@@ -118,6 +118,12 @@ internal sealed class ComboboxTestContext : IDisposable
         return ((DotNetObjectReference<ComboboxTwin>)attach.Arguments[2]!).Value;
     }
 
+    /// <summary>Gets the options of every update a part's handle received, in order.</summary>
+    /// <param name="part">The part.</param>
+    /// <returns>The options' JSON.</returns>
+    public IEnumerable<string> Updates(string part) =>
+        Snap(ComboboxHandle, "update").Select(static update => update.Arguments[0]).OfType<string>().Where(json => json.Contains("\"part\":\"" + part + "\"", StringComparison.Ordinal));
+
     /// <summary>Gets the options a part's <c>combobox</c> handle sent last.</summary>
     /// <param name="part">The part literal, such as <c>input-group</c>.</param>
     public string LastOptions(string part)
@@ -173,6 +179,27 @@ internal sealed class ComboboxTestContext : IDisposable
         }
 
         return options ?? string.Empty;
+    }
+
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): the input's writer sends some options with no render after
+    // them (the acknowledgement once the completion is written, the index once a highlight's callbacks ran), which a wait on
+    // the component's renders never sees; this one polls for them, within bUnit's default second.
+    /// <summary>Waits until the options the input's handle sent last match, polling on the renderer's dispatcher.</summary>
+    /// <param name="match">The condition on the options' JSON.</param>
+    /// <returns>Whether they matched within about a second.</returns>
+    public async Task<bool> InputSentAsync(Func<string, bool> match)
+    {
+        for (int poll = 0; poll < 100; poll++)
+        {
+            if (await Context.Renderer.Dispatcher.InvokeAsync(() => match(LastInputOptions())))
+            {
+                return true;
+            }
+
+            await Task.Delay(10, Xunit.TestContext.Current.CancellationToken);
+        }
+
+        return false;
     }
 
     /// <summary>Types into the input as the module reports a typed change on Server.</summary>

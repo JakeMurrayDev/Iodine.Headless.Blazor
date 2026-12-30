@@ -322,6 +322,34 @@ test.describe('Toast.Root', () => {
     expect(await recorded(fixture, 'data-removed')).toEqual(['t1']);
   });
 
+  // ADR 04 Amendments 2026-12-17 (the renders that wait for one attach; popup-attach-order.spec.ts). On WebAssembly a render
+  // from before the close had the last word and told the module that the toast is open: the animated exit never ran, and the
+  // toast stayed.
+  test('port: a toast that changed and closed while its transitions module loaded is removed', { tag: '@coverage-server' }, async ({ page, mode }) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/_content\/Iodine\.Headless\.Blazor\/js\/transitions(\.[a-z0-9]+)?\.js$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const fixture = await openToast(page, mode, { animated: '1', animations: '1' });
+    const root = await addToast(page);
+    for (let change = 0; change < 3; change += 1) {
+      await page.getByTestId('update').click();
+    }
+
+    await page.getByTestId('close-newest').click();
+    await expect.poll(async () => recorded(fixture, 'data-closed')).toEqual(['t1']);
+
+    release();
+    await expect(root).toHaveAttribute('data-ending-style', '');
+    await expect.poll(() => root.evaluate((element) => element.getAnimations().length)).toBe(1);
+    await root.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()));
+
+    await expect(page.locator('[data-toast-id]')).toHaveCount(0);
+    expect(await recorded(fixture, 'data-removed')).toEqual(['t1']);
+  });
+
   // TST-STR-03, TST-EDGE-10: the close's removal, 9a's open clause; ToastRoot.test.tsx's object-identity titles pass a fresh
   // copy of each toast on every render.
   test('works correctly when toast objects are recreated (not referentially equal)', async ({ page, mode }) => {

@@ -1,0 +1,27 @@
+<SliderRoot @bind-Value="volume" Min="0" Max="100" Step="1" LargeStep="10" Format="N0" Culture="CultureInfo.InvariantCulture" Disabled="false" Orientation="Orientation.Horizontal"
+            ThumbAlignment="SliderThumbAlignment.Edge" Name="volume" Form="settings" OnValueChange="HandleValueChange" OnValueCommitted="@(args => volume = args.Value)">
+    <SliderLabel>Volume</SliderLabel>
+    <SliderValue><ValueContent Context="arguments">@string.Join(" - ", arguments.FormattedValues)</ValueContent></SliderValue>
+    <SliderControl><SliderTrack><SliderIndicator />
+        <SliderThumb Index="0" Disabled="false" GetAriaLabel="@(index => $"Thumb {index}")" GetAriaValueText="@((formatted, value, index) => formatted)" />
+    </SliderTrack></SliderControl>
+</SliderRoot>
+<SliderRoot @bind-Values="range" MinStepsBetweenValues="1" ThumbCollisionBehavior="SliderThumbCollisionBehavior.Push"
+            OnValuesChange="@(args => range = args.Value)" OnValuesCommitted="@(args => range = args.Value)" />
+<SliderRoot DefaultValue="5" />
+<SliderRoot DefaultValues="@([5, 10])" />
+<SliderRoot Value="@volume" ValueChanged="@(value => volume = value)" ValueExpression="@(() => volume)" />
+<SliderRoot Values="range" ValuesChanged="@(values => range = values)" ValuesExpression="@(() => range)" />
+
+@code {
+    private double? volume = 25;
+    private IReadOnlyList<double>? range = [10, 20];
+
+    private void HandleValueChange(ValueChangeEventArgs<double> args)
+    {
+        if (args.Details is SliderChangeEventDetails { ActiveThumbIndex: 0 } && args.Value > 90)
+        {
+            args.Details.Cancel();
+        }
+    }
+}

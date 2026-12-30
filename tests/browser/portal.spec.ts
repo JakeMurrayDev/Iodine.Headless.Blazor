@@ -219,4 +219,33 @@ test.describe('the portal and the portaled popup', () => {
     await expect.poll(() => page.evaluate(() => document.querySelector('[data-base-ui-portal]')?.parentElement === document.body)).toBe(true);
     await expect(fixture).toHaveAttribute('data-open-change-completes', 'true');
   });
+
+  // ADR 04 Amendments 2026-12-17 (the renders that wait for one attach; popup-attach-order.spec.ts). On WebAssembly the render
+  // before the last one had the last word, and the node stayed in that render's container.
+  test('port: a portal whose container changed twice while js/portal.js loaded moves to the last one', { tag: '@coverage-server' }, async ({ page, mode }) => {
+    let release!: () => void;
+    const stalled = new Promise<void>((resolve) => (release = resolve));
+    let asked = 0;
+    await page.route(/\/js\/portal(\.[0-9a-z]+)?\.js(\?|$)/, async (route) => {
+      asked += 1;
+      await stalled;
+      await route.continue();
+    });
+    await page.goto(`${fixtureUrl(mode, 'portal-basic')}?container=selector`, { waitUntil: 'commit' });
+    await page.locator(Fixture.started).waitFor({ state: 'attached' });
+    await page.locator(Fixture.interactive('portal-basic')).first().waitFor({ state: 'attached' });
+    const fixture = page.locator(Fixture.container('portal-basic'));
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    for (const container of ['ref', 'body']) {
+      await fixture.locator(`[data-set-container="${container}"]`).click();
+      await settle(fixture);
+    }
+
+    release();
+
+    await expect.poll(() => nodeParent(page, 'portal')).toBe('body');
+    await settle(fixture);
+    await settle(fixture);
+    expect(await nodeParent(page, 'portal')).toBe('body');
+  });
 });

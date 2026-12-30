@@ -1,0 +1,50 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+
+@* Scenario D: widgets of every kind that come and go: a conditional block, a keyed block and a list that grows and shrinks. *@
+<h1>Dashboard</h1>
+<Button @onclick="CycleAsync">Run @Cycles cycles</Button>
+<Button @onclick="() => shown = !shown">@(shown ? "Hide" : "Show") widgets</Button>
+<Button @onclick="() => generation++">Reload widgets</Button>
+<Button @onclick="() => widgets = [.. widgets, widgets.Count]">Add widget</Button>
+<Button @onclick="() => widgets = [.. widgets.Skip(1)]">Remove widget</Button>
+<Button @onclick="() => widgets = [.. widgets.AsEnumerable().Reverse()]">Reverse widgets</Button>
+<output aria-label="Cycles done">@cycle</output>
+
+@if (shown)
+{
+    <div @key="generation" data-testid="widgets">
+        @foreach (int widget in widgets)
+        {
+            <Widget @key="widget" Number="widget" OpenAtOnce="openAtOnce" />
+        }
+    </div>
+}
+
+@code {
+    private int cycle;
+    private int generation;
+    private bool shown = true;
+    private bool openAtOnce;
+    private List<int> widgets = [0, 1];
+
+    /// <summary>Gets or sets how many times the widgets are mounted and removed.</summary>
+    [Parameter]
+    public int Cycles { get; set; }
+
+    // Mounts and removes the widgets over and over; every third time with their popups open.
+    private async Task CycleAsync()
+    {
+        for (int i = 0; i < Cycles; i++)
+        {
+            openAtOnce = i % 3 == 0;
+            shown = !shown;
+            cycle++;
+            await InvokeAsync(StateHasChanged);
+            await Task.Delay(i % 4 == 0 ? 30 : 1);
+        }
+
+        openAtOnce = false;
+        shown = true;
+    }
+}

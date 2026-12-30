@@ -23,6 +23,7 @@ import {
   type StyleLayer,
 } from './dom';
 import { matchesFocusVisible } from './interactions';
+import { platform } from './platform';
 import {
   BASE_UI_SWIPE_IGNORE_SELECTOR,
   DEFAULT_SWIPE_THRESHOLD,
@@ -38,12 +39,14 @@ import {
   parseOptions,
   resolveReference,
   type AttachTarget,
+  type Delivery,
   type DotNetTwin,
   type TwinCaptures,
   type TwinChannel,
   type TwinHandle,
   type TwinOptions,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -342,7 +345,7 @@ interface MeasuredRoot extends HTMLElement {
  * @param captures The capture ids of the elements that crossed.
  * @returns The handle.
  */
-export function attach(
+function attachHandle(
   elementOrId: AttachTarget,
   optionsJson: string,
   dotNetRef: DotNetTwin,
@@ -423,8 +426,16 @@ function attachViewport(
     }
     const tabIndex = previousFocus ? '0' : '-1';
     for (const guard of [viewport.previousElementSibling, viewport.firstElementChild, viewport.lastElementChild]) {
-      if (isGuard(guard) && guard.getAttribute('tabindex') !== tabIndex) {
+      if (!isGuard(guard)) {
+        continue;
+      }
+      if (guard.getAttribute('tabindex') !== tabIndex) {
         guard.setAttribute('tabindex', tabIndex);
+      }
+      // PSH-ARIA-05: VoiceOver's virtual cursor fires focus only on focusable or role=button elements through WebKit.
+      if (previousFocus && platform.screenReader.voiceOver && platform.engine.webkit) {
+        guard.setAttribute('role', 'button');
+        guard.removeAttribute('aria-hidden');
       }
     }
   }
@@ -729,6 +740,7 @@ function attachRoot(root: HTMLElement, initial: ToastOptions, channel: TwinChann
   // The release freeze (the M6 plan's decision 19 (a)): a dismissing release keeps the drag styles until the
   // `transitions` module writes data-ending-style, so the exit transition starts from the drag position.
   let frozen = false;
+  let stopFreezeWatch: (() => void) | null = null;
   let endingObserver: MutationObserver | null = null;
 
   // The measurement's last report, per lifecycle (TST-ANI-02).
@@ -747,9 +759,9 @@ function attachRoot(root: HTMLElement, initial: ToastOptions, channel: TwinChann
     writeStack(root, heldStack);
   }
 
-  function report(kind: ToastRootReportKind, extra?: Partial<ToastReport>): void {
+  function report(kind: ToastRootReportKind, extra?: Partial<ToastReport>): Delivery {
     revision++;
-    channel.report(REPORT_METHOD, { revision, kind, ...extra } satisfies ToastReport);
+    return channel.report(REPORT_METHOD, { revision, kind, ...extra } satisfies ToastReport);
   }
 
   // TST-DOM-13, TST-DOM-14 (getDragStyles, ToastRoot.tsx:445-459).
@@ -775,6 +787,8 @@ function attachRoot(root: HTMLElement, initial: ToastOptions, channel: TwinChann
   }
 
   function stopFreeze(): void {
+    stopFreezeWatch?.();
+    stopFreezeWatch = null;
     frozen = false;
     endingObserver?.disconnect();
     endingObserver = null;
@@ -855,7 +869,14 @@ function attachRoot(root: HTMLElement, initial: ToastOptions, channel: TwinChann
       frozen = true;
       writeDrag();
       watchEnding();
-      report('release', { direction: dismiss, dismiss: true });
+      const delivery = report('release', { direction: dismiss, dismiss: true });
+      // A dismissal lost with the connection gets no answer (ADR 04 Amendments 2026-12-17): the toast returns to its place.
+      if (frozen) {
+        stopFreezeWatch = channel.whenUnanswered(delivery, () => {
+          stopFreeze();
+          snapBack();
+        });
+      }
     } else {
       snapBack();
     }
@@ -1102,3 +1123,6 @@ function attachContent(content: HTMLElement, initial: ToastOptions, references: 
     },
   };
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

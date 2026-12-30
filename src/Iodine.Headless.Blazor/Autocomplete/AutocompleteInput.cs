@@ -180,6 +180,9 @@ public sealed partial class AutocompleteInput : PartBase<AutocompleteInputState>
     /// <inheritdoc />
     protected override bool UsesGeneratedId => true;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Root;
+
     // ADR 19 decision 8.
     /// <inheritdoc />
     private protected override bool Validating => behavior!.Field.Validating;

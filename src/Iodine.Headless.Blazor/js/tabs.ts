@@ -29,6 +29,7 @@ import { decide } from './decide';
 import { eventInfo } from './event-info';
 import {
   createTwinChannel,
+  deliveryOf,
   disposeOnLost,
   parseOptions,
   resolveElement,
@@ -37,6 +38,7 @@ import {
   type TwinOptions,
   type TwinCaptures,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -470,8 +472,7 @@ function attachList(element: TabsElement, initialOptions: TabsOptions, twinRefer
   // The Tab a gesture compares against (TabsTab.tsx:131-151 reads React's committed `active`, already the last activation's):
   // on Server the Tab of the last activation C# has not answered yet, else the Tab marked active. A second activation inside
   // the round trip therefore counts the first one's Tab as active, and its direction starts there (audit F4).
-  const effectiveActive = (): HTMLElement | null =>
-    !twin.synchronous && pendings.length > 0 ? pendings[pendings.length - 1]!.to : findActiveTab(element);
+  const effectiveActive = (): HTMLElement | null => (twin.synchronous ? undefined : pendings.at(-1)?.to) ?? findActiveTab(element);
 
   const forget = (record: PendingActivation) => {
     const index = pendings.indexOf(record);
@@ -499,14 +500,17 @@ function attachList(element: TabsElement, initialOptions: TabsOptions, twinRefer
     // C#'s answer resolves once the activation ran: committed (its batch came first and took the direction), canceled, vetoed
     // or a no-op. A batch that arrived in the same task as the answer is taken first, so it still finds its activation.
     const settle = () => {
+      stopWatch();
       if (!disposed && observer.takeRecords().length > 0) {
         onBatch();
       }
       forget(record);
     };
-    twinReference
-      .invokeMethodAsync<void>('OnSelect', JSON.stringify({ tabId: tab.id, direction: record.direction, event: eventInfo(event) }))
-      .then(settle, settle);
+    const call = twinReference.invokeMethodAsync<void>('OnSelect', JSON.stringify({ tabId: tab.id, direction: record.direction, event: eventInfo(event) }));
+    // An activation lost with the connection gets no answer (the release-readiness work of 2026-12-17): the marker counts again
+    // then, where no later click chose that Tab before.
+    const stopWatch = twin.whenUnanswered(deliveryOf(call), () => forget(record), 'IsSelecting');
+    call.then(settle, settle);
   };
 
   // TAB-PTR-01..04, TAB-PTR-09: an enabled Tab's click activates it unless it is active; a secondary or middle click is
@@ -814,7 +818,7 @@ function attachIndicator(element: TabsElement, initialOptions: TabsOptions, twin
  * @param captures The capture ids C# sends beside the element and the references, which find them inside a shadow root.
  * @returns The handle with `update(optionsJson)` and `dispose()`; the live handle when the element is already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -829,3 +833,6 @@ export function attach(
   return element[listHandle]?.handle ?? attachList(element, options, twinReference);
 }
 
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

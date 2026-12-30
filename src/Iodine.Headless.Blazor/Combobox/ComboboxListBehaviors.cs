@@ -44,6 +44,13 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
     // The membership revision of the list's last render (the store's ItemsRenderPending).
     private int renderedMembership = -1;
 
+    // Whether a render of the list has reached the page.
+    private bool rendered;
+
+    private ReceivedDataReader? data;
+
+    private bool readsData;
+
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="ComboboxListBehavior{TValue}"/> class.</summary>
@@ -82,6 +89,7 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
 
         disposed = true;
         openSubscription?.Dispose();
+        data?.Dispose();
         composite.ItemsChanged -= OnItemsChanged;
         store?.ClearRenderedList(composite);
         store?.UnregisterListPart(this);
@@ -122,10 +130,13 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
         subscription.Select(static state => state.ReadOnly);
         subscription.Select(static state => state.Grid);
 
-        // The open state reaches the list's sync.Handle with no render of the list (decision 11: its items render only on a
-        // membership change).
+        data = new ReceivedDataReader(store.Data, services.RequestRender);
+
+        // The open state, and an input that mounts or goes after the list did, reach the list's sync.Handle with no render of
+        // the list (decision 11: its items render only on a membership change).
         openSubscription = new SelectorSubscription<ComboboxStoreState>(store, onOpenChanged);
         openSubscription.Select(ComboboxStoreState.Open);
+        openSubscription.Select(ComboboxStoreState.InsidePopup);
         composite.SetList(store.ListNavigation, CompositeListRole.Floating);
         composite.ReportItems = !store.State.HasItems;
         twin = new ComboboxTwin(services.JSRuntime);
@@ -161,6 +172,7 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
         // CMB-STA-26's dated note: another popup's floating node between the root and the list (a Dialog's, a Popover's)
         // stands for Base UI's closest `[role="dialog"]`.
         root.ListInsideOtherPopup = floatingNode is not null && !ReferenceEquals(floatingNode, root);
+        readsData = hasTemplate;
         return Cascade(hasTemplate ? template : childContent);
     }
 
@@ -170,6 +182,7 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
     {
         ComboboxStoreState state = Store.State;
         renderedMembership = state.MembershipRevision;
+        data!.Rendered(readsData);
 
         // CMB-DOM-08, ARIA-08 (ComboboxList.tsx:94-111): no aria-orientation, aria-readonly only as a listbox.
         attributes.Set("tabindex", "-1");
@@ -254,13 +267,22 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
             return;
         }
 
-        // The render that carried these items is on the page (the store's ItemsRenderPending).
-        Store.NoteListRendered(this, renderedMembership);
-
-        // A portaled part's sync.Handle attaches once the portal has moved its node (M4 track 1's design point 3): in place the
-        // node is `display: none`, where every item is invisible.
+        // The render that carried these items is on the page (the store's ItemsRenderPending). The input's acknowledgement, which
+        // runs the keys typed behind the text, waited for it, so the list sends its items first: those keys met the items of the
+        // text before, and Enter took the first of them (the review of the release-readiness work, 2026-12-17). The first render's
+        // items go with the attach, and the module holds the keys until then.
+        int membership = renderedMembership;
+        bool firstRender = !rendered;
+        rendered = true;
         if (!composite.TwinAttached.IsCompleted)
         {
+            if (firstRender)
+            {
+                Store.NoteListRendered(this, membership);
+            }
+
+            // A portaled part's sync.Handle attaches once the portal has moved its node (M4 track 1's design point 3): in place
+            // the node is `display: none`, where every item is invisible.
             await PopupPortalContext.WhenMoved(portal);
 
             // Issue 149's class (design point 10-353a (a), chosen by the user 2026-11-25): on Server a close inside the move's
@@ -272,9 +294,40 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
         }
 
         Task compositeSync = composite.AfterRenderAsync(true, element, id);
+        if (composite.TwinAttached.IsCompleted)
+        {
+            Store.NoteListRendered(this, membership);
+        }
+        else if (!firstRender)
+        {
+            _ = NoteOnceAttachedAsync(membership);
+        }
+
         lastElement = element;
         Task twinSync = SyncTwinAsync(element);
         await Task.WhenAll(compositeSync, twinSync);
+    }
+
+    // A render whose items came while the attach was under way: they go to the list right behind it. An attach that fails reports
+    // itself, and the input waits no longer than its bound.
+    private async Task NoteOnceAttachedAsync(int membership)
+    {
+        await composite.TwinAttached;
+        if (disposed)
+        {
+            return;
+        }
+
+        Task flush = composite.FlushAsync();
+        Store.NoteListRendered(this, membership);
+        try
+        {
+            await flush;
+        }
+        catch (Exception exception) when (!flush.IsCanceled)
+        {
+            await services.DispatchException(exception);
+        }
     }
 
     private async Task SyncTwinAsync(ElementReference? element)
@@ -339,6 +392,8 @@ internal sealed class ComboboxCollectionBehavior<TValue> : IDisposable
 
     private SelectorSubscription<ComboboxStoreState>? subscription;
 
+    private ReceivedDataReader? data;
+
     /// <summary>Initializes a new instance of the <see cref="ComboboxCollectionBehavior{TValue}"/> class.</summary>
     /// <param name="family">The family whose parts the diagnostics name.</param>
     /// <param name="requestRender">Asks the part to render.</param>
@@ -360,6 +415,7 @@ internal sealed class ComboboxCollectionBehavior<TValue> : IDisposable
     {
         subscription?.Dispose();
         subscription = null;
+        data?.Dispose();
     }
 
     /// <summary>Reads the root and the enclosing group and subscribes to the membership.</summary>
@@ -371,6 +427,7 @@ internal sealed class ComboboxCollectionBehavior<TValue> : IDisposable
         group = groupContext;
         subscription = new SelectorSubscription<ComboboxStoreState>(store, requestRender);
         subscription.Select(ComboboxStoreState.Membership);
+        data = new ReceivedDataReader(store.Data, requestRender);
     }
 
     // ComboboxCollection.tsx: one template call per item, keyed by position. Here rather than in the part, so Autocomplete's
@@ -380,6 +437,7 @@ internal sealed class ComboboxCollectionBehavior<TValue> : IDisposable
     /// <param name="itemContent">The part's <c>ItemContent</c>.</param>
     public void BuildItems(RenderTreeBuilder builder, RenderFragment<ComboboxListItem<TValue>>? itemContent)
     {
+        data!.Rendered(itemContent is not null);
         if (itemContent is null || Items is not { } items)
         {
             return;
@@ -539,8 +597,12 @@ internal sealed class ComboboxGroupLabelBehavior : IDisposable
 
 // combobox/item/ComboboxItem.tsx (CMB §3.24): role option (gridcell), a stable generated id (the {rootId}-{index} deviation
 // of ADR 04 Amendments 2026-11-03 (2)), no tabindex (SetRegistration(…, omitTabIndex: true)), aria-selected, aria-disabled;
-// ButtonBehavior non-native, composite, focusable when disabled; the `item-press` request after the consumer's onclick, which
-// PreventPartHandler() skips (CMB-API-60), reached by a press and the module's synthetic click (issue 146's deviation).
+// the button mechanism non-native, composite, focusable when disabled; the `item-press` request after the consumer's onclick,
+// which PreventPartHandler() skips (CMB-API-60), reached by a press and the module's synthetic click (issue 146's deviation).
+// Issue 554 (ADR 16 rule 6; CMB-STA-33's note of 2026-12-20): the item's button activation and disabled-press suppression
+// are the list's `composite` handle's (a delegated button, as Select's and Menu's items have it), so an opening's calls do
+// not grow with its items. An item attaches a `button` handle of its own only for what the list cannot do for it: the
+// development check of its element (development warnings on) and the consumer's key handlers.
 /// <summary>The behavior of a combobox-family item.</summary>
 /// <typeparam name="TValue">The type of the item's value.</typeparam>
 internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
@@ -549,15 +611,20 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
 
     private readonly ComboboxPartServices services;
 
-    private readonly ButtonBehavior button;
+    private readonly ButtonDevelopmentLog developmentLog;
 
     private readonly FieldConsumerHandlers clickHandlers = new(ClickEvent);
 
     private readonly EventCallback onKeyDown;
 
+    private readonly EventCallback onKeyUp;
+
     private readonly ComboboxItemContext context;
 
-    private CompositeItemBehavior? item;
+    private ComboboxCompositeItem<TValue>? item;
+
+    // Null while the list's composite handle does the item's button work (issue 554).
+    private ButtonBehavior? button;
 
     private ComboboxStore<TValue>? store;
 
@@ -572,6 +639,8 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     private bool valueSupplied;
 
     private bool disabledParameter;
+
+    private bool nativeButton;
 
     private bool isRow;
 
@@ -596,13 +665,16 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     public ComboboxItemBehavior(ComboboxPartServices services, ButtonDevelopmentLog developmentLog, EventCallback onKeyDown, EventCallback onKeyUp)
     {
         this.services = services;
+        this.developmentLog = developmentLog;
         this.onKeyDown = onKeyDown;
-        button = new ButtonBehavior(services.JSRuntime, services.Logger, developmentLog, services.Ids, services.RequestRender, services.DispatchException, onKeyDown, onKeyUp);
+        this.onKeyUp = onKeyUp;
         context = new ComboboxItemContext();
     }
 
     // Base UI's `null` item: no value, or a null one.
     private bool NullItem => !valueSupplied || ValueNull.IsNull(value);
+
+    private bool Present => valueSupplied || ComboboxStore<TValue>.ValueAcceptsNull;
 
     /// <summary>Gets the item context the indicator reads.</summary>
     public ComboboxItemContext Context => context;
@@ -616,8 +688,8 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     /// <summary>Gets the mirrored highlight.</summary>
     public bool Highlighted => item?.Highlighted ?? false;
 
-    /// <summary>Gets a task that completes once the item's button handle has attached.</summary>
-    public Task TwinAttached => button.TwinAttached;
+    /// <summary>Gets a task that completes once the item's button handle has attached, at once when the list does its work.</summary>
+    public Task TwinAttached => button?.TwinAttached ?? Task.CompletedTask;
 
     /// <inheritdoc />
     public ValueTask DisposeAsync()
@@ -634,7 +706,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
             item.Dispose();
         }
 
-        button.Dispose();
+        button?.Dispose();
         return ValueTask.CompletedTask;
     }
 
@@ -647,17 +719,13 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     {
         store = ComboboxParts.RequireRoot<TValue>(cascaded, services.Family, "Item");
         isRow = row;
-        item = new CompositeItemBehavior(composite, services.Family + "Item", onKeyDown, services.RequestRender);
+        item = new ComboboxCompositeItem<TValue>(composite, services.Family + "Item", onKeyDown, services.RequestRender);
         SelectorSubscription<ComboboxStoreState> subscription = subscribe(store);
         subscription.Select(static state => state.Disabled);
-        subscription.Select(static state => state.SelectionMode);
 
         // ComboboxItem.tsx:224-286: a virtualized item resolves its index from the filtered values, so it renders again when
-        // they change (the flag is stable for an item's lifetime).
-        if (store.State.Virtualized)
-        {
-            subscription.Select(static state => state.MembershipRevision);
-        }
+        // they change. One selection with the mode, so an item of a plain list holds nothing for it; the root's flag can change.
+        subscription.Select(static state => (state.SelectionMode, IndexedMembership(state)));
 
         // Base UI's `isSelected` selector with the item's value as its argument: re-evaluated on a selection change and when
         // the value changes (the argument compares by value, so the owner alone would never re-evaluate).
@@ -687,6 +755,11 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         }
 
         bool valueChanged = !Equality.Is(value, itemValue) || this.valueSupplied != valueSupplied;
+        if ((valueChanged || !string.Equals(partId, itemId, StringComparison.Ordinal)) && TwinModuleCache.IsShared(services.JSRuntime))
+        {
+            item!.Change(new ItemSlot<TValue>(value, Present), partId, valueChanged);
+        }
+
         value = itemValue;
         this.valueSupplied = valueSupplied;
         disabledParameter = disabled;
@@ -695,11 +768,25 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
             selected.Arg = (Owner: this, Value: itemValue, NullItem: NullItem);
         }
 
-        button.Disabled = Disabled;
-        button.Native = nativeButton;
-        button.FocusableWhenDisabled = true;
-        button.SetConsumerAttributes(consumerAttributes);
+        this.nativeButton = nativeButton;
+
+        // SelectItem's rule (issue 554): a `button` handle of the item's own only for the development check of its element
+        // and for the consumer's key handlers, which the part declines and runs after the module's decision.
+        if (button is null && (DevelopmentWarnings.IsEnabled || ButtonBehavior.HasConsumerKeyHandlers(consumerAttributes)))
+        {
+            button = new ButtonBehavior(services.JSRuntime, services.Logger, developmentLog, services.Ids, services.RequestRender, services.DispatchException, onKeyDown, onKeyUp);
+        }
+
+        if (button is not null)
+        {
+            button.Disabled = Disabled;
+            button.Native = nativeButton;
+            button.FocusableWhenDisabled = true;
+            button.SetConsumerAttributes(consumerAttributes);
+        }
+
         clickHandlers.Set(consumerAttributes);
+        item!.TakeParameters();
         partId = itemId;
         explicitIndex = index;
         this.consumerAttributes = consumerAttributes;
@@ -712,13 +799,35 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     public void AddPartAttributes(AttributeList attributes)
     {
         // A filter change renders a virtualized item without a parameter set: its index follows the filtered values.
+        // The root's and its field's disabled state can reach the item by its subscription alone as well (a consumer's own
+        // component between them, which Blazor does not render again).
         ComboboxStore<TValue> root = store!;
-        if (explicitIndex is null && root.State.Virtualized && resolvedMembership != root.State.MembershipRevision)
+        bool disabled = Disabled;
+        bool follows = item!.Registration.Disabled != disabled;
+        if (follows)
+        {
+            if (button is not null)
+            {
+                button.Disabled = disabled;
+            }
+
+            item.SetConsumerAttributes(disabled ? null : consumerAttributes);
+        }
+
+        if (follows || (explicitIndex is null && resolvedMembership != IndexedMembership(root.State)))
         {
             Register(root);
         }
 
-        button.AddAttributes(attributes, id, composite: true);
+        if (button is not null)
+        {
+            button.AddAttributes(attributes, id, composite: true);
+        }
+        else
+        {
+            ButtonAttributeWriter.Write(attributes, nativeButton, disabled, focusableWhenDisabled: true, composite: true);
+        }
+
         attributes.Set("id", id);
         attributes.Set("role", isRow ? "gridcell" : "option");
         if (store!.State.SelectionMode != ComboboxSelectionMode.None)
@@ -732,7 +841,10 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     /// <summary>Determines whether the consumer's handler for an event renders on the element.</summary>
     /// <param name="eventName">The event's attribute name.</param>
     /// <returns><see langword="false"/> for a handler the part declines and runs itself.</returns>
-    public bool ForwardsConsumerHandler(string eventName) => button.ForwardsConsumerHandler(eventName) && item!.ForwardsConsumerHandler(eventName) && !clickHandlers.Declines(eventName);
+    public bool ForwardsConsumerHandler(string eventName) =>
+        (button is not null ? button.ForwardsConsumerHandler(eventName) : ButtonBehavior.ForwardsWhenDelegated(eventName, Disabled))
+        && item!.ForwardsConsumerHandler(eventName)
+        && !clickHandlers.Declines(eventName);
 
     /// <summary>Runs the selection after the consumer's <c>onclick</c>, unless it called <c>PreventPartHandler()</c>.</summary>
     /// <param name="args">The click.</param>
@@ -750,23 +862,37 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         }
 
         ComboboxClickContext context = root.TakeClickContext();
-        if (await clickHandlers.RunAsync(ClickEvent, args) || root.State.ReadOnly)
+        if (!root.TakeItemPress(item!, args, context, out int question))
         {
             return;
         }
 
-        await SelectAsync(root, EventSnapshot.FromEventArgs(args), context);
+        // Base UI closes inside the item's click, and the closed Positioner is inert (ComboboxPositioner.tsx:127), so the second click of a double
+        // click reaches no item. On Server the page shows the list for a round trip longer. The click of an Enter, which has no count, may choose
+        // behind the close (CMB-KEY-04).
+        if (args.Detail > 0 && root.PopupMounted && !root.IsOpen && !root.Inputs.Inline)
+        {
+            return;
+        }
+
+        if (question != 0 || !root.ItemPressSettled.IsCompleted)
+        {
+            await RunBehindAsync(root, question, args, context);
+            return;
+        }
+
+        await RunClickAsync(root, clickHandlers, value, !NullItem, args, context);
     }
 
     /// <summary>Forwards a key to the button behavior.</summary>
     /// <param name="args">The key event.</param>
     /// <returns>A task that completes when the handler has run.</returns>
-    public Task HandleKeyDownAsync(KeyboardEventArgs args) => button.HandleKeyDownAsync(args);
+    public Task HandleKeyDownAsync(KeyboardEventArgs args) => button?.HandleKeyDownAsync(args) ?? Task.CompletedTask;
 
     /// <summary>Forwards a key release to the button behavior.</summary>
     /// <param name="args">The key event.</param>
     /// <returns>A task that completes when the handler has run.</returns>
-    public Task HandleKeyUpAsync(KeyboardEventArgs args) => button.HandleKeyUpAsync(args);
+    public Task HandleKeyUpAsync(KeyboardEventArgs args) => button?.HandleKeyUpAsync(args) ?? Task.CompletedTask;
 
     /// <summary>Wraps the item's content in the item context the indicator reads.</summary>
     /// <param name="content">The item's content.</param>
@@ -791,6 +917,9 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         return cascade;
     }
 
+    /// <summary>Records a render, which goes to the page.</summary>
+    public void BeforeRender() => item!.StartRender();
+
     /// <summary>Attaches the button handle and sends the registration.</summary>
     /// <param name="element">The item's element.</param>
     /// <returns>A task that completes when the handle has its options.</returns>
@@ -801,11 +930,18 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
             return;
         }
 
+        item!.EndRender();
         store?.ReassertStaleSelectedIndex();
         context.Set(Selected, context.Index);
-        await button.AfterRenderAsync(true, element, id, composite: true);
+        if (button is not null)
+        {
+            await button.AfterRenderAsync(true, element, id, composite: true);
+        }
+
         await item!.AfterRenderAsync(element);
     }
+
+    private static int IndexedMembership(ComboboxStoreState state) => state.Virtualized ? state.MembershipRevision : -1;
 
     // ComboboxItem.tsx:73-81: the index is the explicit one, else, under a virtualized root, the item's position among the
     // filtered values, else the module's document order; an index of -1 leaves the item unregistered, with no id unless the
@@ -813,9 +949,9 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     private void Register(ComboboxStore<TValue> root)
     {
         int? index = explicitIndex;
+        resolvedMembership = IndexedMembership(root.State);
         if (index is null && root.State.Virtualized)
         {
-            resolvedMembership = root.State.MembershipRevision;
             index = root.FilteredIndexOf(value, NullItem);
         }
 
@@ -823,16 +959,30 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         // its text, as Base UI's CompositeList does; the closed trigger's typeahead with `items` sends the derived labels
         // itself (ComboboxStore.TriggerTypeahead). Audit F2, 2026-12-01.
         id = index == -1 ? RenderedId.ConsumerId(consumerAttributes) : partId;
-        item!.SetRegistration(id, consumerAttributes, Disabled, focusableWhenDisabled: true, omitTabIndex: true, index: index);
-        root.RegisterRenderedValue(item, value, valueSupplied || ComboboxStore<TValue>.ValueAcceptsNull);
+        item!.SetRegistration(id, consumerAttributes, Disabled, focusableWhenDisabled: true, omitTabIndex: true, index: index, delegateButton: button is null, buttonNative: nativeButton);
+        root.RegisterRenderedValue(item, value, Present);
         context.Set(Selected, index ?? -1);
+    }
+
+    // By the page's answer a render can have given this item another command, so what the click runs is taken now.
+    private Task RunBehindAsync(ComboboxStore<TValue> root, int question, MouseEventArgs args, ComboboxClickContext context)
+    {
+        FieldConsumerHandlers handlers = new(ClickEvent);
+        handlers.Set(consumerAttributes);
+        (TValue own, bool present) = (value, !NullItem);
+        return root.RunItemClickAsync(question, () => RunClickAsync(root, handlers, own, present, args, context));
     }
 
     // ComboboxItem.tsx:150-161 (commitSelection): with submitOnItemClick the selection is flushed, then the form submitted,
     // whatever the selection did.
-    private async Task SelectAsync(ComboboxStore<TValue> root, EventSnapshot @event, ComboboxClickContext context)
+    private async Task RunClickAsync(ComboboxStore<TValue> root, FieldConsumerHandlers handlers, TValue own, bool present, MouseEventArgs args, ComboboxClickContext context)
     {
-        await root.SelectAsync(value, @event, present: !NullItem, context);
+        if (handlers.RunSynchronousPart(ClickEvent, args, services.DispatchException) || root.State.ReadOnly)
+        {
+            return;
+        }
+
+        await root.SelectAsync(own, EventSnapshot.FromEventArgs(args), present, context);
         if (root.Inputs.SubmitOnItemClick)
         {
             root.RequestSubmit();
@@ -956,6 +1106,8 @@ internal sealed class ComboboxValueBehavior<TValue> : IDisposable
 
     private string? shown;
 
+    private ReceivedDataReader? data;
+
     /// <summary>Initializes a new instance of the <see cref="ComboboxValueBehavior{TValue}"/> class.</summary>
     /// <param name="requestRender">Asks the part to render.</param>
     public ComboboxValueBehavior(Action requestRender)
@@ -1019,6 +1171,7 @@ internal sealed class ComboboxValueBehavior<TValue> : IDisposable
         if (store is not null)
         {
             store.InputsApplied -= OnInputsApplied;
+            data!.Dispose();
         }
     }
 
@@ -1028,13 +1181,19 @@ internal sealed class ComboboxValueBehavior<TValue> : IDisposable
     public string? ShowText(bool placeholderGiven)
     {
         showsText = true;
+        data!.Rendered(reads: false);
         this.placeholderGiven = placeholderGiven;
         shown = Text();
         return shown;
     }
 
-    /// <summary>Records that the part renders a template or content, which render again with the root.</summary>
-    public void ShowContent() => showsText = false;
+    /// <summary>Records that the part renders a template or content.</summary>
+    /// <param name="template">Whether it is a template, which receives the selection.</param>
+    public void ShowContent(bool template)
+    {
+        showsText = false;
+        data!.Rendered(template);
+    }
 
     /// <summary>Reads the root and subscribes to the selection.</summary>
     /// <param name="cascaded">The cascaded store, or <see langword="null"/> outside a root.</param>
@@ -1046,6 +1205,7 @@ internal sealed class ComboboxValueBehavior<TValue> : IDisposable
         subscription = new SelectorSubscription<ComboboxStoreState>(store, requestRender);
         subscription.Select(ComboboxStoreState.Selection);
         store.InputsApplied += OnInputsApplied;
+        data = new ReceivedDataReader(store.Data, requestRender);
     }
 
     /// <summary>Throws when the template given is the other selection mode's.</summary>

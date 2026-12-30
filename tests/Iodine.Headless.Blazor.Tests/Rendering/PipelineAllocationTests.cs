@@ -1,6 +1,7 @@
 using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Components.RenderTree;
 using Microsoft.AspNetCore.Components.Web;
 
 namespace Iodine.Headless.Blazor.Tests.Rendering;
@@ -85,7 +86,14 @@ public sealed class PipelineAllocationTests
             least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
         }
 
-        Assert.True(state.Merged.TryGetValue("onclick", out AttributeValue emitted) && emitted.IsHandler);
+#pragma warning disable BL0006 // The frames are read through the public GetFrames(), as the render pipeline does (ADR 02 decision 1).
+        ArrayRange<RenderTreeFrame> frames = builder.GetFrames();
+        Assert.Contains(
+            frames.Array.Take(frames.Count),
+            frame => frame.FrameType == RenderTreeFrameType.Attribute
+                && string.Equals(frame.AttributeName, "onclick", StringComparison.Ordinal)
+                && frame.AttributeValue is EventCallback or MulticastDelegate);
+#pragma warning restore BL0006
         return least;
     }
 
@@ -95,10 +103,18 @@ public sealed class PipelineAllocationTests
         public string? HostWrapperTagName => null;
 
         /// <inheritdoc />
+        public ElementReference? Element => null;
+
+        /// <inheritdoc />
         public Task HandleEventAsync(EventCallbackWorkItem item, object? arg) => item.InvokeAsync(arg);
 
         /// <inheritdoc />
         public void SetElement(ElementReference? element)
+        {
+        }
+
+        /// <inheritdoc />
+        public void SetCallbackRoot(string? id, int root)
         {
         }
 

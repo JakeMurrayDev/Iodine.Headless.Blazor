@@ -74,6 +74,7 @@ public sealed partial class DrawerSwipeArea : PartBase<DrawerSwipeAreaState>
     private ElementReference? sentPopup;
     private ElementReference? sentBackdrop;
     private int answeredOpen;
+    private bool rendered;
     private bool swiping;
     private string? registeredId;
     private PopupTriggerElement registeredElement;
@@ -151,6 +152,7 @@ public sealed partial class DrawerSwipeArea : PartBase<DrawerSwipeAreaState>
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        rendered = true;
         Register();
         await SyncTwinAsync();
     }
@@ -198,10 +200,11 @@ public sealed partial class DrawerSwipeArea : PartBase<DrawerSwipeAreaState>
     }
 
     // Slice 4: attaches the area's handle once it renders, then sends each change of its options or of the elements it
-    // writes on. ADR 16: an unchanged render compares scalars and sends nothing.
+    // writes on. ADR 16: an unchanged render compares scalars and sends nothing. A change can come before the first render has
+    // reached a page, and a prerender's never does: a script call fails there.
     private async Task SyncTwinAsync()
     {
-        if (Element is not { } element || twin is null)
+        if (!rendered || Element is not { } element || twin is null)
         {
             return;
         }

@@ -705,6 +705,52 @@
         Assert.Equal(1, SentSelectedIndex());
     }
 
+    // ADR 04 Amendments 2026-12-29, "a new search behind a choice on a closed list": the page takes the answer to a letter for the news that
+    // the selected index it has is the current one. On a busy circuit the render that brings the value comes a round trip after the callback.
+    [Theory(DisplayName = "port: the letter that chooses on the closed trigger is answered once the page has the selected index")]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    [Trait("Requirement", "SEL-KEY-04")]
+    public async Task The_letter_that_chooses_is_answered_once_the_page_has_the_selected_index(bool refuses, int expected)
+    {
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<BusyScreen TValue="string" Value="@("Berlin")" Refuses="refuses" Context="screen">
+            <SelectRoot TValue="string" Value="@screen.Value" ValueChanged="@screen.ValueChanged">
+                <SelectTrigger />
+                <SelectPortal>
+                    <SelectPositioner>
+                        <SelectPopup>
+                            <SelectItem Value="@("Berlin")">Berlin</SelectItem>
+                            <SelectItem Value="@("Bern")">Bern</SelectItem>
+                        </SelectPopup>
+                    </SelectPositioner>
+                </SelectPortal>
+            </SelectRoot>
+        </BusyScreen>);
+        await FocusTriggerAsync(cut);
+        await PublishOrderAsync(cut);
+        Assert.Equal(0, SentSelectedIndex());
+        CompositeTwin twin = CompositeTwinOf("\"reference\":")!;
+        List<int?> indices = [];
+        bool? atOnce = null;
+        Task answer = Task.CompletedTask;
+
+        await cut.FindComponent<BusyScreen<string>>().Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            answer = AnswerAsync();
+            atOnce = answer.IsCompleted;
+        });
+        await answer;
+
+        Assert.False(atOnce);
+        Assert.Equal([expected], indices);
+
+        async Task AnswerAsync()
+        {
+            await twin.OnListMatch($$"""{"index":1,"event":{{Key("b")}}}""");
+            indices.Add(SentSelectedIndex());
+        }
+    }
+
     [Fact(DisplayName = "matches object values using the provided comparator")]
     [Trait("Requirement", "SEL-API-22")]
     [Trait("Requirement", "SEL-STA-03")]

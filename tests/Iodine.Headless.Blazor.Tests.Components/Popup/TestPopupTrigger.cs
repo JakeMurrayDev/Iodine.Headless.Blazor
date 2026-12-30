@@ -1,6 +1,7 @@
 using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.Logging;
 
 namespace Iodine.Headless.Blazor.Tests.Components;
 
@@ -28,6 +29,10 @@ public sealed class TestPopupTrigger<TPayload> : PartBase<TestPopupTriggerState>
         behavior = new(this, "TestPopupTrigger", StateHasChanged);
         onClick = CreateHandler<MouseEventArgs>("onclick", OnClickAsync);
     }
+
+    // PSH-EDGE-02 (issue 555): as the families' triggers, it gives a handle that no root has used its logger.
+    [Inject]
+    private ILogger<TestPopupTrigger<TPayload>> Logger { get; set; } = null!;
 
     [CascadingParameter]
     private TestPopupStore<TPayload>? RootStore { get; set; }
@@ -72,7 +77,7 @@ public sealed class TestPopupTrigger<TPayload> : PartBase<TestPopupTriggerState>
 
     protected override void OnParametersSet()
     {
-        behavior.Apply(RootStore, Handle, Id, Element, payloadSupplied, Payload, "Iodine: `TestPopupTrigger` must be either used within a `TestPopupRoot` component or provided with a handle.");
+        behavior.Apply(RootStore, Handle, Id, Element, payloadSupplied, Payload, "Iodine: `TestPopupTrigger` must be either used within a `TestPopupRoot` component or provided with a handle.", Logger);
     }
 
     protected override Task OnAfterRenderAsync(bool firstRender) => behavior.OnAfterRenderAsync(Element);

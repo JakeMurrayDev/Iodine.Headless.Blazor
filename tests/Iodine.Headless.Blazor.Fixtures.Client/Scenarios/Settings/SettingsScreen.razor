@@ -1,0 +1,201 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+
+@* Scenario A with the library's Form: one form over three tabs, saved to an API that takes a while. *@
+<h1>Account settings</h1>
+
+<Form Errors="errors" OnFormSubmit="SaveAsync" aria-label="Account settings" aria-busy="@(saving ? "true" : null)">
+    <TabsRoot @bind-Value="tab">
+        <TabsList aria-label="Sections">
+            <TabsTab Value="@("profile")" class="sc-tab">Profile</TabsTab>
+            <TabsTab Value="@("preferences")" class="sc-tab">Preferences</TabsTab>
+            <TabsTab Value="@("security")" class="sc-tab">Security</TabsTab>
+        </TabsList>
+
+        <TabsPanel Value="@("profile")" KeepMounted="true" class="sc-panel">
+            <FieldRoot Name="displayName" class="sc-field">
+                <FieldLabel>Display name</FieldLabel>
+                <Input @bind-Value="draft.DisplayName" required minlength="3" />
+                <FieldDescription>Shown next to your comments.</FieldDescription>
+                <FieldError class="sc-error" />
+            </FieldRoot>
+            <FieldRoot Name="email" class="sc-field" ValidationMode="ValidationMode.OnBlur">
+                <FieldLabel>Email</FieldLabel>
+                <Input type="email" @bind-Value="draft.Email" required />
+                @* The server's errors show only in a FieldError without Match. *@
+                <FieldError class="sc-error" />
+            </FieldRoot>
+            <FieldRoot Name="timeZone" class="sc-field">
+                <SelectRoot Items="s_timeZones" @bind-Value="draft.TimeZone" Required="true">
+                    <SelectLabel>Time zone</SelectLabel>
+                    <SelectTrigger>
+                        <SelectValue><Placeholder>Choose a time zone</Placeholder></SelectValue>
+                        <SelectIcon />
+                    </SelectTrigger>
+                    <SelectPortal>
+                        <SelectPositioner>
+                            <SelectPopup class="sc sc-popup">
+                                <SelectList class="sc-list">
+                                    @foreach (LabeledValue<string?> zone in s_timeZones)
+                                    {
+                                        <SelectItem @key="zone.Value" Value="zone.Value" class="sc-item">
+                                            <SelectItemText>@zone.Label</SelectItemText>
+                                        </SelectItem>
+                                    }
+                                </SelectList>
+                            </SelectPopup>
+                        </SelectPositioner>
+                    </SelectPortal>
+                </SelectRoot>
+                <FieldError class="sc-error" />
+            </FieldRoot>
+        </TabsPanel>
+
+        <TabsPanel Value="@("preferences")" class="sc-panel">
+            <FieldRoot Name="weeklyDigest" class="sc-field">
+                <FieldLabel>
+                    <SwitchRoot @bind-Checked="draft.WeeklyDigest" class="sc-switch"><SwitchThumb class="sc-thumb" /></SwitchRoot>
+                    Weekly digest
+                </FieldLabel>
+            </FieldRoot>
+            <FieldRoot Name="theme" class="sc-field">
+                <FieldsetRoot>
+                    <RenderFunction Context="fieldset">
+                        <RadioGroup @bind-Value="draft.Theme" @attributes="fieldset.Attributes">@fieldset.ChildContent</RadioGroup>
+                    </RenderFunction>
+                    <ChildContent>
+                        <FieldsetLegend>Theme</FieldsetLegend>
+                        @foreach (string theme in new[] { "system", "light", "dark" })
+                        {
+                            <FieldItem @key="theme">
+                                <FieldLabel>
+                                    <RadioRoot TValue="string" Value="@theme" class="sc-radio"><RadioIndicator /></RadioRoot>
+                                    @theme
+                                </FieldLabel>
+                            </FieldItem>
+                        }
+                    </ChildContent>
+                </FieldsetRoot>
+            </FieldRoot>
+        </TabsPanel>
+
+        <TabsPanel Value="@("security")" KeepMounted="true" class="sc-panel">
+            <FieldRoot Name="sessionMinutes" class="sc-field">
+                <NumberFieldRoot @bind-Value="draft.SessionMinutes" Min="5" Max="240" Step="5" Required="true">
+                    <FieldLabel>Session length (minutes)</FieldLabel>
+                    <NumberFieldGroup>
+                        <NumberFieldDecrement aria-label="Shorter">-</NumberFieldDecrement>
+                        <NumberFieldInput />
+                        <NumberFieldIncrement aria-label="Longer">+</NumberFieldIncrement>
+                    </NumberFieldGroup>
+                </NumberFieldRoot>
+                <FieldError class="sc-error" />
+            </FieldRoot>
+            <FieldRoot Name="acceptTerms" class="sc-field">
+                <FieldLabel>
+                    <CheckboxRoot @bind-Checked="draft.AcceptTerms" Required="true" class="sc-check"><CheckboxIndicator>✓</CheckboxIndicator></CheckboxRoot>
+                    I accept the terms
+                </FieldLabel>
+                <FieldError class="sc-error" Match="ValidityFlag.ValueMissing">Accept the terms to continue.</FieldError>
+            </FieldRoot>
+        </TabsPanel>
+    </TabsRoot>
+
+    <div class="sc-row">
+        <Button type="submit" Disabled="saving" FocusableWhenDisabled="true">@(saving ? "Saving…" : "Save changes")</Button>
+        <Button type="button" @onclick="Reset" Disabled="saving">Discard changes</Button>
+    </div>
+</Form>
+
+<output aria-label="Draft">@Describe(draft)</output>
+<output aria-label="Stored">@Describe(api.Stored)</output>
+<output aria-label="Saves">@api.Saves</output>
+
+@code {
+    private static readonly LabeledValue<string?>[] s_timeZones =
+    [
+        new("utc", "UTC"),
+        new("manila", "Manila"),
+        new("lisbon", "Lisbon"),
+        new("denver", "Denver"),
+    ];
+
+    private SettingsApi api = null!;
+    private AccountSettings draft = null!;
+    private FormErrors errors = new();
+    private string tab = "profile";
+    private bool saving;
+
+    [CascadingParameter]
+    private ToastManager<NoPayload> Toasts { get; set; } = null!;
+
+    /// <summary>Gets or sets how long the server takes to answer, in milliseconds.</summary>
+    [Parameter]
+    public int Latency { get; set; }
+
+    /// <inheritdoc />
+    protected override void OnInitialized()
+    {
+        api = new SettingsApi(Latency);
+        draft = api.Stored with { };
+    }
+
+    private async Task SaveAsync(FormSubmitEventArgs args)
+    {
+        if (saving)
+        {
+            return;
+        }
+
+        saving = true;
+        AccountSettings previous = api.Stored;
+        try
+        {
+            SaveResult result = await api.SaveAsync(draft);
+            errors = [];
+            if (!result.Saved)
+            {
+                foreach ((string field, string message) in result.Errors)
+                {
+                    errors[field] = message;
+                }
+
+                return;
+            }
+
+            string id = string.Empty;
+            id = Toasts.Add(new ToastObject
+            {
+                Title = "Settings saved",
+                Type = "success",
+                ActionContent = builder => builder.AddContent(0, "Undo"),
+                ActionAttributes = new Dictionary<string, object>
+                {
+                    ["onclick"] = EventCallback.Factory.Create<MouseEventArgs>(this, async () =>
+                    {
+                        Toasts.Close(id);
+                        await api.SaveAsync(previous);
+                        draft = previous with { };
+                    }),
+                },
+            });
+        }
+        catch (HttpRequestException exception)
+        {
+            Toasts.Add(new ToastObject { Title = "Could not save", Description = exception.Message, Type = "error", Priority = ToastPriority.High });
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private void Reset()
+    {
+        draft = api.Stored with { };
+        errors = [];
+    }
+
+    private static string Describe(AccountSettings settings) =>
+        FormattableString.Invariant($"{settings.DisplayName}|{settings.Email}|{settings.TimeZone}|{settings.Theme}|{settings.WeeklyDigest}|{settings.AcceptTerms}|{settings.SessionMinutes}");
+}

@@ -1,0 +1,6 @@
+@page "/mixed"
+
+@* One page, two runtimes: each wraps its parts in a PartIdScope, so the generated ids differ. *@
+<h1>Server and WebAssembly islands</h1>
+<div data-testid="server-island"><Island Prefix="s" @rendermode="InteractiveServer" /></div>
+<div data-testid="wasm-island"><Island Prefix="w" @rendermode="InteractiveWebAssembly" /></div>

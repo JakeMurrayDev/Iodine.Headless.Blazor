@@ -57,6 +57,8 @@ public sealed partial class SelectBackdrop : PartBase<SelectBackdropState>
     private TwinHandle<TransitionsOptions>? transitionsHandle;
     private TransitionsOptions? sentTransitions;
     private Task? attaching;
+    private IDisposable? retainRegistration;
+    private bool announcedRetain;
     private bool disposed;
 
     [Inject]
@@ -104,13 +106,17 @@ public sealed partial class SelectBackdrop : PartBase<SelectBackdropState>
     protected override void OnInitialized()
     {
         store = SelectStore.Require(RootStore);
+
+        // ADR 04 Amendments 2026-12-30, "the parts beside the popup hear of a close the application keeps".
+        retainRegistration = store.OnUnmountPreventionChanging(AnnounceRetainExit);
         base.OnInitialized();
     }
 
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Element is null && Id is null)
+        // Issue 553: a disabled backdrop has no element, and its id names none; the render that brings one back attaches it.
+        if (!Enabled || (Element is null && Id is null))
         {
             return;
         }
@@ -124,6 +130,12 @@ public sealed partial class SelectBackdrop : PartBase<SelectBackdropState>
         transitions ??= new TransitionsTwin(JSRuntime);
         if (transitionsHandle is null)
         {
+            // Issue 553: an attach that ended without a handle (`Enabled` took the element while it waited) is made again.
+            if (attaching is { IsCompleted: true })
+            {
+                attaching = null;
+            }
+
             attaching ??= AttachAsync(transitions);
             await attaching;
         }
@@ -142,6 +154,8 @@ public sealed partial class SelectBackdrop : PartBase<SelectBackdropState>
         if (disposing)
         {
             disposed = true;
+            retainRegistration?.Dispose();
+            retainRegistration = null;
             if (transitions is not null)
             {
                 _ = transitions.DisposeAsync().AsTask();
@@ -186,11 +200,25 @@ public sealed partial class SelectBackdrop : PartBase<SelectBackdropState>
         RetainExit = retainExit!.Value,
     };
 
+    // As the popup's: a twin not created yet, or a backdrop without an element reference, sends the store's value with its options.
+    private void AnnounceRetainExit(bool retain)
+    {
+        if (transitions is null || Element is not { } element || announcedRetain == retain)
+        {
+            return;
+        }
+
+        announcedRetain = retain;
+        _ = transitions.RetainExitAsync(element, retain).AsTask();
+    }
+
     private async Task AttachAsync(TransitionsTwin twin)
     {
         await twin.PrepareAsync();
-        if (disposed || transitions != twin)
+        if (disposed || transitions != twin || !Enabled || (Element is null && Id is null))
         {
+            // `Enabled` can take the element while the module loads; the render that brings one back attaches it.
+            attaching = null;
             return;
         }
 

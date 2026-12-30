@@ -65,6 +65,28 @@ public sealed class MenuStoreTests
         Assert.Equal(expected, MenuStore<NoPayload>.IsKeyboardOpen(open, new OpenChangeEventDetails(reason, snapshot)));
     }
 
+    // ADR 04 Amendments 2026-12-25, "one close is told once": the answer can reach the page before the render that closes the menu, and a
+    // canceled close would let the menu's keys go on.
+    [Theory(DisplayName = "port: a dismissal that finds the menu closed is told that it is closed, and one before the open is applied is not")]
+    [InlineData(EventReason.FocusOut)]
+    [InlineData(EventReason.OutsidePress)]
+    [InlineData(EventReason.EscapeKey)]
+    [Trait("Requirement", "PSH-EVT-01")]
+    public async Task A_dismissal_that_finds_the_menu_closed_is_told_that_it_is_closed(EventReason reason)
+    {
+        MenuStore<NoPayload> store = Store();
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress, Click(1)));
+        await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.ItemPress, Click(1)));
+
+        Assert.True(await store.RequestOpenAsync(false, new OpenChangeEventDetails(reason)));
+        Assert.False(await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.ItemPress, Click(1))));
+
+        store.OpenState.Update(true, false, false, false);
+        store.ApplyOpenParameters(openProp: false, defaultOpen: false);
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress, Click(1)));
+        Assert.False(await store.RequestOpenAsync(false, new OpenChangeEventDetails(reason)));
+    }
+
     [Fact(DisplayName = "closes with a `detail === 0` click event on keyboard item activation")]
     [Trait("Requirement", "MNU-STA-03")]
     public async Task Closes_with_a_detail_zero_click_on_keyboard_item_activation()

@@ -1,0 +1,8 @@
+<PartIdScope Prefix="@Prefix">
+    <Gallery FormName="@($"launch-{Prefix}")" />
+</PartIdScope>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Prefix { get; set; } = null!;
+}

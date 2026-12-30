@@ -6,9 +6,10 @@ import { isTouchLikePointerType } from './button';
 import { decide } from './decide';
 import { eventInfo } from './event-info';
 import type { EventInfo } from './event-info';
+import { holdSubmits, isFieldKey, watchEventsBehind } from './held-submit';
 import { matchesFocusVisible } from './interactions';
 import { createFrameSlot } from './transitions';
-import { attachTarget, createTwinChannel, disposeOnLost, parseOptions, resolveReference } from './twin';
+import { attachTarget, createTwinChannel, disposeOnLost, parseOptions, resolveReference, keyedAttach } from './twin';
 import type { AttachTarget, DotNetTwin, TwinCaptures, TwinHandle, TwinOptions, TwinReferences } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -507,7 +508,7 @@ function sameValues(a: readonly number[], b: readonly number[]): boolean {
  * @param captures The capture ids of the elements.
  * @returns The handle.
  */
-export function attach(
+function attachHandle(
   elementOrId: AttachTarget,
   optionsJson: string,
   dotNetRef: DotNetTwin,
@@ -537,6 +538,8 @@ export function attach(
   let rolledBackAt = -1;
   // The acts C# has not answered yet, by revision, in the order made.
   const pending = new Map<number, PendingAct>();
+  // Ends the watch over the last request, which is sent again if the connection took it (issue 550).
+  let stopRequestWatch: (() => void) | null = null;
   // F4: each input's thumb element, found once (no selector string per update).
   const thumbOfInput = new WeakMap<HTMLInputElement, HTMLElement>();
 
@@ -858,15 +861,53 @@ export function attach(
     // SLD-EVT-04: the request's target is redefined as `{ value, name }`, the candidate in the value's shape.
     const name = inputs.find((input) => input !== null)?.name || null;
     const value = JSON.stringify(options.range ? next : next[0]);
-    twin.report('OnValueRequest', {
+    const request = {
       reason,
       activeThumbIndex: thumbIndex,
       values: next,
       event: eventInfo(event, { id: null, tagName: null, value, name }),
       revision,
       baseRevision: appliedRevision,
-    });
+    };
+    // Issue 550: the connection can take the request, or the answer to its call, and Blazor sends neither again; the thumb then
+    // kept a value the app never had, and the app's later values were older than the act, so none was shown. The last request
+    // is sent again once C# answers a later question (`TwinChannel.whenLost`), and C# makes each revision once. An earlier
+    // lost one is superseded: C# drops a request older than one it made.
+    stopRequestWatch?.();
+    const send = (again: boolean): void => {
+      stopRequestWatch = twin.whenLost(twin.report('OnValueRequest', request, again), () => send(true));
+    };
+    send(false);
+    watch?.reported();
     return revision;
+  }
+
+  // ADR 04 Amendments 2026-12-24, "a submission waits for a slider's change C# has yet to answer": the inputs show the candidate until then, also
+  // one the application refuses.
+  const submits = twin.synchronous ? null : holdSubmits(root, { form: () => inputs.find((input) => input != null)?.form ?? null, behind: () => pending.size > 0 });
+
+  // ADR 04 Amendments 2026-12-25, "the application's event behind edits that wait for a render": a gesture's end and a focus report run behind the
+  // changes, as those do behind each other.
+  const watch = twin.synchronous
+    ? null
+    : watchEventsBehind(
+        root,
+        (event) => {
+          if (event.type === 'blur' || event.type === 'focusout') {
+            return restoringFocusVisible || indexOfInput((event as FocusEvent).relatedTarget) >= 0;
+          }
+          const target = getTarget(event);
+          return event.type === 'keydown'
+            ? indexOfInput(target) >= 0 && isFieldKey(event, (key) => ALL_KEYS.has(key))
+            : target instanceof Element && control !== null && contains(control, target);
+        },
+        () => twin.report('OnEventBehind', null),
+      );
+  function report(method: string, payload: object): void {
+    twin.report(method, payload);
+    if (pending.size > 0) {
+      watch?.reported();
+    }
   }
 
   function differs(next: number[]): boolean {
@@ -907,11 +948,17 @@ export function attach(
     }
     const input = inputs[index]!;
 
+    // ADR 04 Amendments 2026-12-25, "what comes behind a submission that waits".
+    if (submits?.holds() === true && !event.defaultPrevented && ALL_KEYS.has(event.key)) {
+      submits.later(event);
+      return;
+    }
+
     // SLD-API-22, SLD-EVT-09: the consumer's C# handler first, inside the dispatch on WebAssembly.
     if (options.keyHandlers) {
       const verdict = decide(twin, KEY_POINT, event, 'run');
       if (!twin.lastDecisionWasSynchronous) {
-        twin.report('OnKeyDown', { index, event: snapshot(event) });
+        report('OnKeyDown', { index, event: snapshot(event) });
       }
       if (verdict === 'stop') {
         return;
@@ -1039,7 +1086,7 @@ export function attach(
     active = index;
     lastUsed = index;
     render();
-    twin.report('OnFocusChange', { index, focused: true, outside: false, event: snapshot(event) });
+    report('OnFocusChange', { index, focused: true, outside: false, event: snapshot(event) });
   }
 
   function onFocusOut(event: FocusEvent): void {
@@ -1055,7 +1102,7 @@ export function attach(
     render();
     const related = event.relatedTarget instanceof Element ? event.relatedTarget : null;
     const outside = !thumbElements.some((thumb) => thumb !== null && contains(thumb, related));
-    twin.report('OnFocusChange', { index, focused: false, outside, event: snapshot(event) });
+    report('OnFocusChange', { index, focused: false, outside, event: snapshot(event) });
   }
 
   // -------------------------------------------------------------------------------------------------------------
@@ -1190,7 +1237,7 @@ export function attach(
   function setDragging(next: boolean): void {
     if (dragging !== next) {
       dragging = next;
-      twin.report('OnGesture', { active: true, dragging: next, commit: false });
+      report('OnGesture', { active: true, dragging: next, commit: false });
     }
   }
 
@@ -1253,7 +1300,7 @@ export function attach(
     active = -1;
     dragging = false;
     pressedThumbCenterOffset = null;
-    twin.report('OnGesture', { active: false, dragging: false, commit: true, event: snapshot(event) });
+    report('OnGesture', { active: false, dragging: false, commit: true, event: snapshot(event) });
     if ('pointerType' in event && control?.hasPointerCapture((event as PointerEvent).pointerId)) {
       control.releasePointerCapture((event as PointerEvent).pointerId);
     }
@@ -1298,7 +1345,7 @@ export function attach(
       focusThumb(finger.thumbIndex);
       if (!listening) {
         dragging = false;
-        twin.report('OnGesture', { active: true, dragging: false, commit: false });
+        report('OnGesture', { active: true, dragging: false, commit: false });
       }
       setValueFromPointer(finger, 'track-press', event, coords);
       moveCount = 0;
@@ -1358,7 +1405,7 @@ export function attach(
       focusFrame.request(() => focusThumb(finger.thumbIndex));
     }
     dragging = true;
-    twin.report('OnGesture', { active: true, dragging: true, commit: false });
+    report('OnGesture', { active: true, dragging: true, commit: false });
 
     const pressedOnAnyThumb = pressedThumbCenterOffset != null;
     if (!pressedOnAnyThumb) {
@@ -1420,7 +1467,7 @@ export function attach(
     }
     stopListening();
     dragging = false;
-    twin.report('OnGesture', { active: false, dragging: false, commit: false });
+    report('OnGesture', { active: false, dragging: false, commit: false });
   }
 
   // -------------------------------------------------------------------------------------------------------------
@@ -1483,6 +1530,9 @@ export function attach(
       }
       pending.delete(revision);
     }
+    if (pending.size === 0) {
+      watch?.answered();
+    }
     resolve();
 
     // SLD-FOC-05, SLD-PTR-17: disabling drops the gesture and blurs the focused element inside the root.
@@ -1496,6 +1546,7 @@ export function attach(
     }
     refresh();
     replay?.();
+    submits?.settle();
   }
 
   root.addEventListener('keydown', onKeyDown);
@@ -1543,6 +1594,9 @@ export function attach(
         return;
       }
       disposed = true;
+      submits?.dispose();
+      watch?.stop();
+      stopRequestWatch?.();
       disabledObserver.disconnect();
       stopListening();
       focusFrame.cancel();
@@ -1566,3 +1620,6 @@ export function attach(
   root[attachedHandle] = handle;
   return disposeOnLost(twin, handle);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

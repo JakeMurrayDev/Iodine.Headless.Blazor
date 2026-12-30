@@ -187,19 +187,17 @@ public sealed class AsyncConsumerHandlerTests : BunitContext
     [Trait("Requirement", "RND-EVT-02")]
     public async Task When_the_consumer_handlers_rest_and_the_parts_handler_both_fail_both_failures_reach_the_error_boundary()
     {
-        TaskCompletionSource pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
         IRenderedComponent<RecordingErrorBoundary> cut = Render<RecordingErrorBoundary>(p => p
             .AddChildContent<SampleRoot>(s => s
                 .Add(x => x.ThrowOnClick, true)
                 .AddUnmatched("onclick", EventCallback.Factory.Create<MouseEventArgs>(new Receiver(), async _ =>
                 {
-                    await pending.Task;
+                    // The next turn of the renderer's: a failure that comes later no longer holds the part's back (ADR 05 Amendments 2026-12-30).
+                    await Task.Yield();
                     throw new InvalidOperationException("The consumer's rest failed on purpose.");
                 }))));
 
-        Task click = cut.Find("div").ClickAsync(new MouseEventArgs());
-        pending.SetResult();
-        await click;
+        await cut.Find("div").ClickAsync(new MouseEventArgs());
 
         // One dispatch: an error boundary disposes its subtree at the first exception, so both failures travel together.
         cut.WaitForAssertion(() => Assert.Single(cut.Instance.Errors), TimeSpan.FromSeconds(5));

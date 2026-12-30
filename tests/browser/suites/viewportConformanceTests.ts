@@ -1,6 +1,6 @@
 import { type Locator, type Page } from '@playwright/test';
 import { delayCircuit, expect, test, type RenderMode } from '../helpers';
-import { gotoPopupFixture, pressInPage, settle, type PopupFixtureOptions } from './popupFixture';
+import { gotoPopupFixture, pressInPage, settle, waitForHandle, type PopupFixtureOptions } from './popupFixture';
 
 // Base UI's viewportConformanceTests (packages/react/test/viewportConformanceTests.tsx at v1.9.0), titles verbatim, as a
 // Playwright helper (ADR 09 Amendments 2026-10-27; ADR 06 Amendments 2026-10-27, one fixture base). A family's spec calls
@@ -151,6 +151,12 @@ export function viewportConformanceTests(config: ViewportConformanceConfig): voi
   }
 
   async function activateTrigger(page: Page, trigger: Locator): Promise<void> {
+    // A page's first popup shows without its script for a moment on WebAssembly, and a move to another trigger then has no animation (known
+    // limitations). On Server the script attaches from the Viewport's marker, which the titles with a delay prove.
+    if (page.url().includes('/wasm/') && (await getViewport(page).count()) > 0) {
+      await waitForHandle(getViewport(page), 'iodine.popup.handle', 'iodine.popup.loadedViewport');
+    }
+
     if (openOn === 'click') {
       await trigger.click();
       return;
@@ -161,12 +167,12 @@ export function viewportConformanceTests(config: ViewportConformanceConfig): voi
   }
 
   /** Declares a title; one listed open is skipped with its reason. */
-  function it(title: string, body: (args: { page: Page; mode: RenderMode }) => Promise<void>): void {
+  function it(title: string, body: (args: { page: Page; mode: RenderMode }) => Promise<void>, details: { tag?: string } = {}): void {
     if (only && !only.includes(title)) {
       return;
     }
 
-    test(title, async ({ page, mode }) => {
+    test(title, details, async ({ page, mode }) => {
       test.skip(title in listedOpen, listedOpen[title]);
       await body({ page, mode });
     });
@@ -292,6 +298,35 @@ export function viewportConformanceTests(config: ViewportConformanceConfig): voi
         await expect(getContent(page, 'Content 2')).toBeVisible();
       });
 
+      // ADR 04 Amendments 2026-12-25, "a page's first popup finds its scripts loaded": what is left, a known limitation. Blazor has replaced the
+      // first trigger's content before the script could keep it, so there is nothing to animate from, and nothing comes back later.
+      if (!only) {
+        test('port: a move to another trigger before js/popup.js has come changes the content without an animation, then and later', { tag: '@coverage' }, async ({ page, mode }) => {
+          let release = (): void => {};
+          const released = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          await page.route(/\/js\/popup[.][^/]*js$/, async (route) => {
+            await released;
+            await route.continue();
+          });
+          await renderPositionedTriggers(page, mode, { top: 10, left: 10 }, { top: 100, left: 200 }, '0.3s');
+          const activate = (number: number) => (openOn === 'click' ? getTrigger(page, number).click() : getTrigger(page, number).focus());
+
+          await activate(1);
+          await expect(getContent(page, 'Content 1')).toBeVisible();
+          await recordViewport(page);
+          await activate(2);
+          await expect(getContent(page, 'Content 2')).toBeVisible();
+          await expect(getContent(page, 'Content 1')).toHaveCount(0);
+
+          release();
+          await waitForHandle(getViewport(page), 'iodine.popup.handle', 'iodine.popup.loadedViewport');
+          await waitFrames(page, 4);
+          expect((await viewportRecords(page)).filter((record) => record.transitioning || record.previous !== null)).toEqual([]);
+        });
+      }
+
       morph('sets `data-activation-direction` from the previous to the new trigger', async ({ page, mode }) => {
         // `getActivationDirection` unit tests cover every direction and the tolerance.
         // This case checks the measured trigger centers reach the attribute.
@@ -403,6 +438,10 @@ export function viewportConformanceTests(config: ViewportConformanceConfig): voi
 
         await activateTrigger(page, getTrigger(page, 1));
         await expect(page.locator('[data-current]')).toHaveCount(1);
+        // The page's first popup loads the Viewport's module. A switch that C# answers before the module has loaded finds no
+        // previous content to morph from; the titles of an immediate switch are below.
+        await expect(getPopup(page)).toHaveAttribute('style', /--popup-width/);
+        await settle(fixture);
 
         await recordViewport(page);
         await activateTrigger(page, getTrigger(page, 2));
@@ -467,6 +506,8 @@ export function viewportConformanceTests(config: ViewportConformanceConfig): voi
               'creates morphing containers during transitions',
               'sets `data-activation-direction` from the previous to the new trigger',
               'keeps the latest transition active during rapid trigger changes',
+              // ADR 04 Amendments 2026-12-24, "a kept popup that opens again".
+              'creates morphing containers after a kept-mounted popup closes and reopens',
             ]
           : [],
       );
@@ -475,7 +516,8 @@ export function viewportConformanceTests(config: ViewportConformanceConfig): voi
           test.skip(mode !== 'server', 'No circuit to delay on WebAssembly');
           await delayCircuit(page, 150);
           await body({ page, mode });
-        });
+          // The base has this one right in eight or more of ten runs (ADR 11 Amendments 2026-12-30).
+        }, title.includes('kept-mounted') ? { tag: '@coverage' } : {});
       }
 
       // Issue 176 (PSH-ANI-05; audit F3, 2026-12-01): Base UI starts the morph in the commit of any trigger change while

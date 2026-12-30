@@ -1,0 +1,24 @@
+<TabsRoot TValue="string" @bind-Value="tab" Orientation="Orientation.Horizontal" OnValueChange="HandleValueChange">
+    <TabsList ActivateOnFocus="true" LoopFocus="true">
+        <TabsTab Value="@("overview")" Disabled="false" NativeButton="true">Overview</TabsTab>
+        <TabsTab Value="@("projects")">Projects</TabsTab>
+        <TabsIndicator />
+    </TabsList>
+    <TabsPanel Value="@("overview")" KeepMounted="true">Overview</TabsPanel>
+</TabsRoot>
+<TabsRoot DefaultValue="1"><TabsList><TabsTab Value="1">One</TabsTab></TabsList></TabsRoot>
+<TabsRoot @bind-Value="tab" @bind-Value:after="@(() => visits++)"><TabsList><TabsTab Value="@("overview")">Overview</TabsTab></TabsList></TabsRoot>
+<TabsRoot @bind-Value:get="tab" @bind-Value:set="@(value => tab = value)"><TabsList><TabsTab Value="@("overview")">Overview</TabsTab></TabsList></TabsRoot>
+
+@code {
+    private string? tab = "overview";
+    private int visits;
+
+    private void HandleValueChange(ValueChangeEventArgs<string> args)
+    {
+        if (args.Details is TabsChangeEventDetails { ActivationDirection: TabsActivationDirection.Left })
+        {
+            args.Details.Cancel();
+        }
+    }
+}

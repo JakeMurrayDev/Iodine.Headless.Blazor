@@ -1,0 +1,130 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@inherits BunitContext
+@using System.Text.Json
+@using Bunit
+@using Microsoft.Extensions.DependencyInjection
+@using Microsoft.JSInterop
+@*
+    ADR 04 Amendments 2026-12-24, "a move between triggers before the module attaches", at L2. The page reports the end of a move between
+    triggers once it has seen the trigger change. The positioner's handle waits for the portal's move, a round trip on Server, so a move
+    made meanwhile reached the page as the first trigger, and `data-instant="trigger-change"` never came (POP-ANI-07, MNU-ANI-08).
+*@
+
+@code {
+    private readonly BunitJSModuleInterop popup;
+    private readonly BunitJSModuleInterop popupHandle;
+
+    public TriggerSwitchBeforeAttachTests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddIodineHeadlessBlazor();
+        popup = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/popup.js");
+        popup.Mode = JSRuntimeMode.Loose;
+        popupHandle = popup.SetupModule("attach", _ => true);
+        popupHandle.Mode = JSRuntimeMode.Loose;
+    }
+
+    private static RenderFragment Popover(PopoverHandle<NoPayload> handle) =>
+        @<PopoverRoot TPayload="NoPayload" Handle="handle">
+            <PopoverTrigger TPayload="NoPayload" id="one">One</PopoverTrigger>
+            <PopoverTrigger TPayload="NoPayload" id="two">Two</PopoverTrigger>
+            <PopoverPortal><PopoverPositioner><PopoverPopup>Content</PopoverPopup></PopoverPositioner></PopoverPortal>
+        </PopoverRoot>;
+
+    private static RenderFragment Menu(MenuHandle<NoPayload> handle) =>
+        @<MenuRoot TPayload="NoPayload" Handle="handle">
+            <MenuTrigger TPayload="NoPayload" id="one">One</MenuTrigger>
+            <MenuTrigger TPayload="NoPayload" id="two">Two</MenuTrigger>
+            <MenuPortal><MenuPositioner><MenuPopup><MenuItem>Copy</MenuItem></MenuPopup></MenuPositioner></MenuPortal>
+        </MenuRoot>;
+
+    private static string?[] TriggersOf(IEnumerable<object?> options) =>
+        [.. options.OfType<string>()
+            .Select(json => JsonDocument.Parse(json).RootElement)
+            .Where(root => root.TryGetProperty("positioner", out JsonElement positioner) && positioner.ValueKind == JsonValueKind.Object)
+            .Select(root => root.GetProperty("positioner").GetProperty("activeTriggerId").GetString())];
+
+    // What the page was told about the active trigger, in order, once the portal has moved.
+    private async Task<string?[]> TriggersSentAsync(IRenderedComponent<IComponent> cut, HeldAttachRuntime runtime)
+    {
+        // The held runtime is a test double, not interop: the analyzer reads its members as JS interop calls.
+#pragma warning disable BL0016
+        runtime.Release();
+#pragma warning restore BL0016
+        string?[] sent = [];
+        for (int poll = 0; poll < 100 && sent.LastOrDefault() != "two"; poll++)
+        {
+            await Task.Delay(10, Xunit.TestContext.Current.CancellationToken);
+            sent = await cut.InvokeAsync(() => TriggersOf([
+                .. popup.Invocations["attach"].Select(attach => attach.Arguments[1]),
+                .. popupHandle.Invocations["update"].Select(update => update.Arguments[0]),
+            ]));
+        }
+
+        return sent;
+    }
+
+    private HeldAttachRuntime HoldPortal()
+    {
+        HeldAttachRuntime runtime = new(JSInterop.JSRuntime, "portal.js", dispatcher: () => Renderer.Dispatcher);
+        Services.AddSingleton<IJSRuntime>(runtime);
+        return runtime;
+    }
+
+    [Theory(DisplayName = "port: a move between triggers made before the positioner's handle attaches reaches the page as a move")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "POP-ANI-07")]
+    public async Task A_move_before_the_attach_reaches_the_page_as_a_move(bool menu)
+    {
+        HeldAttachRuntime runtime = HoldPortal();
+        PopoverHandle<NoPayload> popover = new();
+        MenuHandle<NoPayload> menus = new();
+        IRenderedComponent<IComponent> cut = Render(menu ? Menu(menus) : Popover(popover));
+
+        _ = cut.InvokeAsync(() => menu ? menus.OpenAsync("one") : popover.OpenAsync("one"));
+        _ = cut.InvokeAsync(() => menu ? menus.OpenAsync("two") : popover.OpenAsync("two"));
+
+        Assert.Equal(["one", "two"], await TriggersSentAsync(cut, runtime));
+    }
+
+    // useTriggerSwitchTransition.ts:85-111 keeps the trigger before a close, so an open from another one while the popup closes is a move:
+    // the pointer that leaves one trigger for the next closes the popup and opens it again.
+    [Theory(DisplayName = "port: an open from another trigger while the popup closes, before the positioner's handle attaches, reaches the page as a move")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "POP-ANI-07")]
+    public async Task An_open_from_another_trigger_while_the_popup_closes_is_a_move(bool menu)
+    {
+        HeldAttachRuntime runtime = HoldPortal();
+        PopoverHandle<NoPayload> popover = new();
+        MenuHandle<NoPayload> menus = new();
+        IRenderedComponent<IComponent> cut = Render(menu ? Menu(menus) : Popover(popover));
+
+        _ = cut.InvokeAsync(() => menu ? menus.OpenAsync("one") : popover.OpenAsync("one"));
+        _ = cut.InvokeAsync(() => menu ? menus.CloseAsync() : popover.CloseAsync());
+        _ = cut.InvokeAsync(() => menu ? menus.OpenAsync("two") : popover.OpenAsync("two"));
+
+        Assert.Equal(["one", "two"], await TriggersSentAsync(cut, runtime));
+    }
+
+    [Theory(DisplayName = "port: an open from the trigger of the last move, before the positioner's handle attaches, is no move")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "POP-ANI-07")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task An_open_from_the_same_trigger_is_no_move(bool menu)
+    {
+        HeldAttachRuntime runtime = HoldPortal();
+        PopoverHandle<NoPayload> popover = new();
+        MenuHandle<NoPayload> menus = new();
+        IRenderedComponent<IComponent> cut = Render(menu ? Menu(menus) : Popover(popover));
+
+        _ = cut.InvokeAsync(() => menu ? menus.OpenAsync("one") : popover.OpenAsync("one"));
+        _ = cut.InvokeAsync(() => menu ? menus.OpenAsync("two") : popover.OpenAsync("two"));
+        _ = cut.InvokeAsync(() => menu ? menus.CloseAsync() : popover.CloseAsync());
+        _ = cut.InvokeAsync(() => menu ? menus.OpenAsync("two") : popover.OpenAsync("two"));
+
+        Assert.Equal(["two"], await TriggersSentAsync(cut, runtime));
+    }
+}

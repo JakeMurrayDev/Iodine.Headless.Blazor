@@ -28,6 +28,8 @@ A submission that passed validation runs `OnFormSubmit`, which can send the valu
 
 <demo name="form/server-errors"></demo>
 
+Give a field whose errors can come from the server a `<FieldError />` without `Match`. One with a `Match` shows only while that check fails.
+
 ### Submit form values as an object
 
 `OnFormSubmit` receives the values of the form's named fields as `args.Values`, a read-only dictionary by field name. Read them with `TryGetValue<T>`: a `FieldControl` gives a `string`, a number field a `double`, a switch or a checkbox a `bool`. This is useful when you need to transform the values before submission, or send them to another API.
@@ -60,7 +62,13 @@ Blazor's own schema validation is DataAnnotations, through an `EditForm`. Fields
 
 <demo name="form/validation"></demo>
 
+Unlike `Form`, an `EditForm` does not move the focus to the first invalid control when a submission fails. See [Moving the focus to the first invalid control](/handbook/forms#moving-the-focus-to-the-first-invalid-control).
+
 To validate a model inside a `Form` instead, place a validator component inside it that registers an `IFormValidator` with the form's `IFormValidationHost`; the form waits for it on submission, and `FormErrorSummary` shows the messages no field shows. See [Validating with a validator component](/handbook/forms#validating-with-a-validator-component). For a one-off check, validate the values in `OnFormSubmit` and return the messages as a `FormErrors` instance mapped to each field's `Name`, as in [Returning errors from a server](#returning-errors-from-a-server).
+
+### Fields in a hidden panel
+
+A field in a tab or accordion panel that is hidden but still mounted takes part in validation, so an invalid one stops the submission with nothing to see. Give such fields `ValidationMode.OnBlur` or `ValidationMode.OnChange`, so the user sees the error before leaving the panel. `FormErrorSummary` doesn't help here: it shows only the messages that no field shows.
 
 ## API reference
 

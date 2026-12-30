@@ -1,0 +1,29 @@
+<NumberFieldRoot @bind-Value="amount" Min="0" Max="100" Step="5" SmallStep="0.1" LargeStep="10" SnapOnStep="true" AllowOutOfRange="false" AllowWheelScrub="true"
+                 Format="@(new NumberFormatOptions { Style = NumberFormatStyle.Currency, Currency = "EUR" })" Culture="CultureInfo.InvariantCulture"
+                 Disabled="false" ReadOnly="false" Required="true" Id="amount" Name="amount" Form="order"
+                 OnValueChange="HandleValueChange" OnValueCommitted="@(args => committed = args.Value)">
+    <NumberFieldScrubArea Direction="Orientation.Horizontal" PixelSensitivity="2" TeleportDistance="200">
+        <label for="amount">Amount</label>
+        <NumberFieldScrubAreaCursor />
+    </NumberFieldScrubArea>
+    <NumberFieldGroup>
+        <NumberFieldDecrement Disabled="false" NativeButton="true">-</NumberFieldDecrement>
+        <NumberFieldInput />
+        <NumberFieldIncrement Disabled="false" NativeButton="true">+</NumberFieldIncrement>
+    </NumberFieldGroup>
+</NumberFieldRoot>
+<NumberFieldRoot DefaultValue="1" Step="@StepValue.Any" Format="@("N2")" />
+<NumberFieldRoot Value="@amount" ValueChanged="@(value => amount = value)" ValueExpression="@(() => amount)" />
+
+@code {
+    private double? amount = 10;
+    private double? committed;
+
+    private void HandleValueChange(ValueChangeEventArgs<double?> args)
+    {
+        if (args.Details is NumberFieldChangeEventDetails details)
+        {
+            amount = args.Value + (details.Direction ?? 0);
+        }
+    }
+}

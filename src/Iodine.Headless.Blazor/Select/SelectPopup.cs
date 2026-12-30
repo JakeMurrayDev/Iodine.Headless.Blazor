@@ -74,6 +74,7 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     private readonly Action positionerChanged;
     private SelectStore? store;
     private CompositeRootBehavior? list;
+    private RenderTurn? turn;
     private FocusManagerBehavior? focus;
     private PopupModuleAttachment? popupModule;
     private TransitionsTwin? transitions;
@@ -107,9 +108,9 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     private string? consumerStyle;
     private bool announcedRetain;
     private bool disposed;
-    private EventSnapshot? finalResolvedFor;
-    private FocusTargetValue? resolvedFinal;
+    private FinalFocusAnswer finalAnswer;
     private bool warnedFinalFocus;
+    private bool renderedOpen;
 
     /// <summary>Initializes a new instance of the <see cref="SelectPopup"/> class.</summary>
     public SelectPopup()
@@ -183,6 +184,9 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     /// <inheritdoc />
     protected override StateAttributesMapping<SelectPopupState>? StateAttributesMapping => s_mapping;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootStore;
+
     /// <summary>Gets a task that completes once the popup's transitions handle has attached the first time.</summary>
     internal Task TwinAttached => attachedSignal.Task;
 
@@ -208,10 +212,10 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     {
         store = SelectStore.Require(RootStore);
         SelectPositionerContext.Require(PositionerContext);
-        list = new CompositeRootBehavior(JSRuntime, IdGenerator, StateHasChanged, DispatchExceptionAsync, onKeyDown) { ReportItems = true };
+        list = new CompositeRootBehavior(JSRuntime, IdGenerator, StateHasChanged, DispatchExceptionAsync, onKeyDown) { ReportItems = true, CloseSettler = ReachRendersAsync };
         list.ItemsChanged += OnItemsChanged;
         store.PopupList = list;
-        focus = new FocusManagerBehavior(JSRuntime, InvokeAsync, snapshot => store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.FocusOut) { Event = snapshot }), DispatchExceptionAsync);
+        focus = new FocusManagerBehavior(JSRuntime, InvokeAsync, CloseOnFocusOutAsync, DispatchExceptionAsync);
         popupModule = new PopupModuleAttachment(JSRuntime);
         boundaryPart = store.RegisterBoundaryPart();
         retainRegistration = store.OnUnmountPreventionChanging(AnnounceRetainExit);
@@ -239,6 +243,7 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
+        renderedOpen = open!.Value;
         focus!.SetInputs(FocusInputs());
         base.BuildRenderTree(builder);
     }
@@ -246,7 +251,13 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!Enabled)
+        {
+            turn?.Rendered();
+        }
+
         SelectStore current = store!;
+        focus!.Prepare(Element, null);
         if (Element is { } element)
         {
             // Issue 381 (design point 10m-1 (a), chosen by the user 2026-11-27; the rule and its cost in ADR 04 Amendments
@@ -269,8 +280,13 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
             Task transitionsSync = SyncTransitionsAsync(element);
             Task moduleSync = popupModule!.SyncAsync(element, ToolbarContext is null ? s_freeKeys : s_stoppedKeys);
             Task listSync = list!.AfterRenderAsync(Enabled, element, Id);
-            focus!.SetInputs(FocusInputs());
-            await focus.AfterRenderAsync(element, Id);
+            // ADR 04 Amendments 2026-12-30, "a FinalFocusResolver that renders the page": a close this popup has not rendered yet waits for its render.
+            if (open!.Value || !renderedOpen)
+            {
+                focus!.SetInputs(FocusInputs());
+            }
+
+            await focus!.AfterRenderAsync(element, Id);
             await listSync;
             current.PopupListAttached = !disposed && list.TwinAttached.IsCompletedSuccessfully;
             await moduleSync;
@@ -286,6 +302,7 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
         if (disposing)
         {
             disposed = true;
+            turn?.End();
             store?.SetListboxConsumerId(list: false, null);
             if (store is not null)
             {
@@ -369,6 +386,8 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn?.Rendered();
+
         // ADR 04 Amendments 2026-12-04: every open from this render to the transitions attach is one the module never sees.
         if (shownRevision < 0)
         {
@@ -536,9 +555,15 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
         attachedSignal.Complete();
     }
 
+    // ADR 04 Amendments 2026-12-29, "the answer to a list's close comes behind its renders".
+    private Task ReachRendersAsync() => disposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+
     // SEL-STA-04..06, 12..14: the floating handle's order report reaches the store, which joins the item values to it.
     // The sweep of 2026-12-02: a reconciliation's value request (its OnValueChange) that fails reaches the part.
     private void OnItemsChanged() => InvokeObserved(() => store!.PublishOrderAsync(OrderedIds()));
+
+    private Task<bool> CloseOnFocusOutAsync(EventSnapshot snapshot) =>
+        store!.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.FocusOut) { Event = snapshot });
 
     private IReadOnlyList<string> OrderedIds()
     {
@@ -564,7 +589,7 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
             Open = isOpen,
             Modal = false,
             Disabled = !mounted!.Value,
-            ReturnFocus = ResolveFinalFocus(isOpen ? null : closeEvent!.Value),
+            ReturnFocus = ResolveFinalFocus(isOpen),
             RestoreFocus = FocusManagerTwin.RestoreTabbable,
             OpenInteractionType = method,
             CloseEvent = isOpen ? null : closeEvent!.Value,
@@ -580,28 +605,11 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
 
     // ADR 08 Amendments 2026-10-28: the resolver wins, called once per committed close with the close interaction type
     // the focus manager classifies (FLT-FOC-10); SEL-EVT-17's item-press `''` is §16 Q5's known gap, replicated.
-    private FocusTargetValue? ResolveFinalFocus(EventSnapshot? closeEvent)
+    private FocusTargetValue? ResolveFinalFocus(bool isOpen)
     {
-        if (FinalFocusResolver is { } resolver)
-        {
-            if (closeEvent is not { } snapshot)
-            {
-                return default(FocusTargetValue?);
-            }
-
-            if (!ReferenceEquals(finalResolvedFor, snapshot))
-            {
-                finalResolvedFor = snapshot;
-                InteractionType closeType = store!.State.CloseByItemPress
-                    ? InteractionType.Unknown
-                    : CloseTypeClassifier.Classify(snapshot, focus!.RecordedInteractionType);
-                resolvedFinal = resolver(closeType) ?? new FocusTargetValue(false);
-            }
-
-            return resolvedFinal;
-        }
-
-        return FinalFocus;
+        EventSnapshot? cause = store!.State.CloseByItemPress ? null : closeEvent!.Value;
+        FocusTargetValue? answer = finalAnswer.Resolve(isOpen, FinalFocusResolver, cause, focus!.RecordedInteractionType);
+        return FinalFocusResolver is null ? FinalFocus : answer;
     }
 
     private void WarnBothFocusForms()

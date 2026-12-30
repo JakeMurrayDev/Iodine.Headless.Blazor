@@ -1,5 +1,7 @@
+using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Iodine.Headless.Blazor;
 
@@ -19,6 +21,9 @@ public sealed class DirectionProvider : ComponentBase
     private RenderFragment? cascadedContent;
     private RenderFragment? cascade;
 
+    [Inject]
+    private IServiceProvider Services { get; set; } = null!;
+
     /// <summary>Gets or sets the reading direction of the text.</summary>
     /// <value>The direction the components inside read. The default is <see cref="TextDirection.Ltr"/>.</value>
     [Parameter]
@@ -33,7 +38,13 @@ public sealed class DirectionProvider : ComponentBase
     protected override void OnParametersSet()
     {
         // The readers subscribed to the fixed cascade re-render now, in the batch that applies the new direction.
-        context.SetDirection(Direction);
+        if (context.Direction != Direction)
+        {
+            context.SetDirection(Direction);
+
+            // Optional: the provider works in an app without the library's services, which then renders no part to tell.
+            Services.GetService<PartIdGenerator>()?.ConfigurationChanged();
+        }
 
         if (cascade is null || !ReferenceEquals(cascadedContent, ChildContent))
         {

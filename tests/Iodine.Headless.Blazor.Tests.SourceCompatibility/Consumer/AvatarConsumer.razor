@@ -1,0 +1,10 @@
+<AvatarRoot class="avatar">
+    <AvatarImage Src="/photo.png" SrcSet="/photo@2x.png 2x" Sizes="48px" CrossOrigin="anonymous" ReferrerPolicy="no-referrer" KeepMounted="true"
+                 OnLoadingStatusChange="@(status => loading = status)" alt="Photo" width="48" />
+    <AvatarFallback Delay="600">JM</AvatarFallback>
+</AvatarRoot>
+<AvatarRoot><AvatarFallback Delay="@TimeSpan.FromSeconds(1)">LM</AvatarFallback></AvatarRoot>
+
+@code {
+    private ImageLoadingStatus loading;
+}
