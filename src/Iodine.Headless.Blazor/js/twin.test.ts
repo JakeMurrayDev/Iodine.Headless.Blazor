@@ -382,22 +382,25 @@ describe('disposeOnLost', () => {
   });
 
   // 2026-12-30: a text of 40,000 characters closed the connection every five seconds, until the page was loaded again.
-  it.each([
+  for (const [message, value, times] of [
     ['a text of 31,000 characters', 'x'.repeat(31_000), 2],
     ['a text of 33,000 characters', 'x'.repeat(33_000), 1],
     ['12,000 accented characters', 'é'.repeat(12_000), 2],
     ['12,000 characters of three bytes', '日'.repeat(12_000), 1],
     ['9,000 line breaks', '\n'.repeat(9_000), 2],
     ['12,000 line breaks', '\n'.repeat(12_000), 1],
-  ])('port: a report Blazor Server closes the connection at goes once, and any other again: %s', (_, value, times) => {
-    const { twin, reports } = createFakeTwin();
-    const channel = createTwinChannel(twin);
+  ] as const) {
+    // The base sends every one again.
+    it(`port: a report Blazor Server closes the connection at goes once, and any other again: ${message}`, { tags: times === 2 ? ['coverage'] : [] }, () => {
+      const { twin, reports } = createFakeTwin();
+      const channel = createTwinChannel(twin);
 
-    channel.report('OnEdit', { value });
-    channel.report('OnEdit', { value }, true);
+      channel.report('OnEdit', { value });
+      channel.report('OnEdit', { value }, true);
 
-    expect(reports).toHaveLength(times);
-  });
+      expect(reports).toHaveLength(times);
+    });
+  }
 
   it('port: without a channel the handle is returned as it is', () => {
     const handle = { update() {}, dispose() {} };

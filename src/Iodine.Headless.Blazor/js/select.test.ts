@@ -615,7 +615,7 @@ describe('select module: aligned placement (port titles)', () => {
       expect([placements(), positioner.style.left]).toEqual([3, '100px']);
     });
 
-    it('lets its placement go when the page hides it, ahead of C#\'s options of the close', { tags: ['coverage'] }, async () => {
+    it('lets its placement go when the page hides it, ahead of C#\'s options of the close', async () => {
       const { positioner, render } = await reopened();
       await render(false);
       expect(positioner.style.left).toBe('');

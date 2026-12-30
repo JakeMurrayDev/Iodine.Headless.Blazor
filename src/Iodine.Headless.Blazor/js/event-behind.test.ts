@@ -113,7 +113,9 @@ for (const kind of ['number', 'otp', 'slider'] as const) {
       });
     }
 
-    it("port: C# hears nothing of the field's own acts behind an edit", () => {
+    // The slider's two guards hold on the base too, whose slider tells C# of no event.
+    const guard = { tags: kind === 'slider' ? ['coverage'] : [] };
+    it("port: C# hears nothing of the field's own acts behind an edit", guard, () => {
       const shown = kinds[kind](false);
 
       shown.edit();
@@ -132,7 +134,7 @@ for (const kind of ['number', 'otp', 'slider'] as const) {
       expect(shown.sent()).not.toContain('OnEventBehind');
     });
 
-    it('port: C# hears of no event behind an answered edit, nor on WebAssembly or behind a field that is gone', () => {
+    it('port: C# hears of no event behind an answered edit, nor on WebAssembly or behind a field that is gone', guard, () => {
       const answered = kinds[kind](false);
       answered.edit();
       answered.answer();

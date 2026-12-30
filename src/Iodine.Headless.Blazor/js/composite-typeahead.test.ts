@@ -647,7 +647,7 @@ describe('typeahead before the list attaches (port)', () => {
       expect([harness.matches.map((match) => match.index), asked(harness)]).toEqual([[0], [true]]);
     });
 
-    it('port: goes on with its search where the letter matches, and opens nothing', { tags: ['coverage'] }, async () => {
+    it('port: goes on with its search where the letter matches, and opens nothing', async () => {
       const { harness, arrive } = closedSelect();
       keyDown(harness.reference, 'b');
       keyDown(harness.reference, ' ');
@@ -656,7 +656,7 @@ describe('typeahead before the list attaches (port)', () => {
       expect([harness.matches.map((match) => match.index), asked(harness)]).toEqual([[0], []]);
     });
 
-    it('port: opens nothing where the focus left the trigger behind it, also once it is back', { tags: ['coverage'] }, async () => {
+    it('port: opens nothing where the focus left the trigger behind it, also once it is back', async () => {
       const outside = document.createElement('button');
       for (const comesBack of [false, true]) {
         const { harness, arrive } = closedSelect();
@@ -673,7 +673,7 @@ describe('typeahead before the list attaches (port)', () => {
       }
     });
 
-    it('port: opens a list that an Escape behind it closes', { tags: ['coverage'] }, async () => {
+    it('port: opens a list that an Escape behind it closes', async () => {
       const { harness, arrive, open } = closedSelect();
       harness.popup.updateSession({ session: { dismiss: {} } });
       keyDown(harness.reference, 'z');
@@ -1382,7 +1382,7 @@ describe('a new search on a closed list behind a choice C# has still to answer (
     ['refused the choice', () => undefined, 0],
     ['chose another item instead', () => 3, 0],
     ['took the choice', (chosen: number) => chosen, 1],
-  ] as const)('port: it starts from the item that is selected once C# has answered, where the application %s', { tags: ['coverage'] }, async (_, application, expected) => {
+  ] as const)('port: it starts from the item that is selected once C# has answered, where the application %s', async (_, application, expected) => {
     for (const harness of [select(), comboboxTrigger()]) {
       harness.reference.focus();
       harness.forceMount();
@@ -1413,7 +1413,7 @@ describe('a new search on a closed list behind a choice C# has still to answer (
     expect(matches(harness)).toEqual([0, 1, 0]);
   });
 
-  it('port: a choice the connection lost is no longer remembered once C# answers again', { tags: ['coverage'] }, async () => {
+  it('port: a choice the connection lost is no longer remembered once C# answers again', async () => {
     const harness = select();
     harness.forceMount();
     harness.popup.line.set('down');
@@ -1425,7 +1425,7 @@ describe('a new search on a closed list behind a choice C# has still to answer (
     expect(matches(harness)).toEqual([0]);
   });
 
-  it('port: on WebAssembly a choice the application refuses is never remembered', { tags: ['coverage'] }, () => {
+  it('port: on WebAssembly a choice the application refuses is never remembered', () => {
     const harness = select({ synchronous: true });
     harness.forceMount();
     type('blb');

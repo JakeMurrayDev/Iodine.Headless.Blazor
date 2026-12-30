@@ -445,7 +445,7 @@ describe('the move of a Tab that waited', () => {
     expect(['b', 'a', 'second two', 'two'].map((from) => moved(from, true))).toEqual(['a', 'second two', 'two', 'one']);
   });
 
-  it('port: from an element outside the order the move goes on from its place in the page', { tags: ['coverage'] }, () => {
+  it('port: from an element outside the order the move goes on from its place in the page', () => {
     page(button('a') + button('one', 1) + button('item', -1) + button('b'));
 
     expect([moved('item'), moved('item', true)]).toEqual(['b', 'one']);
@@ -458,7 +458,7 @@ describe('the move of a Tab that waited', () => {
     expect(['small', 'medium', 'large'].map((from) => [moved(from), moved(from, true)])).toEqual(Array(3).fill(['after', 'before']));
   });
 
-  it('port: a radio group is entered at its chosen radio from both sides', { tags: ['coverage'] }, () => {
+  it('port: a radio group is entered at its chosen radio from both sides', () => {
     page(button('before') + radio('small') + radio('medium', 'checked') + radio('large') + button('after'));
 
     expect([moved('before'), moved('after', true)]).toEqual(['medium', 'medium']);
@@ -4239,7 +4239,7 @@ describe('FloatingFocusManager', () => {
         await vi.waitFor(() => expect([document.activeElement, app.heard]).toEqual([app.floating, ['page x']]));
       });
 
-      it.each([['Server', false], ['WebAssembly', true]])('port: on %s they wait on while the popup\'s portal is there without its script, and then its content', { tags: ['coverage'] }, async (_, synchronous) => {
+      it.each([['Server', false], ['WebAssembly', true]])('port: on %s they wait on while the popup\'s portal is there without its script, and then its content', async (_, synchronous) => {
         const app = opening({ synchronous });
         app.trigger.click();
         app.type('Tab');
@@ -4306,7 +4306,7 @@ describe('FloatingFocusManager', () => {
           expect([app.popup.open, app.heard, document.activeElement]).toEqual([false, ['trigger Tab', 'next x'], app.next]);
         });
 
-        it('port: on Server a Tab from the page\'s last control goes on at once, as the browser\'s own alone leaves the page', async () => {
+        it('port: on Server a Tab from the page\'s last control goes on at once, as the browser\'s own alone leaves the page', { tags: ['coverage'] }, async () => {
           const app = opening();
           app.next.remove();
           app.popup.line.set('slow');

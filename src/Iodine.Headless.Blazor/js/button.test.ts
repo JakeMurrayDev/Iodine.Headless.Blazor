@@ -1755,7 +1755,7 @@ describe('button module: a form submitted behind a toggle of the hidden input', 
     expect(sent).toEqual(['agree=on']);
   });
 
-  it('port: before the hold\'s script has come, a submission goes at once without a toggle, and when C# has confirmed it', () => {
+  it('port: before the hold\'s script has come, a submission goes at once without a toggle, and when C# has confirmed it', { tags: ['coverage'] }, () => {
     const { root, form, submit, sent, fake } = mountBeforeHold(false);
     submit.click();
     expect(sent).toEqual(['']);
@@ -1803,7 +1803,7 @@ describe('button module: a form submitted behind a toggle of the hidden input', 
     expect(sent).toEqual(['agree=on']);
   });
 
-  it('port: holds nothing once the box is gone', async () => {
+  it('port: holds nothing once the box is gone', { tags: ['coverage'] }, async () => {
     const { root, submit, sent, fake, handle } = await mountInForm(false);
     fake.line.set('slow');
 
@@ -1814,7 +1814,7 @@ describe('button module: a form submitted behind a toggle of the hidden input', 
     expect(sent).toEqual(['agree=on']);
   });
 
-  it('port: a toggle outside a form is not awaited', () => {
+  it('port: a toggle outside a form is not awaited', { tags: ['coverage'] }, () => {
     const { root, fake } = mountBridge();
 
     click(root);
@@ -1822,7 +1822,7 @@ describe('button module: a form submitted behind a toggle of the hidden input', 
     expect(fake.reported<Toggle & { awaited?: boolean }>('OnToggle').map((toggle) => 'awaited' in toggle)).toEqual([false]);
   });
 
-  it('port: on WebAssembly the toggle is decided inside the press, so a submission goes at once', async () => {
+  it('port: on WebAssembly the toggle is decided inside the press, so a submission goes at once', { tags: ['coverage'] }, async () => {
     const { root, submit, sent } = await mountInForm(true);
 
     click(root);

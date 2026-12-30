@@ -781,7 +781,7 @@ describe('number-field module: the input role', () => {
       return { line, done, posts, form, input, area, scrub, update };
     }
 
-    it.each<[string, () => ReturnType<typeof serve>, string[], string]>([
+    const lost: [string, () => ReturnType<typeof serve>, string[], string][] = [
       [
         'while the application changes the value several times a second',
         () => {
@@ -818,16 +818,20 @@ describe('number-field module: the input role', () => {
         ['OnKeyStep'],
         '6',
       ],
-    ])('port: a step is made and the form goes, %s', async (_, lose, done, value) => {
-      const page = lose();
-      await vi.advanceTimersByTimeAsync(100);
-      key(page.input, { key: 'ArrowUp' });
-      await vi.advanceTimersByTimeAsync(3_000);
-      page.form.requestSubmit();
-      await vi.advanceTimersByTimeAsync(3_000);
+    ];
+    for (const [report, lose, done, value] of lost) {
+      // The base makes the step behind the two that never go again, as it leaves no report.
+      it(`port: a step is made and the form goes, ${report}`, { tags: report.startsWith('which') ? ['coverage'] : [] }, async () => {
+        const page = lose();
+        await vi.advanceTimersByTimeAsync(100);
+        key(page.input, { key: 'ArrowUp' });
+        await vi.advanceTimersByTimeAsync(3_000);
+        page.form.requestSubmit();
+        await vi.advanceTimersByTimeAsync(3_000);
 
-      expect([page.done, page.input.value, page.posts]).toEqual([done, value, [value]]);
-    });
+        expect([page.done, page.input.value, page.posts]).toEqual([done, value, [value]]);
+      });
+    }
   });
 
   describe('paste', () => {

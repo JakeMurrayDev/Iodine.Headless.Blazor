@@ -552,7 +552,7 @@ describe('held-submit: the fields of one form', () => {
         expect(field.told()).toEqual([1, 1, 2]);
       });
 
-      it('port: it does not go again where C# answered it', () => {
+      it('port: it does not go again where C# answered it', { tags: ['coverage'] }, () => {
         const { field, heard, stepper, act, key } = loseDigit();
         field.answer();
         vi.advanceTimersByTime(600);
@@ -562,7 +562,7 @@ describe('held-submit: the fields of one form', () => {
       });
     });
 
-    it.each(kinds)('port: does not where the answer can still be on its way, %s', (kind) => {
+    it.each(kinds)('port: does not where the answer can still be on its way, %s', { tags: ['coverage'] }, (kind) => {
       const { press: pressButton, heard } = loseOne(kind);
       vi.advanceTimersByTime(400);
       pressButton();
@@ -588,17 +588,20 @@ describe('held-submit: the fields of one form', () => {
       expect(posts).toEqual(['form a=7 action=save']);
     });
 
-    it.each(kinds)('port: a submission behind one whose answer the connection took posts the value typed, %s', async (kind) => {
-      vi.useFakeTimers();
-      const field = add(kind, 'a', { required: true });
-      const posts = recordPosts();
-      field.type(last(kind));
-      vi.advanceTimersByTime(600);
-      press();
-      field.answer({ write: false });
-      await vi.advanceTimersByTimeAsync(HELD_SUBMIT_BOUND_MS);
-      expect(posts).toEqual([`form a=${last(kind)} action=save`]);
-    });
+    // The base posts the typed number too.
+    for (const kind of kinds) {
+      it(`port: a submission behind one whose answer the connection took posts the value typed, ${kind}`, { tags: kind === 'number' ? ['coverage'] : [] }, async () => {
+        vi.useFakeTimers();
+        const field = add(kind, 'a', { required: true });
+        const posts = recordPosts();
+        field.type(last(kind));
+        vi.advanceTimersByTime(600);
+        press();
+        field.answer({ write: false });
+        await vi.advanceTimersByTimeAsync(HELD_SUBMIT_BOUND_MS);
+        expect(posts).toEqual([`form a=${last(kind)} action=save`]);
+      });
+    }
   });
 
   // The third round, R3-1: the answer to the last digit went with the connection, and the `form` module's write with it. The
@@ -1007,20 +1010,22 @@ describe('held-submit: what comes behind a held submit', () => {
   });
 
   // An item in a `ComboboxRow` is a grid's cell. The form went with the value from before the choice.
-  it.each(['option', 'gridcell', 'menuitemradio'])('port: the item a held Enter chooses goes ahead of the submission that waits for it: role "%s"', async (role) => {
-    const number = add('number', 'a');
-    const heard = recordPosts();
-    const item = control(Object.assign(document.createElement('div'), { role }), heard);
-    number.type('7');
-    press();
+  for (const role of ['option', 'gridcell', 'menuitemradio']) {
+    it(`port: the item a held Enter chooses goes ahead of the submission that waits for it: role "${role}"`, { tags: role === 'gridcell' ? [] : ['coverage'] }, async () => {
+      const number = add('number', 'a');
+      const heard = recordPosts();
+      const item = control(Object.assign(document.createElement('div'), { role }), heard);
+      number.type('7');
+      press();
 
-    item.click();
-    expect(heard).toEqual(['click']);
-    number.answer();
-    await settled();
+      item.click();
+      expect(heard).toEqual(['click']);
+      number.answer();
+      await settled();
 
-    expect(heard).toEqual(['click', 'form a=7 action=save']);
-  });
+      expect(heard).toEqual(['click', 'form a=7 action=save']);
+    });
+  }
 
   // A Select's list runs the keys it held once it shows, and a Tab and an Enter on the submit button have gone ahead of them.
   it('port: a key that a list held before the submission runs ahead of it, and one it held later does not', async () => {
@@ -1117,7 +1122,7 @@ describe('held-submit: what comes behind a held submit', () => {
       expect(heard).toEqual(['keydown', 'keyup', 'click', 'keydown', 'keyup']);
     });
 
-    it('port: a Space released on another control clicks none, as in the browser', async () => {
+    it('port: a Space released on another control clicks none, as in the browser', { tags: ['coverage'] }, async () => {
       const { other, heard } = await goneMeanwhile();
 
       key(other, 'keyup');
@@ -1125,7 +1130,7 @@ describe('held-submit: what comes behind a held submit', () => {
       expect(heard).toEqual(['keyup']);
     });
 
-    it("port: a Space whose release the page never heard leaves the next one to the browser", async () => {
+    it("port: a Space whose release the page never heard leaves the next one to the browser", { tags: ['coverage'] }, async () => {
       const { own, other, heard } = await goneMeanwhile();
 
       expect([key(other, 'keydown'), key(other, 'keyup')].map(({ defaultPrevented }) => defaultPrevented)).toEqual([false, false]);
@@ -1154,7 +1159,7 @@ describe('held-submit: what comes behind a held submit', () => {
       ['comes under another name', (own: Element) => own.dispatchEvent(new KeyboardEvent('keyup', { key: 'a', code: 'KeyA', bubbles: true, cancelable: true, composed: true }))],
       ['never comes, as the window lost the focus', () => window.dispatchEvent(new FocusEvent('blur'))],
       ['never comes', () => {}],
-    ])('port: a key whose release %s leaves no listener behind once the field has gone', async (release, end) => {
+    ])('port: a key whose release %s leaves no listener behind once the field has gone', { tags: ['coverage'] }, async (release, end) => {
       const number = add('number', 'a');
       const heard = recordPosts();
       const own = control(button(), heard);
@@ -1242,7 +1247,7 @@ describe('held-submit: what comes behind a held submit', () => {
 
   // Cypress, user-event in a browser and extensions that press for a person make every event of a press. Its click carries a count, as the
   // person's does, and `element.click()` has none.
-  it('port: a press a script makes as a whole keeps its click behind it', async () => {
+  it('port: a press a script makes as a whole keeps its click behind it', { tags: ['coverage'] }, async () => {
     const number = add('number', 'a');
     const heard = recordPosts();
     const own = control(button(), heard);
@@ -1290,7 +1295,7 @@ describe('held-submit: what comes behind a held submit', () => {
       return { number, heard, draft };
     }
 
-    it('port: a second submission the browser refuses leaves the focus alone where the person has gone on', async () => {
+    it('port: a second submission the browser refuses leaves the focus alone where the person has gone on', { tags: ['coverage'] }, async () => {
       const { number, draft } = twoButtons();
       formOf('form').append(Object.assign(document.createElement('input'), { required: true, name: 'empty' }));
       // Each call is a check of the browser's, which focuses the control it refuses.
@@ -1350,7 +1355,7 @@ describe('held-submit: what comes behind a held submit', () => {
     });
 
     // 2026-12-30: with another button's press before it the draft waited as a press, and its submission found the application's already in the line.
-    it("port: a button's submission pressed behind another button stays ahead of one the application asks for after it", async () => {
+    it("port: a button's submission pressed behind another button stays ahead of one the application asks for after it", { tags: ['coverage'] }, async () => {
       const { number, heard, draft } = twoButtons();
       pressOn(control(button(), heard));
       pressOn(draft);
