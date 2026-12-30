@@ -544,6 +544,33 @@ public sealed class ComboboxItemPressTests : IDisposable
         Assert.False(screen.FindComponent<ComboboxRoot<string>>().Instance.Store.IsOpen);
     }
 
+    // The page asks nothing here, so the first click has closed the list by the second one, which the page still sends from it.
+    [Theory(DisplayName = "port: a second click on an item whose first click closed the list does nothing, the application's onclick included")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData(false, 1)]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    [InlineData(true, 0)]
+    public async Task A_second_click_behind_the_close_does_nothing(bool hasValue, int second)
+    {
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = await ClickTwiceAsync(new(HasValue: hasValue, Popup: true), second);
+
+        Assert.Equal((hasValue ? "Save" : string.Empty, false), (Chosen<string>(screen), screen.FindComponent<ComboboxRoot<string>>().Instance.Store.IsOpen));
+        Assert.Equal(["Save"], clicked);
+    }
+
+    [Theory(DisplayName = "port: each click on an item runs its command where the list stays open")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [Trait("Coverage", "release-readiness")]
+    [InlineData(1, "Save, Save")]
+    [InlineData(0, "Save, Send")]
+    public async Task Each_click_runs_in_a_list_that_stays_open(int second, string expected)
+    {
+        await ClickTwiceAsync(new(HasValue: false), second);
+
+        Assert.Equal(expected, string.Join(", ", clicked));
+    }
+
     [Theory(DisplayName = "port: on Server a press that waits for the page's answer runs its command once where the list has closed by then, and none where the page says no")]
     [Trait("Requirement", "CMB-PTR-04")]
     [InlineData("yes", "Save")]
@@ -857,6 +884,17 @@ public sealed class ComboboxItemPressTests : IDisposable
         Assert.Empty(clicked);
         answers[0].SetResult(first);
         await Task.WhenAll(click, next);
+        return screen;
+    }
+
+    // A click on the second item and one on the item given, with no render on its way.
+    private async Task<IRenderedComponent<BusyScreen<IReadOnlyList<string>>>> ClickTwiceAsync(Template<string> template, int second)
+    {
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Send", "Save"], template: template);
+        await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+        await ClickAsync(screen, 1);
+        await screen.InvokeAsync(() => Press(IdOf(screen, second), 2));
+        await ClickAsync(screen, second, detail: 2);
         return screen;
     }
 

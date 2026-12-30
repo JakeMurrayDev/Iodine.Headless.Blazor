@@ -1230,6 +1230,21 @@ for (const delay of [100, 200]) {
     });
   }
 
+  // The mouse has been on the command for a while, so the first click asks nothing and closes the list in C#. The page still shows it for a round
+  // trip, and the second click came from there.
+  test(`port: a double click on a command runs it once: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const fixture = await start(page, mode, comparison({ commands: 'true' }));
+    await page.keyboard.press('ArrowDown');
+    const { x, y, width, height } = await placeOf(page.getByRole('option').nth(1));
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.waitForTimeout(6 * delay);
+    await page.mouse.dblclick(x + width / 2, y + height / 2);
+
+    await expect(page.getByRole('option')).toHaveCount(0);
+    await page.waitForTimeout(6 * delay);
+    expect(await recorded(fixture, 'data-app')).toEqual(['run=Oslo']);
+  });
+
   // On rc.2's Server the letter joins the text the arrow has still to replace.
   test(`port: a letter behind an arrow is there after a press on the padding of the list: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
     const fixture = await start(page, mode, ROOTS['mode="both"']);

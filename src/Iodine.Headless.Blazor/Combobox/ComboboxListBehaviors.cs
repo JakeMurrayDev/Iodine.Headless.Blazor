@@ -867,6 +867,14 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
             return;
         }
 
+        // Base UI closes inside the item's click, and the closed Positioner is inert (ComboboxPositioner.tsx:127), so the second click of a double
+        // click reaches no item. On Server the page shows the list for a round trip longer. The click of an Enter, which has no count, may choose
+        // behind the close (CMB-KEY-04).
+        if (args.Detail > 0 && root.PopupMounted && !root.IsOpen && !root.Inputs.Inline)
+        {
+            return;
+        }
+
         if (question != 0 || !root.ItemPressSettled.IsCompleted)
         {
             await RunBehindAsync(root, question, args, context);

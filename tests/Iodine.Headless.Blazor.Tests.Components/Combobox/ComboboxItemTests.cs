@@ -368,17 +368,17 @@ public sealed class ComboboxItemTests : IDisposable
         }
 
         await cut.InvokeAsync(() => input.OnSelectionEvent($$"""{"event":{{ComboboxTestContext.Key("Enter")}},"kept":1}"""));
-        await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click());
+        await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click(new MouseEventArgs()));
         await cut.InvokeAsync(() => input.OnSelectionEvent("""{"event":null}"""));
         Assert.Equal(chooses ? ["one"] : [], changes);
 
-        // The next Enter, and a press, are newer.
+        // The next Enter, and a script's click, are newer. The Enter has closed the list of a single value, so a mouse's click would do nothing.
         changes.Clear();
         await cut.InvokeAsync(() => input.OnEnterKept("""{"event":null,"number":2}"""));
         await cut.InvokeAsync(() => input.OnSelectionEvent($$"""{"event":{{ComboboxTestContext.Key("Enter")}},"kept":2}"""));
-        await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click());
+        await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click(new MouseEventArgs()));
         await cut.InvokeAsync(() => input.OnSelectionEvent("""{"event":null}"""));
-        await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click());
+        await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click(new MouseEventArgs()));
         Assert.Equal(["one", "one"], changes);
     }
 
@@ -405,7 +405,7 @@ public sealed class ComboboxItemTests : IDisposable
         await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click());
 
         await cut.InvokeAsync(() => input.OnSelectionEvent($$"""{"event":{{ComboboxTestContext.Key("Enter")}},"kept":1}"""));
-        await cut.InvokeAsync(() => cut.Find("[data-testid=item-two]").Click());
+        await cut.InvokeAsync(() => cut.Find("[data-testid=item-two]").Click(new MouseEventArgs()));
 
         Assert.Equal(["one", "two"], changes);
     }
