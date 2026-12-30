@@ -2053,8 +2053,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
   const saysOf = (control: Element): string => {
     const chip = chipOf(control);
-    // An item can be a picture.
-    return chip === null ? spokenText(control) || control.innerHTML : spokenText(chip);
+    // An item can be a picture, with white space beside it.
+    return chip === null ? spokenText(control).trim() || control.innerHTML : spokenText(chip);
   };
   // ADR 04 Amendments 2026-12-30, "C# asks the page about a command": what the items said as clicks went to them that C# has still to answer.
   let itemClicks: { readonly number: number; readonly item: HTMLElement; readonly says: string }[] = [];

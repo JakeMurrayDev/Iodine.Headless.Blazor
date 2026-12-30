@@ -4161,6 +4161,16 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
           expect(heard).toEqual([began, ['OnItemPressEnd', { id: null, changed }], 'click 1']);
         });
 
+        // Razor keeps the white space between an indicator and the picture beside it.
+        it.each([['has changed where its picture has', 'fr', true], ['has not changed with the same picture', 'de', false]])('port: on Server an item with a picture beside another element %s', (_, flag, changed) => {
+          const show = (item: Element, name: string): string => (item.innerHTML = `<span aria-hidden="true"></span>\n    <img src="data:,${name}">`);
+          const { items, heard, end, began } = pressed(undefined, false, (all) => all.forEach((item, index) => show(item, ['ch', 'de', 'pe'][index]!)));
+          show(items[1]!, flag);
+          end(items[1]!);
+
+          expect(heard).toEqual([began, ['OnItemPressEnd', { id: null, changed }], 'click 1']);
+        });
+
         it('port: on Server an item without an id, of which C# can be told nothing, gets no click once its text has changed', { tags: ['coverage'] }, () => {
           const { harness, clicks, fake } = setupList(['Bern', 'Oslo']);
           harness.item(1).removeAttribute('id');
